@@ -55,6 +55,16 @@ func (c *Client) transportError(err error) error {
 	return &UnavailableError{Msg: fmt.Sprintf("qBittorrent is not reachable at %s (is qBittorrent running with its Web UI enabled?)", c.baseURL), Err: err}
 }
 
+// ErrInvalidCredentials is returned when qBittorrent rejects GoDownloader's Web UI username or password.
+var ErrInvalidCredentials = errors.New("login failed: invalid credentials (qBittorrent rejected GoDownloader's Web UI username or " +
+	"password; check QBIT_USERNAME and QBIT_PASSWORD. Repeated failures can make qBittorrent ban this computer's IP)")
+
+// credentialRejectionHold is how long a credential rejection is remembered. qBittorrent bans the client's IP after a
+// few failed logins (5 by default), and one user action makes several Web API calls; without this, each call made its
+// own failed login (observed: 4 failures for a single torrent add, Stage C run 1). Within the hold, calls fail at once
+// without contacting qBittorrent, so one action costs one failed login.
+const credentialRejectionHold = 30 * time.Second
+
 type Client struct {
 	baseURL       string
 	username      string
@@ -62,6 +72,9 @@ type Client struct {
 	httpClient    *http.Client
 	mu            sync.Mutex
 	authenticated bool
+
+	credRejectedAt time.Time
+	now            func() time.Time
 }
 
 func NewClient(baseURL, username, password string, timeout time.Duration) *Client {
@@ -100,6 +113,18 @@ func (c *Client) Login(ctx context.Context) error {
 	defer c.mu.Unlock()
 
 	c.authenticated = false
+	now := time.Now
+	if c.now != nil {
+		now = c.now
+	}
+	if !c.credRejectedAt.IsZero() && now().Sub(c.credRejectedAt) < credentialRejectionHold {
+		return fmt.Errorf("%w; not retried for %s to avoid a qBittorrent IP ban", ErrInvalidCredentials,
+			(credentialRejectionHold - now().Sub(c.credRejectedAt)).Round(time.Second))
+	}
+	rejected := func() error {
+		c.credRejectedAt = now()
+		return ErrInvalidCredentials
+	}
 
 	data := url.Values{}
 	data.Set("username", c.username)
@@ -119,8 +144,7 @@ func (c *Client) Login(ctx context.Context) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return errors.New("login failed: invalid credentials (qBittorrent rejected GoDownloader's Web UI username or " +
-			"password; check QBIT_USERNAME and QBIT_PASSWORD. Repeated failures can make qBittorrent ban this computer's IP)")
+		return rejected()
 	}
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
@@ -139,13 +163,14 @@ func (c *Client) Login(ctx context.Context) error {
 	switch resp.StatusCode {
 	case http.StatusOK:
 		if strings.TrimSpace(string(body)) != "Ok." {
-			return errors.New("login failed: invalid credentials")
+			return rejected()
 		}
 	case http.StatusNoContent:
 		// 204 No Content is valid if a valid session cookie exists
 	}
 
 	c.authenticated = true
+	c.credRejectedAt = time.Time{}
 	return nil
 }
 

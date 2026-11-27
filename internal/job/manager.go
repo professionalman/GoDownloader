@@ -2350,6 +2350,7 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 	}
 
 	m.releaseCancelledJob(id, observed)
+	log.Printf("job %s cancelled by user request (was %s, type %s, engine %s)", id, observed, j.Type, j.Engine)
 	m.publish(EventJobCancelled, j)
 	stateLock.Unlock()
 	m.cleanupTerminalEngineState(j)
@@ -2396,6 +2397,8 @@ func (m *Manager) cancelAwaitingSelection(ctx context.Context, j *Job, attempt i
 	}
 
 	m.removeActive(cancelled.ID)
+	// Every transition to CANCELLED is logged with its source (Stage B saw an unexplained second cancelled job).
+	log.Printf("job %s cancelled by user request while awaiting format/file selection (type %s, engine %s)", cancelled.ID, cancelled.Type, cancelled.Engine)
 	m.publish(EventJobCancelled, cancelled)
 	m.cleanupTerminalEngineState(cancelled)
 
@@ -3306,6 +3309,7 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 			return
 		}
 		m.removeActive(j.ID)
+		log.Printf("job %s reported cancelled by engine %s (type %s)", j.ID, j.Engine, j.Type)
 		m.publish(EventJobCancelled, j)
 		m.cleanupTerminalEngineState(j)
 
