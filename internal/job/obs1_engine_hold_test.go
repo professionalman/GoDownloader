@@ -246,3 +246,37 @@ func TestOBS1_IsEngineUnavailableFollowsWrapping(t *testing.T) {
 		t.Fatal("AppError recognised as engine outage")
 	}
 }
+
+// OBS-1 for torrents: an unreachable qBittorrent at start leaves the job QUEUED (not FAILED) and returns the outage
+// to the scheduler unhandled, so the scheduler holds the engine; a job-level start error still fails the job.
+func TestOBS1_TorrentStartOutageReturnsToScheduler(t *testing.T) {
+	manager, repo, _, _, engine, j := setupSeedingPolicyJob(t, StatusQueued)
+	queueRepo := &fakeQueueRepo{entries: make(map[string]*QueueEntry)}
+	manager.SetQueueRepository(queueRepo)
+	_ = queueRepo.Enqueue(context.Background(), &QueueEntry{JobID: j.ID, Action: QueueActionStart, Position: 1})
+	engine.startDownloadFunc = func(string) error {
+		return wrapErr("start torrents", &testUnavailableErr{msg: "qBittorrent is not reachable at http://127.0.0.1:8081"})
+	}
+
+	err := manager.DispatchQueuedJob(context.Background(), &QueuedJob{JobID: j.ID, Action: QueueActionStart})
+	var handled *DispatchHandledError
+	if err == nil || errors.As(err, &handled) || !IsEngineUnavailable(err) {
+		t.Fatalf("expected an unhandled engine-unavailable error for the scheduler, got %v", err)
+	}
+	got, _ := repo.GetByID(context.Background(), j.ID)
+	if got.Status != StatusQueued {
+		t.Fatalf("torrent job status %s, want queued", got.Status)
+	}
+	if e, _ := queueRepo.Get(context.Background(), j.ID); e == nil {
+		t.Fatal("queue entry removed")
+	}
+
+	engine.startDownloadFunc = func(string) error { return errors.New("torrents/start failed with status 409") }
+	err = manager.DispatchQueuedJob(context.Background(), &QueuedJob{JobID: j.ID, Action: QueueActionStart})
+	if !errors.As(err, &handled) {
+		t.Fatalf("job-level start error must be handled (failed) by the manager, got %v", err)
+	}
+	if got, _ := repo.GetByID(context.Background(), j.ID); got.Status != StatusFailed {
+		t.Fatalf("job-level start error: status %s, want failed", got.Status)
+	}
+}

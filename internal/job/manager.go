@@ -4018,6 +4018,11 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 				return fmt.Errorf("engine %q does not support torrent operations", j.Engine)
 			}
 			if err := torrentEng.StartDownload(ctx, j.EngineID); err != nil {
+				if IsEngineUnavailable(err) {
+					// OBS-1: qBittorrent itself is unreachable; nothing was started. The scheduler keeps the job
+					// QUEUED and holds the engine instead of failing it.
+					return err
+				}
 				log.Printf("dispatchQueuedJob: torrent start failed for job %s: %v", j.ID, err)
 				targetStatus := StatusFailed
 				return m.persistDispatchFailure(ctx, j, qj, targetStatus, err)

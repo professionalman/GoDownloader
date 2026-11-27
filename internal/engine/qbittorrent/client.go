@@ -22,6 +22,39 @@ import (
 	"downloader/internal/job"
 )
 
+// UnavailableError reports that the qBittorrent Web UI could not be reached at all (connection refused, reset or
+// timed out). No torrent operation happened, so the scheduler keeps the work queued and retries later (OBS-1).
+// Credential rejections are deliberately NOT unavailable errors: qBittorrent bans the client's IP after repeated
+// failed logins, so they must not be retried automatically.
+type UnavailableError struct {
+	Msg string
+	Err error
+}
+
+func (e *UnavailableError) Error() string {
+	if e.Err != nil {
+		return e.Msg + ": " + e.Err.Error()
+	}
+	return e.Msg
+}
+
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// EngineUnavailable marks the error for the job scheduler's engine-hold policy.
+func (e *UnavailableError) EngineUnavailable() bool { return true }
+
+// transportError classifies an HTTP transport failure (the request never got a response).
+func (c *Client) transportError(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) {
+		return err
+	}
+	var netErr interface{ Timeout() bool }
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return &UnavailableError{Msg: fmt.Sprintf("qBittorrent did not respond at %s in time", c.baseURL), Err: err}
+	}
+	return &UnavailableError{Msg: fmt.Sprintf("qBittorrent is not reachable at %s (is qBittorrent running with its Web UI enabled?)", c.baseURL), Err: err}
+}
+
 type Client struct {
 	baseURL       string
 	username      string
@@ -81,12 +114,13 @@ func (c *Client) Login(ctx context.Context) error {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return c.transportError(err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return errors.New("login failed: invalid credentials")
+		return errors.New("login failed: invalid credentials (qBittorrent rejected GoDownloader's Web UI username or " +
+			"password; check QBIT_USERNAME and QBIT_PASSWORD. Repeated failures can make qBittorrent ban this computer's IP)")
 	}
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent {
@@ -124,7 +158,11 @@ func (c *Client) doRequest(ctx context.Context, method, path string, body io.Rea
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Referer", c.baseURL)
-	return c.httpClient.Do(req)
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, c.transportError(err)
+	}
+	return resp, nil
 }
 
 func (c *Client) doAuthenticatedRequest(ctx context.Context, method, path string, bodyData []byte, contentType string) (*http.Response, error) {
