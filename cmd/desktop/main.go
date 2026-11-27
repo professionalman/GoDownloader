@@ -151,10 +151,14 @@ func main() {
 	// PRIMARY PROCESS EXECUTION BEYOND THIS POINT
 	// =========================================================================
 
+	// Persistent, redacted diagnostic log (primary process only: a secondary launch never reaches this point, so it
+	// cannot rotate the running instance's file). Set before the WebView2 gate so a refused start is recorded too.
+	logRedactor := setupDesktopLog()
+
 	// The window needs the WebView2 Runtime. Without it Wails only logs an error and shows no window, while the tray
 	// and background runtime would keep running as if healthy — so refuse to start before the core exists.
 	if proceed, msg := webView2StartupDecision(detectWebView2()); !proceed {
-		log.Println("Desktop: Microsoft Edge WebView2 Runtime not found; startup aborted before the core runtime.")
+		log.Println("Desktop: Microsoft Edge WebView2 Runtime not usable; startup aborted before the core runtime.")
 		showWebView2MissingError(msg)
 		os.Exit(1)
 	}
@@ -168,6 +172,10 @@ func main() {
 
 	dbPath := filepath.Join(dataRoot, "downloader.db")
 	cfg := config.New()
+	if logRedactor != nil {
+		logRedactor.RegisterSecret(cfg.Aria2Secret)
+		logRedactor.RegisterSecret(cfg.QBitPassword)
+	}
 	cfg.DownloadDir = filepath.Join(dataRoot, "downloads")
 	cfg.DataDir = filepath.Join(dataRoot, "data")
 

@@ -168,3 +168,36 @@ func TestWithFFmpegHint(t *testing.T) {
 		t.Errorf("unrelated error changed: %q", got)
 	}
 }
+
+// OBS-5: HLS formats without filesize/filesize_approx get yt-dlp's own bitrate × duration estimate.
+func TestApplyBitrateSizeEstimates(t *testing.T) {
+	raw := []ytdlpFormat{
+		{FormatID: "hls-2638", VCodec: "avc1.64001F", ACodec: "none", Width: 1280, Height: 720, TBR: 2638},
+		{FormatID: "known", VCodec: "avc1", ACodec: "mp4a", Width: 640, Height: 360, FileSize: 12345, TBR: 900},
+		{FormatID: "nobitrate", VCodec: "none", ACodec: "mp4a.40.2"},
+	}
+	formats := normalizeFormats(raw)
+	applyBitrateSizeEstimates(formats, raw, 597)
+	got := map[string]int64{}
+	for _, f := range formats {
+		got[f.FormatID] = f.FileSize
+	}
+	// 597 s × 2638 kbit/s × 1000/8 = 196,860,750 B = 187.74 MiB (yt-dlp -F printed "~187.74MiB" for the Big Buck Bunny 720p HLS).
+	if got["hls-2638"] != 196860750 {
+		t.Errorf("hls estimate = %d, want 196860750", got["hls-2638"])
+	}
+	if got["known"] != 12345 {
+		t.Errorf("reported size overwritten: %d", got["known"])
+	}
+	if got["nobitrate"] != 0 {
+		t.Errorf("size invented without a bitrate: %d", got["nobitrate"])
+	}
+
+	untouched := normalizeFormats(raw)
+	applyBitrateSizeEstimates(untouched, raw, 0)
+	for _, f := range untouched {
+		if f.FormatID == "hls-2638" && f.FileSize != 0 {
+			t.Error("estimate made without a duration")
+		}
+	}
+}

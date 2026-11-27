@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"downloader/internal/storage"
@@ -104,6 +105,103 @@ func findRenamedArtifact(destDir, originalDestPath string, expectedSize int64, e
 	return "", false
 }
 
+// isStagedDirect reports whether j is a direct (aria2) download that writes into its Job-owned work directory and is
+// published by journaled finalization (D-6). Direct Jobs without a work directory are legacy Jobs that still write
+// in place; they are finalized as before.
+func isStagedDirect(j *Job) bool {
+	return j != nil && j.Type == TypeDownload && j.WorkDir != ""
+}
+
+// engineExecDir is the directory an engine writes into for j: the Job-owned work directory for media and staged
+// direct downloads, otherwise the destination directory.
+func engineExecDir(j *Job, targetDir string) string {
+	if j != nil && j.WorkDir != "" && (j.Type == TypeMedia || j.Type == TypeDownload) {
+		return j.WorkDir
+	}
+	return targetDir
+}
+
+// fallbackExecDir is engineExecDir for the scheduler-less start paths (test doubles): it also writes the work
+// directory's ownership marker, which the scheduler path does in dispatchQueuedJob.
+func (m *Manager) fallbackExecDir(ctx context.Context, j *Job) string {
+	dir := engineExecDir(j, m.downloadDir)
+	if dir == j.WorkDir && m.storageService != nil {
+		if err := m.storageService.PrepareWorkDir(ctx, j.ID, j.WorkDir); err != nil {
+			log.Printf("fallbackExecDir: prepare workdir failed for job %s: %v", j.ID, err)
+		}
+	}
+	return dir
+}
+
+// stagedOutputFile validates that an engine-reported output path is a regular file inside workDir and returns its
+// size. Containment is what ties the artifact to its Job: nothing outside the Job's work directory is ever published.
+func stagedOutputFile(workDir, outputPath string) (int64, error) {
+	if outputPath == "" {
+		return 0, fmt.Errorf("engine did not report an output path")
+	}
+	rel, err := filepath.Rel(filepath.Clean(workDir), filepath.Clean(outputPath))
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return 0, fmt.Errorf("output path %s is outside the job work directory", outputPath)
+	}
+	fi, err := os.Lstat(outputPath)
+	if err != nil {
+		return 0, fmt.Errorf("output path %s is not accessible: %v", outputPath, err)
+	}
+	if !fi.Mode().IsRegular() {
+		return 0, fmt.Errorf("output path %s is not a regular file", outputPath)
+	}
+	return fi.Size(), nil
+}
+
+// cleanupStagedDirectWorkDir removes a staged direct Job's work directory after the Job became terminal (cancelled).
+// aria2 releases its file handles asynchronously after forceRemove, so a locked file is retried briefly; anything
+// left is reclaimed by the marker-validated startup cleanup.
+func (m *Manager) cleanupStagedDirectWorkDir(ctx context.Context, j *Job) {
+	if m.storageService == nil || !isStagedDirect(j) {
+		return
+	}
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		// Remove the Job's files while the ownership marker still exists: RemoveAll would delete the marker
+		// (".godownloader-workdir" sorts first) and then stop at a still-locked file, leaving an unmarked directory
+		// that no cleanup may touch.
+		if err = removeWorkDirFilesKeepingMarker(j.ID, j.WorkDir); err == nil {
+			if err = m.storageService.CleanupWorkDir(ctx, j.ID, j.WorkDir); err == nil {
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	log.Printf("cleanupStagedDirectWorkDir: work directory of job %s not removed yet (startup cleanup will retry): %v", j.ID, err)
+}
+
+// removeWorkDirFilesKeepingMarker deletes every entry of a marker-validated work directory except the marker itself.
+func removeWorkDirFilesKeepingMarker(jobID, workDir string) error {
+	entries, err := os.ReadDir(workDir)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := storage.ValidateWorkDirMarker(workDir, jobID); err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if e.Name() == storage.WorkDirMarkerFilename {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(workDir, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // failJobWithReason marks a job as FAILED with the given reason, updates DB, cleans up active state, and kicks scheduler.
 // The write is conditional on the state j was observed in, so it cannot overwrite a cancellation or another
 // transition that committed after the observation (startup recovery passes a freshly read row, so it is unaffected).
@@ -131,10 +229,26 @@ func (m *Manager) failJobWithReason(ctx context.Context, j *Job, reason string) 
 	}
 }
 
-// finalizeMediaArtifact orchestrates durable journaled finalization for completed media downloads.
+// publicationMu serializes destination resolution, journaling and the move of a finalization, so two Jobs completing
+// at once cannot both resolve the same free name: the second resolves after the first published (D-6 concurrent
+// same-name completion). A file created by another program between resolution and move still hits the fail-safe
+// collision path below (no overwrite, staging preserved).
+var publicationMu sync.Mutex
+
+// lockPublication takes publicationMu and returns an idempotent unlock.
+func lockPublication() func() {
+	publicationMu.Lock()
+	var once sync.Once
+	return func() { once.Do(publicationMu.Unlock) }
+}
+
+// finalizeMediaArtifact orchestrates durable journaled finalization of a completed staged artifact: media downloads
+// and, since D-6, staged direct (aria2) downloads. srcFile must lie inside the Job's work directory.
 func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64) {
 	// observed is the live state the completion observation was made in; the COMPLETED commit is conditional on it.
 	observed := j.Status
+	publishUnlock := lockPublication()
+	defer publishUnlock()
 	targetPath := filepath.Join(j.DestinationDir, filepath.Base(srcFile))
 	if m.storageService != nil {
 		resolved, err := m.storageService.ResolveFinalPath(srcFile, j.DestinationDir, storage.FilenameConflictPolicy(j.ConflictPolicy))
@@ -187,6 +301,7 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 	} else {
 		finErr = storage.MoveOrCopyFileExact(srcFile, targetPath, allowOverwrite)
 	}
+	publishUnlock()
 
 	if finErr != nil {
 		log.Printf("finalizeMediaArtifact: media finalization failed for job %s: %v", j.ID, finErr)
@@ -439,6 +554,8 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 // resumeFinalizationFromSource moves/copies the staging artifact to the destination and completes finalization.
 func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec *FinalizationRecord, summary *RecoverySummary) {
 	policy := storage.FilenameConflictPolicy(rec.ConflictPolicy)
+	publishUnlock := lockPublication()
+	defer publishUnlock()
 	targetPath := rec.DestinationPath
 	if m.storageService != nil {
 		resolved, err := m.storageService.ResolveFinalPath(rec.StagingPath, j.DestinationDir, policy)
@@ -472,6 +589,7 @@ func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec 
 	} else {
 		finErr = storage.MoveOrCopyFileExact(rec.StagingPath, targetPath, allowOverwrite)
 	}
+	publishUnlock()
 
 	if finErr != nil {
 		log.Printf("resumeFinalizationFromSource: finalization failed for job %s: %v", j.ID, finErr)

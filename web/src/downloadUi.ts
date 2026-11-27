@@ -119,6 +119,23 @@ export function statusToneClass(status: JobStatus): string {
   }
 }
 
+// queueWaitingText turns a queue entry's waiting-reason code into user-facing text. While a download engine is
+// unavailable (OBS-1), the job's recorded reason (for example "Waiting for aria2: aria2 is not reachable …") is shown.
+export function queueWaitingText(waitingReason?: string, jobError?: string): string {
+  switch (waitingReason) {
+    case 'paused_by_user':
+      return 'Paused by user';
+    case 'waiting_for_engine':
+      return jobError || 'Waiting for the download engine to become available. GoDownloader retries automatically.';
+    case 'waiting_for_slot':
+    case undefined:
+    case '':
+      return 'Waiting for an available download slot';
+    default:
+      return waitingReason;
+  }
+}
+
 export function priorityLabel(priority?: JobPriority): string {
   switch (priority) {
     case 'high':

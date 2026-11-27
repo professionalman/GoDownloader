@@ -251,6 +251,10 @@ func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 					j.Status == StatusDownloading || j.Status == StatusProcessing {
 					preservedJobIDs[j.ID] = true
 				}
+				// A FAILED staged direct download keeps its partial state for Retry (same-Job resume, D-6).
+				if j.Status == StatusFailed && isStagedDirect(&j) {
+					preservedJobIDs[j.ID] = true
+				}
 			}
 			if err := m.storageService.CleanupStaleWorkDirs(ctx, preservedJobIDs); err != nil {
 				log.Printf("startup: cleanup stale workdirs error: %v", err)
@@ -458,9 +462,9 @@ type CreateOptions struct {
 	Trackers       []string
 }
 
-func (m *Manager) resolveJobStorage(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, isMedia bool) (*storage.StorageResolution, error) {
+func (m *Manager) resolveJobStorage(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, needsWorkDir bool) (*storage.StorageResolution, error) {
 	if m.storageService != nil {
-		return m.storageService.ResolveDestination(ctx, categoryID, customDest, storage.FilenameConflictPolicy(policy), jobID, isMedia)
+		return m.storageService.ResolveDestination(ctx, categoryID, customDest, storage.FilenameConflictPolicy(policy), jobID, needsWorkDir)
 	}
 
 	dest := m.downloadDir
@@ -472,7 +476,7 @@ func (m *Manager) resolveJobStorage(ctx context.Context, categoryID, customDest 
 		pol = ConflictPolicyRename
 	}
 	workDir := ""
-	if isMedia {
+	if needsWorkDir {
 		workDir = filepath.Join(m.dataDir, "tmp", jobID)
 	}
 	return &storage.StorageResolution{
@@ -525,7 +529,11 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	engineName := m.engines.Detect(source)
 
 	jobID := "job_" + uuid.New().String()[:8]
-	res, resErr := m.resolveJobStorage(ctx, opts.CategoryID, opts.DestinationDir, opts.ConflictPolicy, jobID, engineName == "ytdlp")
+	// Media and direct aria2 Jobs stage engine output in a Job-owned work directory (D-6): aria2 resumes from any
+	// "<name>" + "<name>.aria2" pair at its output path, so a shared destination folder let an unrelated Job adopt
+	// another Job's partial data. Completed output is published to DestinationDir by journaled finalization. Direct
+	// staging needs the StorageService (ownership marker, preflight, cleanup), which every production runtime has.
+	res, resErr := m.resolveJobStorage(ctx, opts.CategoryID, opts.DestinationDir, opts.ConflictPolicy, jobID, engineName == "ytdlp" || (engineName == "aria2" && m.storageService != nil))
 	if resErr != nil {
 		return nil, &AppError{Code: ErrInvalidStorageSelection, Message: resErr.Error()}
 	}
@@ -621,7 +629,7 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 		if prepErr := m.prepareNetworkDispatch(ctx, j, eng); prepErr != nil {
 			return nil, prepErr
 		}
-		engineID, err := eng.Start(ctx, j, m.downloadDir)
+		engineID, err := eng.Start(ctx, j, m.fallbackExecDir(ctx, j))
 		if err != nil {
 			j.Status = StatusFailed
 			j.Error = fmt.Sprintf("Failed to start download: %v", err)
@@ -1087,7 +1095,7 @@ func (m *Manager) SelectFormat(ctx context.Context, id, formatID string, subtitl
 		if prepErr := m.prepareNetworkDispatch(ctx, j, eng); prepErr != nil {
 			return nil, prepErr
 		}
-		engineID, err := eng.Start(ctx, j, m.downloadDir)
+		engineID, err := eng.Start(ctx, j, m.fallbackExecDir(ctx, j))
 		if err != nil {
 			j.Status = StatusFailed
 			j.Error = fmt.Sprintf("Failed to start download: %v", err)
@@ -2212,7 +2220,7 @@ func (m *Manager) Resume(ctx context.Context, id string) (*Job, error) {
 					return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("failed to confirm torrent start: %v", err)}
 				}
 			} else {
-				engineID, err := eng.Start(ctx, j, m.downloadDir)
+				engineID, err := eng.Start(ctx, j, m.fallbackExecDir(ctx, j))
 				if err != nil {
 					return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine start failed: %v", err)}
 				}
@@ -2351,6 +2359,9 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 			log.Printf("Cancel: cleanup workdir error for job %s: %v", j.ID, err)
 		}
 	}
+	// D-6: CANCELLED is terminal, so the staged partial and its aria2 control file can never be legitimately resumed;
+	// they live only in this Job's own work directory and are removed (never another Job's or a user's file).
+	m.cleanupStagedDirectWorkDir(ctx, j)
 
 	if m.scheduler != nil {
 		m.scheduler.Kick()
@@ -2480,7 +2491,9 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 	var directTargetFile string
 	if j.Type == TypeDownload || j.Engine == "aria2" {
 		directTargetFile = j.FinalPath
-		if directTargetFile == "" && j.EngineID != "" {
+		// A staged direct Job publishes to the destination only through finalization; before that its partial
+		// lives in its work directory (removed below), so there is no destination file to resolve from the engine.
+		if directTargetFile == "" && j.EngineID != "" && !isStagedDirect(j) {
 			if eng, ok := m.engines.Get(j.Engine); ok && eng != nil {
 				if st, err := eng.Status(ctx, j); err == nil && st != nil && st.OutputPath != "" {
 					directTargetFile = st.OutputPath
@@ -2517,14 +2530,14 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 				}
 			}
 		} else if j.Type == TypeDownload || j.Engine == "aria2" {
-			if directTargetFile == "" {
+			if directTargetFile == "" && !isStagedDirect(j) {
 				log.Printf("Delete: cannot safely determine authoritative direct download path for job %s", id)
 				return &AppError{
 					Code:    ErrStorageError,
 					Message: "cannot safely determine output path to delete",
 				}
 			}
-			if !isPathInsideDir(directTargetFile, j.DestinationDir) {
+			if directTargetFile != "" && !isPathInsideDir(directTargetFile, j.DestinationDir) {
 				log.Printf("Delete: refusing to delete unsafe direct download file path %q for job %s", directTargetFile, id)
 				return &AppError{
 					Code:    ErrStorageError,
@@ -2855,7 +2868,7 @@ func (m *Manager) Retry(ctx context.Context, id string) (*Job, error) {
 		if prepErr := m.prepareNetworkDispatch(ctx, j, eng); prepErr != nil {
 			return nil, prepErr
 		}
-		engineID, err := eng.Start(ctx, j, m.downloadDir)
+		engineID, err := eng.Start(ctx, j, m.fallbackExecDir(ctx, j))
 		if err != nil {
 			j.Status = StatusFailed
 			j.Error = fmt.Sprintf("Failed to start download: %v", err)
@@ -3103,7 +3116,7 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 	j.SpeedBytesPerSecond = status.SpeedBytesPerSecond
 	j.ETASeconds = status.ETASeconds
 	j.Progress = status.Progress
-	if j.Type == TypeDownload && status.OutputPath != "" {
+	if j.Type == TypeDownload && status.OutputPath != "" && !isStagedDirect(j) {
 		j.FinalPath = status.OutputPath
 		j.Name = filepath.Base(status.OutputPath)
 	} else if status.FileName != "" {
@@ -3198,6 +3211,30 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 			return
 		}
 
+		// D-6: a staged direct download completed in its Job-owned work directory. Only that exact file is
+		// published to the destination, through the journaled finalization path (collision policy, recovery).
+		if isStagedDirect(j) && j.FinalPath == "" {
+			size, stagedErr := stagedOutputFile(j.WorkDir, status.OutputPath)
+			if stagedErr != nil {
+				log.Printf("UpdateJobFromEngine: staged direct download of job %s cannot be finalized: %v", j.ID, stagedErr)
+				j.Status = StatusFailed
+				j.Error = fmt.Sprintf("download completed but its file cannot be finalized: %v", stagedErr)
+				j.UpdatedAt = time.Now()
+				if !persist() {
+					return
+				}
+				m.removeActive(j.ID)
+				m.publish(EventJobFailed, j)
+				m.cleanupTerminalEngineState(j)
+				if m.scheduler != nil {
+					m.scheduler.Kick()
+				}
+				return
+			}
+			m.finalizeMediaArtifact(ctx, j, status.OutputPath, size)
+			return
+		}
+
 		if j.Type == TypeDownload {
 			if status.OutputPath != "" {
 				j.FinalPath = status.OutputPath
@@ -3277,6 +3314,9 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 				log.Printf("UpdateJobFromEngine: cleanup workdir error for cancelled job %s: %v", j.ID, err)
 			}
 		}
+		// Cancelled is terminal: the staged partial can never be resumed and is the Job's own, so it is removed.
+		// (A FAILED staged download keeps its work directory: Retry resumes from it.)
+		m.cleanupStagedDirectWorkDir(ctx, j)
 		if m.scheduler != nil {
 			m.scheduler.Kick()
 		}
@@ -3396,6 +3436,10 @@ func (m *Manager) GetQueueSnapshot(ctx context.Context) (*QueueSnapshot, error) 
 		if j.Status == StatusQueued {
 			queuedCount++
 			item.WaitingReason = "waiting_for_slot"
+			if m.scheduler != nil && m.scheduler.EngineHoldReason(j.Engine) != "" {
+				// OBS-1: the job's engine is in an outage hold; it is retried automatically.
+				item.WaitingReason = "waiting_for_engine"
+			}
 			items = append(items, item)
 		} else if j.Status == StatusPaused {
 			pausedCount++
@@ -3592,6 +3636,7 @@ func (m *Manager) RunNow(ctx context.Context, id string) (*Job, error) {
 
 	if j.Status == StatusPaused {
 		j.Status = StatusQueued
+		j.Error = "" // a queued job shows job.error as its waiting reason (OBS-1); drop a stale pause-time error
 		j.UpdatedAt = now
 		if err := m.repo.Update(ctx, j); err != nil {
 			return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to update job status: %v", err)}
@@ -3819,6 +3864,9 @@ func (m *Manager) abandonLostDispatch(ctx context.Context, started *Job, eng IEn
 			log.Printf("dispatchQueuedJob: cleanup workdir after lost transition for job %s: %v", latest.ID, err)
 		}
 	}
+	if latest != nil && latest.Status == StatusCancelled {
+		m.cleanupStagedDirectWorkDir(ctx, latest)
+	}
 }
 
 // DispatchQueuedJob dispatches a queued job to its target engine.
@@ -3869,6 +3917,25 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 	targetDir := j.DestinationDir
 	if targetDir == "" {
 		targetDir = m.downloadDir
+	}
+
+	// D-6 legacy direct Jobs (created before Job-owned staging) get their own work directory on a fresh engine
+	// start. Their earlier partial data in the shared destination folder cannot be proven to be theirs, so it is
+	// neither adopted nor deleted; the transfer restarts in the Job's staging directory. A resume of a live engine
+	// task (QueueActionResume) keeps writing where it already writes.
+	if qj.Action == QueueActionStart && j.Type == TypeDownload && j.Engine == "aria2" && j.WorkDir == "" && m.storageService != nil {
+		if res, resErr := m.resolveJobStorage(ctx, "", targetDir, j.ConflictPolicy, j.ID, true); resErr == nil && res.WorkDir != "" {
+			j.WorkDir = res.WorkDir
+			won, updErr := m.repo.UpdateIfStatus(ctx, j, observed)
+			if updErr != nil {
+				return m.persistDispatchFailure(ctx, j, qj, StatusFailed, fmt.Errorf("failed to persist staging directory: %w", updErr))
+			}
+			if !won {
+				return &DispatchHandledError{Err: fmt.Errorf("job %s changed state during dispatch", j.ID)}
+			}
+		} else if resErr != nil {
+			return m.persistDispatchFailure(ctx, j, qj, StatusFailed, fmt.Errorf("failed to resolve staging directory: %w", resErr))
+		}
 	}
 
 	preflightTotal := j.TotalBytes
@@ -3934,10 +4001,7 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		}
 	}
 
-	execDir := targetDir
-	if j.Type == TypeMedia && j.WorkDir != "" {
-		execDir = j.WorkDir
-	}
+	execDir := engineExecDir(j, targetDir)
 
 	if m.dispatchCancelled(j.ID) {
 		// Cancelled while preflight ran: do not start an engine for a job that is already CANCELLED.

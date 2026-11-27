@@ -1,5 +1,5 @@
 import type { Job, QueuedJob } from '../../types';
-import { priorityLabel } from '../../downloadUi';
+import { priorityLabel, queueWaitingText } from '../../downloadUi';
 
 interface JobQueueStatusProps {
   job: Job;
@@ -20,10 +20,14 @@ export function JobQueueStatus({ job, queueEntry }: JobQueueStatusProps) {
         {queueEntry?.position !== undefined && (
           <span>Position #{queueEntry.position}</span>
         )}
-        {queueEntry?.waitingReason && (
-          <span className="text-warning">· {queueEntry.waitingReason}</span>
+        {queueEntry?.waitingReason && queueEntry.waitingReason !== 'waiting_for_engine' && (
+          <span className="text-warning">· {queueWaitingText(queueEntry.waitingReason)}</span>
         )}
       </div>
+      {/* OBS-1: a queued job held by an engine outage carries its reason in job.error. */}
+      {job.error && (
+        <p className="mt-1 text-warning" role="status">{job.error}</p>
+      )}
     </div>
   );
 }

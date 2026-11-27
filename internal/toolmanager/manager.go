@@ -43,6 +43,8 @@ type Manager struct {
 	// probeAria2Fn probes an aria2 RPC endpoint and returns (version, error).
 	probeAria2Fn func(ctx context.Context, url string) (string, error)
 	httpClient   *http.Client
+	// aria2Secret is the configured aria2 RPC secret (ARIA2_SECRET), used only to authenticate the health probe.
+	aria2Secret string
 
 	managedState
 }
@@ -322,6 +324,18 @@ func (m *Manager) resolveAria2(ctx context.Context) (*ToolInfo, error) {
 	// Probe actual RPC endpoint
 	ver, err := m.probeAria2Fn(ctx, rpcURL)
 	if err != nil {
+		m.mu.RLock()
+		secretConfigured := m.aria2Secret != ""
+		m.mu.RUnlock()
+		diagnostic := fmt.Sprintf("aria2 RPC endpoint %s is configured but unreachable: %v", rpcURL, err)
+		switch {
+		case errors.Is(err, errAria2Unauthorized) && secretConfigured:
+			diagnostic = fmt.Sprintf("aria2 RPC endpoint %s is reachable but rejected the configured RPC secret. Check that ARIA2_SECRET matches the daemon's --rpc-secret.", rpcURL)
+		case errors.Is(err, errAria2Unauthorized):
+			diagnostic = fmt.Sprintf("aria2 RPC endpoint %s is reachable but requires an RPC secret, and none is configured. Set ARIA2_SECRET to the daemon's --rpc-secret.", rpcURL)
+		case errors.Is(err, errAria2Timeout):
+			diagnostic = fmt.Sprintf("aria2 RPC endpoint %s is configured but did not respond in time (unresponsive).", rpcURL)
+		}
 		info := &ToolInfo{
 			Name:               ToolAria2,
 			PlatformArch:       fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
@@ -330,11 +344,11 @@ func (m *Manager) resolveAria2(ctx context.Context) (*ToolInfo, error) {
 			VerificationStatus: VerificationStatusFailed,
 			Status:             StatusUnreachable,
 			Provenance:         ProvenanceExternalAPI,
-			Diagnostic:         fmt.Sprintf("aria2 RPC endpoint %s is configured but unreachable: %v", rpcURL, err),
+			Diagnostic:         diagnostic,
 			ProbedAt:           time.Now().UTC(),
 		}
 		m.recordTool(ctx, info)
-		log.Printf("toolmanager: aria2 RPC at %s unreachable: %v", rpcURL, err)
+		log.Printf("toolmanager: aria2 RPC at %s not available: %v", rpcURL, err)
 		return info, nil // non-fatal
 	}
 
@@ -557,8 +571,35 @@ func (m *Manager) defaultProbeQBit(ctx context.Context, baseURL string) (string,
 	return ver, nil
 }
 
-// defaultProbeAria2 performs a JSON-RPC call to aria2.getVersion.
+// Probe failure classes for aria2. They select the diagnostic text only; the persisted status stays StatusUnreachable.
+var (
+	errAria2Unauthorized = errors.New("aria2 rejected the RPC secret")
+	errAria2Timeout      = errors.New("aria2 RPC did not respond in time")
+)
+
+// RegisterAria2Secret sets the RPC secret the health probe sends, the same ARIA2_SECRET the download engine uses. It
+// is held in memory only: it is never written to ToolInfo, the execution repository, diagnostics, or logs.
+func (m *Manager) RegisterAria2Secret(secret string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.aria2Secret = secret
+}
+
+// defaultProbeAria2 performs an authenticated (when a secret is configured) JSON-RPC call to aria2.getVersion, using
+// the same "token:<secret>" convention as the aria2 engine client.
 func (m *Manager) defaultProbeAria2(ctx context.Context, rpcURL string) (string, error) {
+	m.mu.RLock()
+	secret := m.aria2Secret
+	m.mu.RUnlock()
+	ver, err := m.probeAria2WithSecret(ctx, rpcURL, secret)
+	if err != nil && secret != "" && strings.Contains(err.Error(), secret) {
+		// Defence in depth: no error text may carry the secret, even if a server echoes it back.
+		return "", errors.New(strings.ReplaceAll(err.Error(), secret, "<redacted>"))
+	}
+	return ver, err
+}
+
+func (m *Manager) probeAria2WithSecret(ctx context.Context, rpcURL, secret string) (string, error) {
 	type rpcReq struct {
 		JSONRPC string        `json:"jsonrpc"`
 		ID      string        `json:"id"`
@@ -575,7 +616,11 @@ func (m *Manager) defaultProbeAria2(ctx context.Context, rpcURL string) (string,
 		} `json:"error"`
 	}
 
-	payload, _ := json.Marshal(rpcReq{JSONRPC: "2.0", ID: "tm-probe", Method: "aria2.getVersion", Params: []interface{}{}})
+	params := []interface{}{}
+	if secret != "" {
+		params = append(params, "token:"+secret)
+	}
+	payload, _ := json.Marshal(rpcReq{JSONRPC: "2.0", ID: "tm-probe", Method: "aria2.getVersion", Params: params})
 	req, err := http.NewRequestWithContext(ctx, "POST", rpcURL, bytes.NewReader(payload))
 	if err != nil {
 		return "", fmt.Errorf("failed to create request: %w", err)
@@ -584,6 +629,10 @@ func (m *Manager) defaultProbeAria2(ctx context.Context, rpcURL string) (string,
 
 	resp, err := m.httpClient.Do(req)
 	if err != nil {
+		var netErr interface{ Timeout() bool }
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &netErr) && netErr.Timeout()) {
+			return "", errAria2Timeout
+		}
 		return "", fmt.Errorf("connection failed: %w", err)
 	}
 	defer resp.Body.Close()
@@ -592,16 +641,22 @@ func (m *Manager) defaultProbeAria2(ctx context.Context, rpcURL string) (string,
 	if err != nil {
 		return "", fmt.Errorf("failed to read response: %w", err)
 	}
+
+	// aria2 answers a missing or wrong token with a JSON-RPC error (code 1, "Unauthorized"), typically on HTTP 400,
+	// so the error body is inspected before the status code.
+	var rpcR rpcResp
+	parseErr := json.Unmarshal(body, &rpcR)
+	if parseErr == nil && rpcR.Error != nil {
+		if rpcR.Error.Code == 1 && strings.EqualFold(strings.TrimSpace(rpcR.Error.Message), "Unauthorized") {
+			return "", errAria2Unauthorized
+		}
+		return "", fmt.Errorf("aria2 RPC error %d: %s", rpcR.Error.Code, rpcR.Error.Message)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
-
-	var rpcR rpcResp
-	if err := json.Unmarshal(body, &rpcR); err != nil {
-		return "", fmt.Errorf("failed to parse response: %w", err)
-	}
-	if rpcR.Error != nil {
-		return "", fmt.Errorf("aria2 RPC error %d: %s", rpcR.Error.Code, rpcR.Error.Message)
+	if parseErr != nil {
+		return "", fmt.Errorf("failed to parse response: %w", parseErr)
 	}
 	if rpcR.Result.Version == "" {
 		return "", fmt.Errorf("empty version in response")

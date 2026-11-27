@@ -73,6 +73,9 @@ type Scheduler struct {
 	reconciliationRetryCurrent time.Duration
 	reconciliationRetryTimer   *time.Timer
 
+	// engineHolds tracks engines in an outage hold (OBS-1, engine_hold.go); guarded by mu.
+	engineHolds map[string]*engineHold
+
 	kickCh chan struct{}
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -468,6 +471,10 @@ func (s *Scheduler) schedule() {
 				if s.engineMaintenancePending(candidate.Job.Engine) {
 					continue
 				}
+				// OBS-1: the engine is in an outage hold; its jobs stay queued until the hold expires.
+				if s.engineHeld(candidate.Job.Engine) {
+					continue
+				}
 
 				engine := candidate.Job.Engine
 				needsProcessing := false
@@ -545,6 +552,10 @@ func (s *Scheduler) schedule() {
 		}
 		if s.engineMaintenancePending(next.Job.Engine) {
 			// Head job's engine awaits restart after a tool update; stop filling rather than spin on it.
+			return
+		}
+		if s.engineHeld(next.Job.Engine) {
+			// OBS-1: head job's engine is in an outage hold; the hold timer kicks the scheduler when it expires.
 			return
 		}
 
@@ -829,6 +840,20 @@ func (s *Scheduler) dispatchSingle(next *QueuedJob) error {
 	}
 
 	dispatchErr := s.dispatchFn(s.ctx, next)
+	if dispatchErr == nil {
+		s.releaseEngineHold(current.Engine)
+	}
+	if dispatchErr != nil && IsEngineUnavailable(dispatchErr) {
+		// OBS-1: the engine could not serve the dispatch at all. Nothing was started for this job: keep it QUEUED
+		// (queue entry untouched) with a visible reason, and hold the engine with backoff instead of failing it.
+		var pErr *DispatchPersistenceError
+		var handledErr *DispatchHandledError
+		if !errors.As(dispatchErr, &pErr) && !errors.As(dispatchErr, &handledErr) {
+			s.keepQueuedForEngineOutage(current, current.Status, dispatchErr)
+			s.releaseGovernorLease(next.JobID)
+			return nil
+		}
+	}
 	if dispatchErr != nil {
 		var handledErr *DispatchHandledError
 		if errors.As(dispatchErr, &handledErr) {

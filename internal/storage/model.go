@@ -54,7 +54,9 @@ type StorageResolution struct {
 // IStorageService manages path resolution, preflight checks, file finalization, and workdir lifecycles.
 type IStorageService interface {
 	GetEffectiveDefaultDownloadDir(ctx context.Context) string
-	ResolveDestination(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, isMedia bool) (*StorageResolution, error)
+	// ResolveDestination resolves the destination; needsWorkDir requests a Job-owned staging work directory (media
+	// and direct aria2 downloads) under the effective temporary directory.
+	ResolveDestination(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, needsWorkDir bool) (*StorageResolution, error)
 	PrepareWorkDir(ctx context.Context, jobID, workDir string) error
 	Preflight(ctx context.Context, destinationDir, workDir string, totalBytes, completedBytes int64) error
 	ResolveFinalPath(srcPath, destinationDir string, policy FilenameConflictPolicy) (string, error)

@@ -1927,9 +1927,11 @@ func TestMediaCompletion_FinalizeError_CleansEngineAfterFailedPersistence(t *tes
 }
 
 func TestDispatch_ExternalExecutionPersistenceKind(t *testing.T) {
-	mgr, jobRepo, queueRepo, _, downloadDir, _ := setupStorageTestEnv(t)
+	mgr, jobRepo, queueRepo, _, downloadDir, dataDir := setupStorageTestEnv(t)
 	ctx := context.Background()
 
+	// A direct Job as created since D-6: it owns a staging work directory, so the only persistence write in this
+	// dispatch is the post-start one under test.
 	j := &Job{
 		ID:             "job_ext_kind_test",
 		Source:         "https://example.com/fileExtKind.zip",
@@ -1938,6 +1940,7 @@ func TestDispatch_ExternalExecutionPersistenceKind(t *testing.T) {
 		Engine:         "aria2",
 		Type:           TypeDownload,
 		DestinationDir: downloadDir,
+		WorkDir:        filepath.Join(dataDir, "tmp", "job_ext_kind_test"),
 		CreatedAt:      time.Now(),
 		UpdatedAt:      time.Now(),
 	}

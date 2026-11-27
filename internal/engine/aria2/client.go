@@ -3,13 +3,40 @@ package aria2
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 )
+
+// UnavailableError reports that the aria2 daemon could not serve a request at all: it is unreachable, did not
+// answer in time, or rejected GoDownloader's RPC secret. No download was attempted, so the work is not at fault;
+// the scheduler keeps such work queued and retries later instead of failing it (OBS-1). Messages never contain
+// the secret.
+type UnavailableError struct {
+	Msg string
+	Err error
+}
+
+func (e *UnavailableError) Error() string {
+	if e.Err != nil {
+		return e.Msg + ": " + e.Err.Error()
+	}
+	return e.Msg
+}
+
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// EngineUnavailable marks the error for the job scheduler's engine-hold policy.
+func (e *UnavailableError) EngineUnavailable() bool { return true }
+
+// ErrRPCUnauthorized is returned when the aria2 daemon rejects the configured RPC secret (JSON-RPC error 1,
+// "Unauthorized"). The message is actionable and never contains the secret.
+var ErrRPCUnauthorized error = &UnavailableError{Msg: "aria2 rejected GoDownloader's RPC secret; make sure ARIA2_SECRET matches the aria2 daemon's --rpc-secret"}
 
 // Client communicates with aria2c via JSON-RPC.
 type Client struct {
@@ -95,7 +122,11 @@ func (c *Client) call(method string, params ...interface{}) (json.RawMessage, er
 
 	resp, err := c.httpClient.Post(c.rpcURL, "application/json", bytes.NewReader(body))
 	if err != nil {
-		return nil, fmt.Errorf("rpc call failed: %w", err)
+		var netErr interface{ Timeout() bool }
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return nil, &UnavailableError{Msg: fmt.Sprintf("aria2 did not respond at %s in time (the daemon may be busy or paused)", c.rpcURL), Err: err}
+		}
+		return nil, &UnavailableError{Msg: fmt.Sprintf("aria2 is not reachable at %s (is the aria2 daemon running?)", c.rpcURL), Err: err}
 	}
 	defer resp.Body.Close()
 
@@ -110,6 +141,9 @@ func (c *Client) call(method string, params ...interface{}) (json.RawMessage, er
 	}
 
 	if rpcResp.Error != nil {
+		if rpcResp.Error.Code == 1 && strings.EqualFold(strings.TrimSpace(rpcResp.Error.Message), "Unauthorized") {
+			return nil, ErrRPCUnauthorized
+		}
 		return nil, fmt.Errorf("aria2 error %d: %s", rpcResp.Error.Code, rpcResp.Error.Message)
 	}
 

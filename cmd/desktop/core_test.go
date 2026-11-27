@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -74,8 +75,12 @@ func TestDesktopCoreDispatchesQueuedJob(t *testing.T) {
 			t.Fatalf("get: %v", err)
 		}
 		if got.Status != job.StatusQueued {
-			// The aria2 endpoint is unreachable, so dispatch ends in a start failure; any transition out of
-			// QUEUED proves the scheduler loop picked the job up.
+			// Any transition out of QUEUED proves the scheduler loop picked the job up.
+			return
+		}
+		if strings.HasPrefix(got.Error, "Waiting for aria2: ") {
+			// The aria2 endpoint is unreachable. Since OBS-1 an engine outage keeps the job QUEUED (instead of
+			// failing it) and records the reason; only the dispatch path writes it, so the scheduler did pick it up.
 			return
 		}
 		if time.Now().After(deadline) {

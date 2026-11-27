@@ -94,7 +94,7 @@ func (s *StorageService) getEffectiveDefaults(ctx context.Context) (defaultDir, 
 }
 
 // ResolveDestination resolves an immutable StorageResolution for a new job.
-func (s *StorageService) ResolveDestination(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, isMedia bool) (*StorageResolution, error) {
+func (s *StorageService) ResolveDestination(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, needsWorkDir bool) (*StorageResolution, error) {
 	categoryID = strings.TrimSpace(categoryID)
 	customDest = strings.TrimSpace(customDest)
 
@@ -156,8 +156,10 @@ func (s *StorageService) ResolveDestination(ctx context.Context, categoryID, cus
 		return nil, fmt.Errorf("%w: invalid conflict policy %s", ErrInvalidDestination, resolvedPolicy)
 	}
 
+	// A Job-owned work directory keyed by the Job ID: engine partial state written there can only ever be adopted by
+	// the same Job (D-6), never by another Job whose output has the same file name.
 	resolvedWorkDir := ""
-	if isMedia {
+	if needsWorkDir {
 		resolvedWorkDir = filepath.Join(effectiveTempDir, jobID)
 	}
 

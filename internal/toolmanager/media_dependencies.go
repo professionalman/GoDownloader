@@ -265,6 +265,17 @@ func (m *Manager) MediaDependencies(ctx context.Context) MediaDependencyStatus {
 		probeBase = ffmpegPath
 	}
 	ffprobe := m.inspectFFprobe(ctx, probeBase)
+	// OBS-4: while FFmpeg awaits a restart, FFprobe is judged against the running engine and reads "Not found …
+	// place ffprobe next to ffmpeg" even when it already sits next to the new FFmpeg. Report it the same way as
+	// FFmpeg instead: found, usable after restart.
+	if ffmpeg.RestartRequired && ffprobe.State == DependencyMissing && ffmpegPath != "" {
+		if next := m.inspectFFprobe(ctx, ffmpegPath); next.Available {
+			next.RestartRequired = true
+			next.Diagnostic = strings.TrimSpace(next.Diagnostic + " Found next to the new FFmpeg; the running media " +
+				"engine cannot use it yet. Restart GoDownloader to use it.")
+			ffprobe = next
+		}
+	}
 	st := MediaDependencyStatus{
 		Ytdlp:             m.YtdlpStatus(ctx),
 		FFmpeg:            ffmpeg,
@@ -308,7 +319,7 @@ func missingRequirements(reqs ...requirement) string {
 func mediaWorkflows(st MediaDependencyStatus) []WorkflowReadiness {
 	ytdlpReady := st.Ytdlp.Available && !st.Ytdlp.RestartRequired
 	ffmpegReady := st.FFmpeg.Available && !st.FFmpeg.RestartRequired
-	ffprobeReady := st.FFprobe.Available
+	ffprobeReady := st.FFprobe.Available && !st.FFprobe.RestartRequired
 
 	ytdlpReq := requirement{ytdlpReady, "yt-dlp"}
 	ffmpegReq := requirement{ffmpegReady, "FFmpeg"}

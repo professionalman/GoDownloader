@@ -307,6 +307,11 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		log.Printf("recovery: engine status failed for job %s: %v", j.ID, err)
 		j.Status = StatusFailed
 		j.Error = "Download engine state could not be recovered."
+		if j.Engine == "aria2" {
+			// OBS-3: the aria2 client's errors are classified and secret-free (unreachable, timeout, rejected secret,
+			// unknown GID), so the reason is shown instead of only the generic text.
+			j.Error = fmt.Sprintf("Download engine state could not be recovered: %v", err)
+		}
 		j.SpeedBytesPerSecond = 0
 		j.ETASeconds = 0
 		j.UpdatedAt = time.Now()
@@ -368,6 +373,21 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 
 	case StatusCompleted:
 		log.Printf("recovery: job %s completed in engine", j.ID)
+		if isStagedDirect(j) {
+			// D-6: the engine finished in the Job's work directory while GoDownloader was not running. Completion
+			// requires publication through the journaled finalization path, exactly as for a live completion.
+			size, stagedErr := stagedOutputFile(j.WorkDir, status.OutputPath)
+			if stagedErr != nil {
+				log.Printf("recovery: staged direct download of job %s cannot be finalized: %v", j.ID, stagedErr)
+				m.failJobWithReason(ctx, j, fmt.Sprintf("download completed but its file cannot be finalized: %v", stagedErr))
+				if summary != nil {
+					summary.Issues = append(summary.Issues, RecoveryIssue{JobID: j.ID, Kind: RecoveryIssueFinalizationFailed})
+				}
+				return
+			}
+			m.finalizeMediaArtifact(ctx, j, status.OutputPath, size)
+			return
+		}
 		if j.Type == TypeDownload && status.FileName != "" {
 			j.FinalPath = filepath.Join(j.DestinationDir, status.FileName)
 		} else if j.Type == TypeTorrent {

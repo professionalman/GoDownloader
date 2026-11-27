@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { JobPriority, QueuedJob, QueueSnapshot } from '../types';
-import { cx, jobStatusLabel, priorityLabel, statusToneClass } from '../downloadUi';
+import { cx, jobStatusLabel, priorityLabel, queueWaitingText, statusToneClass } from '../downloadUi';
 
 interface QueueSectionProps {
   snapshot: QueueSnapshot | null;
@@ -141,9 +141,7 @@ export function QueueSection({
                               </span>
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {item.waitingReason === 'paused_by_user'
-                                ? 'Paused by user'
-                                : item.waitingReason || 'Waiting for an available download slot'}
+                              {queueWaitingText(item.waitingReason, job?.error)}
                             </p>
 
                             <div className="mt-3 flex flex-wrap gap-1.5">

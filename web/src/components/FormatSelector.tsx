@@ -219,8 +219,14 @@ export function groupAudioFormats(formats: MediaFormat[]): {
   audioItems: MediaFormat[];
   bestAudioFormat: MediaFormat | null;
 } {
+  // A format is audio when it says so, or when it has neither a video codec nor a picture size. Progressive
+  // formats whose codecs yt-dlp could not name (e.g. Vimeo `http-720p`) still have a resolution: they are video
+  // with audio, not audio choices (OBS-6).
   const audioFormats = formats.filter(
-    f => !f.vcodec || f.vcodec === 'none' || f.quality === 'audio only' || f.resolution === 'audio only'
+    f =>
+      f.quality === 'audio only' ||
+      f.resolution === 'audio only' ||
+      ((!f.vcodec || f.vcodec === 'none') && !f.resolution)
   );
 
   if (audioFormats.length === 0) {

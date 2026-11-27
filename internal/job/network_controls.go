@@ -99,7 +99,12 @@ func (m *Manager) prepareNetworkDispatch(ctx context.Context, j *Job, engine IEn
 			if err := m.applyCachedLimit("global:"+j.Engine, st.Network.GlobalDownloadLimitBytesPerSecond, func() error {
 				return controller.SetGlobalDownloadLimit(ctx, st.Network.GlobalDownloadLimitBytesPerSecond)
 			}); err != nil {
-				return &AppError{Code: ErrNetworkSettingApplicationFailed, Message: "failed to apply global download limit"}
+				if IsEngineUnavailable(err) {
+					// OBS-1: keep the error chain so the scheduler holds the engine instead of failing the job.
+					return fmt.Errorf("failed to apply global download limit: %w", err)
+				}
+				// Keep the engine's reason (e.g. aria2 unreachable or rejecting the RPC secret); it never carries secrets.
+				return &AppError{Code: ErrNetworkSettingApplicationFailed, Message: fmt.Sprintf("failed to apply global download limit: %v", err)}
 			}
 		}
 	}

@@ -108,6 +108,7 @@ func (e *Engine) AnalyzeWithPolicy(ctx context.Context, url string, policy *netw
 	}
 
 	formats := normalizeFormats(raw.Formats)
+	applyBitrateSizeEstimates(formats, raw.Formats, raw.Duration)
 	bestAudio := selectBestAudioFormat(raw.Formats, formats)
 	subtitles := normalizeSubtitles(raw.Subtitles, raw.AutomaticCaptions, raw.Language)
 
@@ -238,6 +239,28 @@ func normalizeFormats(rawFormats []ytdlpFormat) []job.MediaFormat {
 	})
 
 	return formats
+}
+
+// applyBitrateSizeEstimates fills a missing size from the format's total bitrate and the media duration, the way
+// yt-dlp's own format table does (filesize_from_tbr: duration × tbr kbit/s × 1000/8, shown there with a "~").
+// HLS/DASH formats often carry neither filesize nor filesize_approx in the JSON, so without this every size showed
+// "Size unavailable" although `yt-dlp -F` printed one (OBS-5). Reported sizes always win over the estimate.
+func applyBitrateSizeEstimates(formats []job.MediaFormat, rawFormats []ytdlpFormat, duration float64) {
+	if duration <= 0 {
+		return
+	}
+	tbr := make(map[string]float64, len(rawFormats))
+	for _, f := range rawFormats {
+		tbr[f.FormatID] = f.TBR
+	}
+	for i := range formats {
+		if formats[i].FileSize > 0 {
+			continue
+		}
+		if rate := tbr[formats[i].FormatID]; rate > 0 {
+			formats[i].FileSize = int64(duration * rate * 1000 / 8)
+		}
+	}
 }
 
 // buildQualityLabel generates a human-readable quality string.

@@ -132,6 +132,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	toolMgr.RegisterConfig(toolmanager.ToolYtdlp, cfg.YtdlpPath)
 	toolMgr.RegisterConfig(toolmanager.ToolFFmpeg, cfg.FFmpegPath)
 	toolMgr.RegisterConfig(toolmanager.ToolAria2, cfg.Aria2RPCURL)
+	toolMgr.RegisterAria2Secret(cfg.Aria2Secret) // same secret as the aria2 engine below; the probe must authenticate
 	toolMgr.RegisterConfig(toolmanager.ToolQBittorrent, effectiveQBitURL)
 
 	_ = toolMgr.RevalidateActiveRecords(ctx)

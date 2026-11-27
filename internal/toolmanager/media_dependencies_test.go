@@ -380,3 +380,43 @@ func TestMediaWorkflows_NothingInstalledWording(t *testing.T) {
 		}
 	}
 }
+
+// OBS-4: while FFmpeg awaits a restart, an FFprobe already next to the new FFmpeg is reported as found and
+// restart-required, not as "Not found … place ffprobe next to ffmpeg".
+func TestMediaDependencies_FFprobeNextToNewFFmpegRequiresRestart(t *testing.T) {
+	m := mediaTestManager(t)
+	f := newFakeTools(t)
+	f.install(m)
+	m.SetEngineFFmpegPath("") // startup: no usable FFmpeg
+	ff := f.file(t, "cfg", "ffmpeg", "ok")
+	f.file(t, "cfg", "ffprobe", "ok")
+	m.RegisterConfig(ToolFFmpeg, ff)
+
+	st := m.MediaDependencies(context.Background())
+	if !st.FFmpeg.RestartRequired {
+		t.Fatalf("precondition: FFmpeg restart required: %+v", st.FFmpeg)
+	}
+	if !st.FFprobe.Available || !st.FFprobe.RestartRequired || strings.Contains(st.FFprobe.Diagnostic, "place ffprobe") ||
+		!strings.Contains(st.FFprobe.Diagnostic, "Restart GoDownloader") {
+		t.Fatalf("FFprobe next to the new FFmpeg must read restart-required: %+v", st.FFprobe)
+	}
+	for _, w := range st.Workflows {
+		if (w.ID == "merge_video_audio" || w.ID == "subtitle_postprocessing") && w.Ready {
+			t.Fatalf("%s reported ready before the restart", w.ID)
+		}
+	}
+}
+
+// Without an FFprobe next to the new FFmpeg the actionable "not found" hint stays.
+func TestMediaDependencies_FFprobeMissingNextToNewFFmpegKeepsHint(t *testing.T) {
+	m := mediaTestManager(t)
+	f := newFakeTools(t)
+	f.install(m)
+	m.SetEngineFFmpegPath("")
+	m.RegisterConfig(ToolFFmpeg, f.file(t, "cfg", "ffmpeg", "ok"))
+
+	st := m.MediaDependencies(context.Background())
+	if st.FFprobe.Available || st.FFprobe.RestartRequired || !strings.Contains(st.FFprobe.Diagnostic, "place ffprobe") {
+		t.Fatalf("missing FFprobe must keep its hint: %+v", st.FFprobe)
+	}
+}

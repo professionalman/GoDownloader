@@ -1,12 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TrackerSource, UpdateSettingsPayload } from '../types';
 import { createTrackerSource, deleteTrackerSource, getTrackerSources, refreshAllTrackerSources, refreshTrackerSource, updateTrackerSource } from '../api';
 
 interface Props {
   settings: AppSettings | null;
   onSave: (payload: UpdateSettingsPayload) => Promise<void>;
-  activeSection?: 'all' | 'network' | 'direct' | 'torrents' | 'trackers';
+  // 'none' keeps the panel mounted (so unsaved edits survive tab switches) while every section is hidden.
+  activeSection?: 'all' | 'network' | 'direct' | 'torrents' | 'trackers' | 'none';
+  onDirtyChange?: (dirty: boolean) => void;
 }
+
+// Sections whose fields are persisted together by the single "Save network controls" action.
+const SAVED_TOGETHER = ['all', 'network', 'direct', 'torrents'] as const;
 
 interface TrackerSourceRowProps {
   source: TrackerSource;
@@ -57,7 +62,7 @@ const TrackerSourceRow: React.FC<TrackerSourceRowProps> = ({ source, onChanged, 
   );
 };
 
-export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSection = 'all' }) => {
+export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSection = 'all', onDirtyChange }) => {
   const network = settings?.network;
   const torrent = settings?.torrent;
   const [globalLimit, setGlobalLimit] = useState(network?.globalDownloadLimitBytesPerSecond ?? 0);
@@ -96,6 +101,26 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   const [sourceEnabled, setSourceEnabled] = useState(true);
   const [sourceInterval, setSourceInterval] = useState(3600);
   const [status, setStatus] = useState('');
+  const [trackerStatus, setTrackerStatus] = useState('');
+  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
+
+  // Unsaved-change tracking for the fields saved together. Secrets contribute only "was something entered".
+  const snapshot = JSON.stringify([
+    globalLimit, proxyMode, proxyProtocol, proxyHost, proxyPort, proxyUsername, proxyPassword !== '', clearPassword,
+    userAgent, headerLines, maxAttempts, retryWait, connectTimeout, requestTimeout, split, connections, minSplitMiB,
+    torrentDownload, torrentUpload, seedingMode, seedRatio, seedHours, autoTrackers,
+    qbitURL, qbitUsername, qbitPassword !== '', clearQBitPassword,
+  ]);
+  const baselineRef = useRef(snapshot);
+  const [resyncBaseline, setResyncBaseline] = useState(false);
+  useEffect(() => {
+    if (resyncBaseline) {
+      baselineRef.current = snapshot;
+      setResyncBaseline(false);
+    }
+  }, [resyncBaseline, snapshot]);
+  const dirty = !resyncBaseline && snapshot !== baselineRef.current;
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     getTrackerSources().then(setSources).catch(() => setSources([]));
@@ -152,6 +177,20 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
     setQBitPassword('');
     setClearQBitPassword(false);
     setStatus('Settings saved. Restart GoDownloader to apply qBittorrent connection changes.');
+  };
+
+  const handleSave = async () => {
+    setSaveState('saving');
+    setStatus('');
+    try {
+      await savePower();
+      setSaveState('saved');
+      setResyncBaseline(true);
+    } catch (error) {
+      // Nothing was persisted (the backend validates the whole request first); keep the edits and say so.
+      setSaveState('error');
+      setStatus(`Settings were not saved: ${error instanceof Error ? error.message : String(error)}`);
+    }
   };
 
   const addSource = async () => {
@@ -269,10 +308,14 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
             </label>
           )}
         </div>
-
-        <button type="button" className="btn btn-primary" onClick={() => savePower().catch((error) => setStatus(error.message))} style={{ marginTop: '12px' }}>Save network controls</button>
-        {status && <div className="setting-notice">{status}</div>}
       </section>
+      {/* One save bar for the Network, Direct Downloads and Torrents tabs: all three are persisted by one request. */}
+      <div className="setting-section" hidden={!(SAVED_TOGETHER as readonly string[]).includes(activeSection)}>
+        <span className="setting-hint" style={{ display: 'block' }}>Saves the Network, Direct Downloads and Torrents settings together.</span>
+        {dirty && saveState !== 'saving' && <div className="setting-notice" role="status">Unsaved changes. They are not applied until you save.</div>}
+        <button type="button" className="btn btn-primary" onClick={() => void handleSave()} disabled={saveState === 'saving'} style={{ marginTop: '12px' }}>{saveState === 'saving' ? 'Saving…' : 'Save network controls'}</button>
+        {status && saveState !== 'saving' && <div className="setting-notice" role={saveState === 'error' ? 'alert' : 'status'}>{status}</div>}
+      </div>
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'trackers'}>
         <h4>Tracker Sources</h4>
         {sources.map((source) => <TrackerSourceRow
@@ -280,7 +323,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
           source={source}
           onChanged={(updated) => setSources((all) => all.map((item) => item.id === updated.id ? updated : item))}
           onDeleted={(id) => setSources((all) => all.filter((item) => item.id !== id))}
-          onError={setStatus}
+          onError={setTrackerStatus}
         />)}
         <div className="power-grid">
           <label>Name<input aria-label="New tracker source name" value={sourceName} onChange={(e) => setSourceName(e.target.value)} /></label>
@@ -288,8 +331,9 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
           <label>Refresh interval (seconds)<input aria-label="New tracker refresh interval" type="number" min="900" max="2592000" value={sourceInterval} onChange={(e) => setSourceInterval(Number(e.target.value))} /></label>
           <label><input aria-label="New tracker source enabled" type="checkbox" checked={sourceEnabled} onChange={(e) => setSourceEnabled(e.target.checked)} /> Enabled</label>
         </div>
-        <button type="button" className="btn btn-secondary" onClick={() => addSource().catch((error) => setStatus(error.message))}>Add source</button>{' '}
-        <button type="button" className="btn btn-secondary" onClick={() => refreshAllTrackerSources().then(() => getTrackerSources().then(setSources)).catch((error) => setStatus(error.message))}>Refresh all</button>
+        <button type="button" className="btn btn-secondary" onClick={() => addSource().catch((error) => setTrackerStatus(error.message))}>Add source</button>{' '}
+        <button type="button" className="btn btn-secondary" onClick={() => refreshAllTrackerSources().then(() => getTrackerSources().then(setSources)).catch((error) => setTrackerStatus(error.message))}>Refresh all</button>
+        {trackerStatus && <div className="setting-notice" role="alert">{trackerStatus}</div>}
       </section>
     </>
   );

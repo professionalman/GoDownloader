@@ -194,6 +194,32 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [onClose, saving]);
 
+  // OBS-7: General and Storage edits are compared with the loaded settings, so Save/Discard appear only when
+  // something actually changed (the same model as the D-5 network save bar).
+  const baseline = {
+    maxConcurrent: settings?.queue?.maxConcurrentDownloads || settings?.maxConcurrentDownloads || 3,
+    downloadDir: settings?.storage?.defaultDownloadDirectory || '',
+    tempDir: settings?.storage?.temporaryDirectory || '',
+    minFreeSpaceGiB: (settings?.storage?.minimumFreeSpaceBytes || 1073741824) / 1024 ** 3,
+    conflictPolicy: (settings?.storage?.defaultConflictPolicy || 'rename') as FilenameConflictPolicy,
+  };
+  const coreDirty =
+    maxConcurrent !== baseline.maxConcurrent ||
+    downloadDir !== baseline.downloadDir ||
+    tempDir !== baseline.tempDir ||
+    minFreeSpaceGiB !== baseline.minFreeSpaceGiB ||
+    conflictPolicy !== baseline.conflictPolicy;
+
+  const discardCoreChanges = () => {
+    setMaxConcurrent(baseline.maxConcurrent);
+    setDownloadDir(baseline.downloadDir);
+    setTempDir(baseline.tempDir);
+    setMinFreeSpaceGiB(baseline.minFreeSpaceGiB);
+    setConflictPolicy(baseline.conflictPolicy);
+    setError('');
+    setSuccess('');
+  };
+
   const saveCoreSettings = async () => {
     if (maxConcurrent < 1 || maxConcurrent > 20) throw new Error('Max concurrent downloads must be between 1 and 20');
     if (minFreeSpaceGiB < 0) throw new Error('Minimum free space must be non-negative');
@@ -251,6 +277,11 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
   };
 
   const powerSection = section === 'network' || section === 'direct' || section === 'torrents' || section === 'trackers';
+  // Once opened, the network panel stays mounted (hidden) while Settings is open, so its unsaved edits survive tab
+  // switches instead of being silently discarded.
+  const [powerMounted, setPowerMounted] = useState(false);
+  const [powerDirty, setPowerDirty] = useState(false);
+  useEffect(() => { if (powerSection) setPowerMounted(true); }, [powerSection]);
 
   return (
     <div className="fixed inset-0 z-50 grid bg-black/75 sm:place-items-center sm:p-4" onMouseDown={(event) => {
@@ -378,7 +409,10 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
 
             {section === 'media-auth' && <MediaAuthPanel />}
 
-            {powerSection && <PowerSettingsPanel settings={settings} onSave={onSave} activeSection={section} />}
+            {/* The panel's fields are initialised from settings, so it is only rendered once they are loaded; saving
+                defaults over unloaded settings would overwrite the stored configuration. */}
+            {powerSection && !settings && <p role="status" className="text-sm text-muted-foreground">Settings have not loaded yet, so these settings cannot be edited. Close and reopen Settings to try again.</p>}
+            {settings && (powerSection || powerMounted) && <PowerSettingsPanel settings={settings} onSave={onSave} activeSection={powerSection ? section : 'none'} onDirtyChange={setPowerDirty} />}
 
             {section === 'dependencies' && (
               <div className="space-y-4">
@@ -446,10 +480,19 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
           </form>
         </div>
 
+        {powerDirty && !(section === 'network' || section === 'direct' || section === 'torrents') && <div className="mx-4 mb-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning" role="status">Unsaved Network, Direct Downloads or Torrents changes. Save them from one of those tabs before closing Settings; other Save buttons do not include them.</div>}
         {(error || success) && <div className={cx('mx-4 mb-3 rounded-md border px-3 py-2 text-xs', error ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-success/35 bg-success/10 text-success')} role={error ? 'alert' : 'status'}>{error || success}</div>}
+        {coreDirty && !(section === 'general' || section === 'storage') && <div className="mx-4 mb-3 rounded-md border border-warning/35 bg-warning/10 px-3 py-2 text-xs text-warning" role="status">Unsaved General or Storage changes. Save them from one of those tabs before closing Settings.</div>}
         <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-background px-4 py-3">
-          <button type="button" className="h-9 rounded-md border border-border bg-surface-2 px-4 text-sm" onClick={onClose} disabled={saving}>Cancel</button>
-          {(section === 'general' || section === 'storage') && <button type="button" className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50" onClick={() => void handleSaveSettings()} disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>}
+          {coreDirty && (section === 'general' || section === 'storage') ? (
+            <>
+              <span className="mr-auto text-xs text-warning" role="status">Unsaved changes. They are not applied until you save.</span>
+              <button type="button" className="h-9 rounded-md border border-border bg-surface-2 px-4 text-sm" onClick={discardCoreChanges} disabled={saving}>Discard changes</button>
+              <button type="button" className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50" onClick={() => void handleSaveSettings()} disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+            </>
+          ) : (
+            <button type="button" className="h-9 rounded-md border border-border bg-surface-2 px-4 text-sm" onClick={onClose} disabled={saving}>Close</button>
+          )}
         </footer>
       </section>
     </div>
