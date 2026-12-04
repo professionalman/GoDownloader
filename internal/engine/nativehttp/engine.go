@@ -70,7 +70,7 @@ func (e *Engine) Capabilities() networkpolicy.EngineCapabilities {
 	return networkpolicy.EngineCapabilities{
 		Pause: true, Resume: true, Cancel: true, Retry: true,
 		GlobalDownloadLimit: true, PerJobDownloadLimit: true,
-		Proxy: true, UserAgent: true, CustomHeaders: true, RetryPolicy: true, TimeoutPolicy: true,
+		Proxy: true, UserAgent: true, CustomHeaders: true, RetryPolicy: true, TimeoutPolicy: true, Connections: true,
 		ProxyProtocols: []networkpolicy.ProxyProtocol{
 			networkpolicy.ProxyProtocolHTTP, networkpolicy.ProxyProtocolHTTPS, networkpolicy.ProxyProtocolSOCKS5,
 		},

@@ -38,16 +38,20 @@ func (g *gatedFileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.tokens = append(g.tokens, r.Header.Get("X-Token"))
 	released := g.released
 	g.mu.Unlock()
-	start := 0
+	start, end := 0, len(g.content)-1
 	w.Header().Set("Accept-Ranges", "bytes")
 	w.Header().Set("ETag", `"e2e"`)
 	code := http.StatusOK
 	if rg := r.Header.Get("Range"); rg != "" && r.Header.Get("If-Range") == `"e2e"` {
-		start, _ = strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
-		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(g.content)-1, len(g.content)))
+		from, to, _ := strings.Cut(strings.TrimPrefix(rg, "bytes="), "-")
+		start, _ = strconv.Atoi(from)
+		if e, err := strconv.Atoi(to); err == nil && e < end {
+			end = e
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(g.content)))
 		code = http.StatusPartialContent
 	}
-	body := g.content[start:]
+	body := g.content[start : end+1]
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(code)
 	if released {
@@ -57,6 +61,9 @@ func (g *gatedFileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	half := len(g.content)/2 - start
 	if half < 0 {
 		half = 0
+	}
+	if half > len(body) {
+		half = len(body)
 	}
 	_, _ = w.Write(body[:half])
 	w.(http.Flusher).Flush()
@@ -397,4 +404,76 @@ func TestNativeHTTP_E2E_GlobalLimitFromSettings(t *testing.T) {
 		t.Fatalf("built-in engine global limit = %d, %v; want 123456", got, err)
 	}
 	files.release()
+}
+
+// HTTP-2 end to end: a per-Job connection setting splits the download into ranges; an application restart in the
+// middle resumes every unfinished range from the checkpoint, and the published file is byte-identical.
+func TestNativeHTTP_E2E_MultiConnectionSurvivesRestart(t *testing.T) {
+	content := make([]byte, 8<<20+11)
+	if _, err := rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	files := &gatedFileServer{content: content}
+	srv := httptest.NewServer(files)
+	t.Cleanup(srv.Close)
+
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "downloader.db")
+	cfg := coreTestConfig(t, root)
+	cfg.DirectEngine = "native"
+	core, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	conns := networkpolicy.DirectConnectionPolicy{Split: 4, MaxConnectionsPerServer: 4, MinSplitSizeBytes: 1 << 20}
+	j, err := core.App().Manager().CreateWithOptions(ctx, srv.URL+"/multi.iso", job.CreateOptions{
+		NetworkPolicy: &networkpolicy.JobNetworkPolicyOverride{DirectConnections: &conns},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait := func(m interface {
+		Get(context.Context, string) (*job.Job, error)
+	}, what string, cond func(*job.Job) bool) *job.Job {
+		t.Helper()
+		deadline := time.Now().Add(30 * time.Second)
+		for {
+			got, _ := m.Get(ctx, j.ID)
+			if got != nil && cond(got) {
+				return got
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s; last %+v", what, got)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	wait(core.App().Manager(), "the first half", func(x *job.Job) bool { return x.CompletedBytes >= int64(len(content)/2) })
+	if err := core.Shutdown(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	files.release()
+	core2, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core2.Shutdown(5 * time.Second) })
+	done := wait(core2.App().Manager(), "completion", func(x *job.Job) bool { return x.Status == job.StatusCompleted || x.Status == job.StatusFailed })
+	if done.Status != job.StatusCompleted {
+		t.Fatalf("ended %s: %q", done.Status, done.Error)
+	}
+	got, err := os.ReadFile(done.FinalPath)
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("published file differs (%d bytes, %v)", len(got), err)
+	}
+	bounded := 0
+	for _, r := range files.rangeHeaders() {
+		if strings.HasPrefix(r, "bytes=") && !strings.HasSuffix(r, "-") {
+			bounded++
+		}
+	}
+	if bounded < 3+2 { // 3 ranges at the start, then at least the 2 unfinished upper ranges after the restart
+		t.Fatalf("range requests %q", files.rangeHeaders())
+	}
 }

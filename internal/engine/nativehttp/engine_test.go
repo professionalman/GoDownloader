@@ -68,6 +68,10 @@ type fileServer struct {
 	abortAfter  int64 // first request: drop the connection after this many bytes
 	status      int   // non-zero: answer every request with this status
 	requests    []http.Header
+	// fakeRanges advertises Accept-Ranges but answers every range request with the whole file (200).
+	fakeRanges bool
+	// slow writes the body in 32 KiB pieces with a short pause, so a test can pause mid-transfer.
+	slow bool
 }
 
 func (fs *fileServer) setContent(b []byte, etag string) {
@@ -98,24 +102,30 @@ func (fs *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Disposition", fs.disposition)
 	}
 	w.Header().Set("ETag", etag)
-	start := int64(0)
+	start, end := int64(0), int64(len(content))-1
 	code := http.StatusOK
 	if !fs.noRanges {
 		w.Header().Set("Accept-Ranges", "bytes")
-		if rg := r.Header.Get("Range"); rg != "" {
+		if rg := r.Header.Get("Range"); rg != "" && !fs.fakeRanges {
 			ifRange := r.Header.Get("If-Range")
 			if ifRange == "" || ifRange == etag {
-				s, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"), 10, 64)
+				from, to, _ := strings.Cut(strings.TrimPrefix(rg, "bytes="), "-")
+				s, _ := strconv.ParseInt(from, 10, 64)
 				if s >= int64(len(content)) {
 					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 					return
 				}
+				if to != "" {
+					if e, err := strconv.ParseInt(to, 10, 64); err == nil && e < end {
+						end = e
+					}
+				}
 				start, code = s, http.StatusPartialContent
-				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", s, len(content)-1, len(content)))
+				w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", s, end, len(content)))
 			}
 		}
 	}
-	body := content[start:]
+	body := content[start : end+1]
 	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(code)
 	limit := int64(len(body))
@@ -125,7 +135,22 @@ func (fs *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if abortAfter > 0 && abortAfter < limit {
 		limit = abortAfter
 	}
-	_, _ = w.Write(body[:limit])
+	if fs.slow {
+		for off := int64(0); off < limit; off += 32 << 10 {
+			stop := min(off+32<<10, limit)
+			if _, err := w.Write(body[off:stop]); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-r.Context().Done():
+				return
+			case <-time.After(2 * time.Millisecond):
+			}
+		}
+	} else {
+		_, _ = w.Write(body[:limit])
+	}
 	w.(http.Flusher).Flush()
 	if abortAfter > 0 && limit < int64(len(body)) {
 		panic(http.ErrAbortHandler)

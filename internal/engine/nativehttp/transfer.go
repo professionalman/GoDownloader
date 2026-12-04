@@ -46,6 +46,10 @@ type transfer struct {
 
 	sampleAt    time.Time
 	sampleBytes int64
+
+	// rangesIgnored is set when the server advertised ranges but answered a range request with the whole file:
+	// this transfer then uses one connection only.
+	rangesIgnored atomic.Bool
 }
 
 func newTransfer(j *job.Job, dir string) *transfer {
@@ -114,11 +118,35 @@ func (t *transfer) setIdentity(total int64, name string) {
 	t.mu.Unlock()
 }
 
-// setDone records progress and keeps a ~1 s speed sample.
-func (t *transfer) setDone(n int64) {
-	now := time.Now()
+// resetDone sets progress (start of an attempt, possibly lower than before) and restarts the speed sample.
+func (t *transfer) resetDone(n int64) {
+	t.mu.Lock()
+	t.done = n
+	t.sampleAt, t.sampleBytes = time.Now(), n
+	t.mu.Unlock()
+}
+
+// advanceDone records progress reported concurrently by several connections; it never moves backwards.
+func (t *transfer) advanceDone(n int64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if n >= t.done {
+		t.setDoneLocked(n, time.Now())
+	}
+}
+
+func trimPart(stagingPath string) string {
+	return strings.TrimSuffix(filepath.Base(stagingPath), partSuffix)
+}
+
+// setDone records progress and keeps a ~1 s speed sample.
+func (t *transfer) setDone(n int64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.setDoneLocked(n, time.Now())
+}
+
+func (t *transfer) setDoneLocked(n int64, now time.Time) {
 	if t.sampleAt.IsZero() || n < t.sampleBytes {
 		t.sampleAt, t.sampleBytes = now, n
 	}
@@ -168,6 +196,9 @@ func (e *Engine) run(ctx context.Context, t *transfer) {
 		t.fail(permanent("The download's network settings are invalid.", err))
 		return
 	}
+	// Each transfer has its own client: release its kept-alive connections when the transfer ends (completed,
+	// failed, paused, cancelled) instead of leaving sockets open until the idle timeout.
+	defer settings.client.CloseIdleConnections()
 	policy := t.runtime.Policy.RetryPolicy
 	maxAttempts := policy.MaxAttempts
 	if maxAttempts <= 0 {
@@ -225,7 +256,7 @@ func (e *Engine) run(ctx context.Context, t *transfer) {
 
 // attempt makes one HTTP request and writes what it receives. It reports whether any new byte was written.
 func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (progressed bool, err error) {
-	cp, _, cpErr := e.store.GetHTTPCheckpoint(ctx, t.jobID)
+	cp, rows, cpErr := e.store.GetHTTPCheckpoint(ctx, t.jobID)
 	if cpErr != nil {
 		log.Printf("native_http: job %s checkpoint unreadable, starting from the beginning: %v", t.jobID, cpErr)
 		cp = nil
@@ -241,7 +272,15 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 				// Crash or stop between the final flush and the rename: the file is already complete.
 				return false, e.finish(t, cp)
 			}
-			if cp.RangeSupported && validatorFor(cp) != "" {
+			multi := len(rows) > 1
+			if multi && cp.RangeSupported && validatorFor(cp) != "" && cp.ContentLength > 0 {
+				if segs := segmentsFromCheckpoint(rows, cp.ContentLength, fi.Size()); segs != nil {
+					return e.resumeSegments(ctx, t, s, cp, segs)
+				}
+			}
+			// A multi-range checkpoint's verified bytes are spread over the file, never a prefix: resuming one
+			// stream from them would claim unwritten bytes. Only a single-range checkpoint resumes as one stream.
+			if !multi && cp.RangeSupported && validatorFor(cp) != "" {
 				offset = min(cp.VerifiedBytes, fi.Size())
 			}
 		}
@@ -321,6 +360,14 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 		}
 	}
 	t.setIdentity(total, strings.TrimSuffix(filepath.Base(cp.StagingPath), partSuffix))
+
+	// HTTP-2: a fresh download of a file that supports ranges and proves its identity may use several connections.
+	if !resuming && resp.StatusCode == http.StatusOK && cp.RangeSupported && validatorFor(cp) != "" && total > 0 && !t.rangesIgnored.Load() {
+		n, minSplit := connectionsFor(t.runtime.Policy.DirectConnections)
+		if segs := planSegments(total, n, minSplit); segs != nil {
+			return e.startSegments(ctx, t, s, cp, segs, resp.Body)
+		}
+	}
 
 	f, err := os.OpenFile(cp.StagingPath, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
