@@ -117,14 +117,22 @@ func (e *Engine) Resume(_ context.Context, j *job.Job) error {
 		return nil
 	}
 	dir := j.WorkDir
+	var previous *networkpolicy.RuntimePolicy
 	if t != nil {
 		dir = t.dir
+		previous = t.runtime
 	}
 	if dir == "" {
 		e.mu.Unlock()
 		return fmt.Errorf("no download directory recorded for job %s", j.ID)
 	}
 	t = newTransfer(j, dir)
+	if j.RuntimeNetworkPolicy() == nil && previous != nil {
+		// No freshly prepared policy: keep the one the transfer ran with (it carries the proxy password and
+		// sensitive header values; the stored Job policy does not).
+		t.runtime = previous
+		t.limit.setRate(previous.Policy.DownloadLimitBytesPerSecond)
+	}
 	e.transfers[j.ID] = t
 	e.mu.Unlock()
 	e.launch(t)

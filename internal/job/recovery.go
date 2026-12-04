@@ -302,6 +302,14 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		}
 	}
 
+	if j.Engine == string(EngineFamilyNativeHTTP) && (j.Status == StatusDownloading || j.Status == StatusQueued) {
+		// The built-in engine re-attaches a running download by resuming it in-process (Status): give it the runtime
+		// policy (proxy password, sensitive header values, effective limits) first. Without it the engine falls back
+		// to the stored policy, which carries no secrets.
+		if prepErr := m.prepareNetworkDispatch(ctx, j, eng); prepErr != nil {
+			log.Printf("recovery: network policy for job %s not prepared: %v", j.ID, prepErr)
+		}
+	}
 	status, err := eng.Status(ctx, j)
 	if err != nil {
 		log.Printf("recovery: engine status failed for job %s: %v", j.ID, err)

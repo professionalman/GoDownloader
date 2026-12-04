@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,8 @@ import (
 
 	"downloader/internal/engine/nativehttp"
 	"downloader/internal/job"
+	"downloader/internal/networkpolicy"
+	"downloader/internal/settings"
 )
 
 // gatedFileServer serves one file with range support. Until released, it stops after half the file and holds the
@@ -26,11 +29,13 @@ type gatedFileServer struct {
 	mu       sync.Mutex
 	released bool
 	ranges   []string
+	tokens   []string
 }
 
 func (g *gatedFileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	g.ranges = append(g.ranges, r.Header.Get("Range"))
+	g.tokens = append(g.tokens, r.Header.Get("X-Token"))
 	released := g.released
 	g.mu.Unlock()
 	start := 0
@@ -253,4 +258,143 @@ func TestNativeHTTP_E2E_PauseResumeCancel(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cfg.DownloadDir, "b.bin")); !os.IsNotExist(err) {
 		t.Fatal("cancelled download was published")
 	}
+}
+
+// A sensitive header (stored encrypted, not in the Job row) is sent on the first request, after Pause/Resume, and
+// after an application restart re-attaches the download.
+func TestNativeHTTP_E2E_SecretHeaderSurvivesResumeAndRestart(t *testing.T) {
+	content := make([]byte, 2<<20)
+	if _, err := rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	files := &gatedFileServer{content: content}
+	srv := httptest.NewServer(files)
+	defer srv.Close()
+
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "downloader.db")
+	cfg := coreTestConfig(t, root)
+	cfg.DirectEngine = "native"
+	core, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	headers := []networkpolicy.HTTPHeader{{Name: "X-Token", Value: "s3cret-value", Sensitive: true}}
+	j, err := core.App().Manager().CreateWithOptions(ctx, srv.URL+"/secret.bin", job.CreateOptions{
+		NetworkPolicy: &networkpolicy.JobNetworkPolicyOverride{HTTPHeaders: &headers},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitJob := func(m interface {
+		Get(context.Context, string) (*job.Job, error)
+	}, what string, cond func(*job.Job) bool) *job.Job {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			got, _ := m.Get(ctx, j.ID)
+			if got != nil && cond(got) {
+				return got
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s; last %+v", what, got)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	mgr := core.App().Manager()
+	waitJob(mgr, "half", func(x *job.Job) bool { return x.CompletedBytes >= int64(len(content)/2) })
+	if _, err := mgr.Pause(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitJob(mgr, "paused", func(x *job.Job) bool { return x.Status == job.StatusPaused })
+	if _, err := mgr.Resume(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitJob(mgr, "resumed", func(x *job.Job) bool { return x.Status == job.StatusDownloading })
+	deadline := time.Now().Add(10 * time.Second)
+	for len(files.rangeHeaders()) < 2 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := core.Shutdown(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	files.release()
+	core2, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core2.Shutdown(5 * time.Second) })
+	done := waitJob(core2.App().Manager(), "completed", func(x *job.Job) bool { return x.Status == job.StatusCompleted || x.Status == job.StatusFailed })
+	if done.Status != job.StatusCompleted {
+		t.Fatalf("ended %s: %q", done.Status, done.Error)
+	}
+	files.mu.Lock()
+	tokens := append([]string(nil), files.tokens...)
+	files.mu.Unlock()
+	if len(tokens) < 3 {
+		t.Fatalf("expected first request, resume and re-attach; got %d requests", len(tokens))
+	}
+	for i, tok := range tokens {
+		if tok != "s3cret-value" {
+			t.Fatalf("request %d sent X-Token %q", i, tok)
+		}
+	}
+	stored, _ := core2.App().Manager().Get(ctx, j.ID)
+	for _, h := range stored.NetworkPolicy.HTTPHeaders {
+		if h.Value != "" {
+			t.Fatalf("secret header value stored in the job row: %+v", h)
+		}
+	}
+}
+
+// Changing the overall download limit in Settings reaches the built-in engine while one of its downloads is active.
+func TestNativeHTTP_E2E_GlobalLimitFromSettings(t *testing.T) {
+	files := &gatedFileServer{content: make([]byte, 1<<20)}
+	srv := httptest.NewServer(files)
+	t.Cleanup(srv.Close) // registered first, so it runs after the core (and its open download) has shut down
+	root := t.TempDir()
+	cfg := coreTestConfig(t, root)
+	cfg.DirectEngine = "native"
+	core, err := startDesktopCore(cfg, filepath.Join(root, "downloader.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Shutdown(5 * time.Second) })
+	ctx := context.Background()
+	mgr := core.App().Manager()
+	j, err := mgr.Create(ctx, srv.URL+"/g.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		got, _ := mgr.Get(ctx, j.ID)
+		if got != nil && got.Status == job.StatusDownloading && got.CompletedBytes > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("download did not start: %+v", got)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	var req settings.UpdateSettingsRequest
+	if err := json.Unmarshal([]byte(`{"network":{"globalDownloadLimitBytesPerSecond":123456}}`), &req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.App().Settings().UpdatePowerSettings(ctx, &req); err != nil {
+		t.Fatalf("update settings: %v", err)
+	}
+	mgr.ReconcileNetworkPoliciesWithResults(ctx)
+	eng, ok := core.App().Registry().Get(nativehttp.EngineName)
+	if !ok {
+		t.Fatal("built-in engine not registered")
+	}
+	got, err := eng.(job.IGlobalDownloadLimitController).GetGlobalDownloadLimit(ctx)
+	if err != nil || got != 123456 {
+		t.Fatalf("built-in engine global limit = %d, %v; want 123456", got, err)
+	}
+	files.release()
 }
