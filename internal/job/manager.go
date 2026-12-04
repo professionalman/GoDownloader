@@ -338,9 +338,13 @@ func (m *Manager) Stop() {
 	}
 	m.cancelActiveWork()
 
-	if eng, ok := m.engines.Get("ytdlp"); ok {
-		if sEng, ok := eng.(IShutdownableEngine); ok {
-			sEng.Shutdown()
+	// In-process engines own running transfers: stop them so their files are closed and (built-in HTTP engine) their
+	// checkpoints saved before the database closes. Their Jobs stay active and are re-attached by the next start.
+	for _, name := range []string{"ytdlp", string(EngineFamilyNativeHTTP)} {
+		if eng, ok := m.engines.Get(name); ok {
+			if sEng, ok := eng.(IShutdownableEngine); ok {
+				sEng.Shutdown()
+			}
 		}
 	}
 }
@@ -536,7 +540,9 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	// "<name>" + "<name>.aria2" pair at its output path, so a shared destination folder let an unrelated Job adopt
 	// another Job's partial data. Completed output is published to DestinationDir by journaled finalization. Direct
 	// staging needs the StorageService (ownership marker, preflight, cleanup), which every production runtime has.
-	res, resErr := m.resolveJobStorage(ctx, opts.CategoryID, opts.DestinationDir, opts.ConflictPolicy, jobID, engineName == "ytdlp" || (engineName == "aria2" && m.storageService != nil))
+	// The built-in HTTP engine (native_http) stages the same way: its checkpoint only trusts a file in the Job's own
+	// work directory.
+	res, resErr := m.resolveJobStorage(ctx, opts.CategoryID, opts.DestinationDir, opts.ConflictPolicy, jobID, engineName == "ytdlp" || (isDirectHTTPEngine(engineName) && m.storageService != nil))
 	if resErr != nil {
 		return nil, &AppError{Code: ErrInvalidStorageSelection, Message: resErr.Error()}
 	}

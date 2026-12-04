@@ -68,8 +68,20 @@ func engineDisplayName(engine string) string {
 		return "qBittorrent"
 	case "ytdlp":
 		return "yt-dlp"
+	case string(EngineFamilyNativeHTTP):
+		return "the built-in HTTP engine"
 	}
 	return engine
+}
+
+// isDirectHTTPEngine reports whether engine downloads plain HTTP(S) links (aria2 or the built-in engine).
+func isDirectHTTPEngine(engine string) bool {
+	return engine == "aria2" || engine == string(EngineFamilyNativeHTTP)
+}
+
+// directEngineNamer is implemented by engine registries that choose the engine for new plain HTTP(S) Jobs.
+type directEngineNamer interface {
+	DirectEngineName() string
 }
 
 // holdEngine records an outage of engine and returns the hold duration. Consecutive outages double the delay up

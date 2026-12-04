@@ -17,8 +17,12 @@ type NetworkLimitUpdate struct {
 
 func (m *Manager) CapabilityProfiles() map[string]networkpolicy.JobCapabilities {
 	result := make(map[string]networkpolicy.JobCapabilities, 3)
+	direct := "aria2"
+	if namer, ok := m.engines.(directEngineNamer); ok {
+		direct = namer.DirectEngineName()
+	}
 	for kind, engineName := range map[string]string{
-		TypeDownload: "aria2", TypeMedia: "ytdlp", TypeTorrent: "qbittorrent",
+		TypeDownload: direct, TypeMedia: "ytdlp", TypeTorrent: "qbittorrent",
 	} {
 		if engine, ok := m.engines.Get(engineName); ok {
 			result[kind] = networkpolicy.ProjectCapabilities(engine.Capabilities(), true)

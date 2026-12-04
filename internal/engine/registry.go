@@ -47,6 +47,9 @@ var _ job.IEngineRegistry = (*Registry)(nil)
 // Registry maps engine names to implementations and detects which engine to use.
 type Registry struct {
 	engines map[string]job.IEngine
+	// direct is the engine for plain HTTP(S) links: "aria2" by default, the built-in "native_http" engine when the
+	// experimental DIRECT_ENGINE=native option is set. It only affects new Jobs; a Job keeps its engine for life.
+	direct string
 }
 
 // NewRegistry creates a new engine registry.
@@ -59,6 +62,21 @@ func NewRegistry() *Registry {
 // Register adds an engine under the given name.
 func (r *Registry) Register(name string, eng job.IEngine) {
 	r.engines[name] = eng
+}
+
+// SetDirectEngine selects the engine for new plain HTTP(S) Jobs.
+func (r *Registry) SetDirectEngine(name string) {
+	r.direct = name
+}
+
+// DirectEngineName is the engine new plain HTTP(S) Jobs use: the selected one when it is registered, else aria2.
+func (r *Registry) DirectEngineName() string {
+	if r.direct != "" {
+		if _, ok := r.engines[r.direct]; ok {
+			return r.direct
+		}
+	}
+	return "aria2"
 }
 
 // Get returns the engine registered under the given name.
@@ -98,10 +116,10 @@ func (r *Registry) Detect(rawURL string) string {
 	path := strings.ToLower(u.Path)
 	for _, ext := range directExtensions {
 		if strings.HasSuffix(path, ext) {
-			return "aria2"
+			return r.DirectEngineName()
 		}
 	}
 
-	// Default: normal HTTP/HTTPS URLs route to aria2
-	return "aria2"
+	// Default: normal HTTP/HTTPS URLs route to the direct engine (aria2 unless the built-in engine is selected)
+	return r.DirectEngineName()
 }

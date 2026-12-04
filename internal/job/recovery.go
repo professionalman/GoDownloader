@@ -307,9 +307,10 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		log.Printf("recovery: engine status failed for job %s: %v", j.ID, err)
 		j.Status = StatusFailed
 		j.Error = "Download engine state could not be recovered."
-		if j.Engine == "aria2" {
+		if isDirectHTTPEngine(j.Engine) {
 			// OBS-3: the aria2 client's errors are classified and secret-free (unreachable, timeout, rejected secret,
-			// unknown GID), so the reason is shown instead of only the generic text.
+			// unknown GID), so the reason is shown instead of only the generic text. The built-in engine's errors are
+			// secret-free too (missing work directory).
 			j.Error = fmt.Sprintf("Download engine state could not be recovered: %v", err)
 		}
 		j.SpeedBytesPerSecond = 0

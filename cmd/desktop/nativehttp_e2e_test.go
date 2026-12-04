@@ -1,0 +1,256 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"downloader/internal/engine/nativehttp"
+	"downloader/internal/job"
+)
+
+// gatedFileServer serves one file with range support. Until released, it stops after half the file and holds the
+// connection open, so a test can restart the application in the middle of a download.
+type gatedFileServer struct {
+	content  []byte
+	mu       sync.Mutex
+	released bool
+	ranges   []string
+}
+
+func (g *gatedFileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	g.mu.Lock()
+	g.ranges = append(g.ranges, r.Header.Get("Range"))
+	released := g.released
+	g.mu.Unlock()
+	start := 0
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("ETag", `"e2e"`)
+	code := http.StatusOK
+	if rg := r.Header.Get("Range"); rg != "" && r.Header.Get("If-Range") == `"e2e"` {
+		start, _ = strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(rg, "bytes="), "-"))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(g.content)-1, len(g.content)))
+		code = http.StatusPartialContent
+	}
+	body := g.content[start:]
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(code)
+	if released {
+		_, _ = w.Write(body)
+		return
+	}
+	half := len(g.content)/2 - start
+	if half < 0 {
+		half = 0
+	}
+	_, _ = w.Write(body[:half])
+	w.(http.Flusher).Flush()
+	<-r.Context().Done()
+}
+
+func (g *gatedFileServer) release() {
+	g.mu.Lock()
+	g.released = true
+	g.mu.Unlock()
+}
+
+func (g *gatedFileServer) rangeHeaders() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.ranges...)
+}
+
+// HTTP-1 end to end through the real desktop core: with DIRECT_ENGINE=native a plain HTTP download uses the built-in
+// engine, survives an application restart in the middle (resuming with a Range request from its checkpoint), and is
+// published to the download folder by journaled finalization.
+func TestNativeHTTP_E2E_DownloadSurvivesRestartAndIsPublished(t *testing.T) {
+	content := make([]byte, 3<<20)
+	if _, err := rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	files := &gatedFileServer{content: content}
+	srv := httptest.NewServer(files)
+	defer srv.Close()
+
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "downloader.db")
+	cfg := coreTestConfig(t, root)
+	cfg.DirectEngine = "native"
+	core, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatalf("startDesktopCore: %v", err)
+	}
+	ctx := context.Background()
+	mgr := core.App().Manager()
+	created, err := mgr.Create(ctx, srv.URL+"/releases/tool-1.0.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if created.Engine != nativehttp.EngineName || created.WorkDir == "" {
+		t.Fatalf("job engine %q, work dir %q", created.Engine, created.WorkDir)
+	}
+
+	waitFor := func(what string, within time.Duration, get func() *job.Job, cond func(*job.Job) bool) *job.Job {
+		t.Helper()
+		deadline := time.Now().Add(within)
+		for {
+			j := get()
+			if j != nil && cond(j) {
+				return j
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s; last: %+v", what, j)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	getFrom := func(m interface {
+		Get(context.Context, string) (*job.Job, error)
+	}) func() *job.Job {
+		return func() *job.Job {
+			j, _ := m.Get(ctx, created.ID)
+			return j
+		}
+	}
+
+	waitFor("half the file", 15*time.Second, getFrom(mgr), func(j *job.Job) bool {
+		return j.Status == job.StatusDownloading && j.CompletedBytes >= int64(len(content)/2)
+	})
+	if err := core.Shutdown(5 * time.Second); err != nil {
+		t.Fatalf("shutdown: %v", err)
+	}
+
+	// Next application start: recovery re-attaches the download from its checkpoint.
+	files.release()
+	core2, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	t.Cleanup(func() { _ = core2.Shutdown(5 * time.Second) })
+	done := waitFor("completion after restart", 30*time.Second, getFrom(core2.App().Manager()), func(j *job.Job) bool {
+		return j.Status == job.StatusCompleted || j.Status == job.StatusFailed
+	})
+	if done.Status != job.StatusCompleted {
+		t.Fatalf("job ended %s: %q", done.Status, done.Error)
+	}
+	if filepath.Dir(done.FinalPath) != cfg.DownloadDir || filepath.Base(done.FinalPath) != "tool-1.0.zip" {
+		t.Fatalf("final path %q (download dir %q)", done.FinalPath, cfg.DownloadDir)
+	}
+	got, err := os.ReadFile(done.FinalPath)
+	if err != nil || !bytes.Equal(got, content) {
+		t.Fatalf("published file differs (%d bytes, err %v)", len(got), err)
+	}
+	ranges := files.rangeHeaders()
+	if len(ranges) < 2 || ranges[0] != "" || !strings.HasPrefix(ranges[len(ranges)-1], "bytes=") || ranges[len(ranges)-1] == "bytes=0-" {
+		t.Fatalf("requests' Range headers %q: expected a fresh request, then a resume from the checkpoint", ranges)
+	}
+	if _, err := os.Stat(created.WorkDir); !os.IsNotExist(err) {
+		t.Fatalf("work directory not cleaned up: %v", err)
+	}
+}
+
+// Without the option, plain HTTP links keep using aria2 (default unchanged).
+func TestNativeHTTP_DefaultStaysAria2(t *testing.T) {
+	root := t.TempDir()
+	core := startCoreForTest(t, root)
+	j, err := core.App().Manager().Create(context.Background(), "http://127.0.0.1:9/file.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j.Engine != "aria2" {
+		t.Fatalf("engine %q, want aria2", j.Engine)
+	}
+}
+
+// Pause, Resume and Cancel through the Job manager with the built-in engine.
+func TestNativeHTTP_E2E_PauseResumeCancel(t *testing.T) {
+	content := make([]byte, 2<<20)
+	if _, err := rand.Read(content); err != nil {
+		t.Fatal(err)
+	}
+	files := &gatedFileServer{content: content}
+	srv := httptest.NewServer(files)
+	defer srv.Close()
+
+	root := t.TempDir()
+	cfg := coreTestConfig(t, root)
+	cfg.DirectEngine = "native"
+	core, err := startDesktopCore(cfg, filepath.Join(root, "downloader.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Shutdown(5 * time.Second) })
+	ctx := context.Background()
+	mgr := core.App().Manager()
+	wait := func(id, what string, cond func(*job.Job) bool) *job.Job {
+		t.Helper()
+		deadline := time.Now().Add(20 * time.Second)
+		for {
+			j, _ := mgr.Get(ctx, id)
+			if j != nil && cond(j) {
+				return j
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s; last %+v", what, j)
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+
+	a, err := mgr.Create(ctx, srv.URL+"/a.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(a.ID, "half of a", func(j *job.Job) bool { return j.CompletedBytes >= int64(len(content)/2) })
+	if _, err := mgr.Pause(ctx, a.ID); err != nil {
+		t.Fatalf("pause: %v", err)
+	}
+	wait(a.ID, "paused", func(j *job.Job) bool { return j.Status == job.StatusPaused })
+	files.release()
+	if _, err := mgr.Resume(ctx, a.ID); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	done := wait(a.ID, "a completed", func(j *job.Job) bool { return j.Status == job.StatusCompleted || j.Status == job.StatusFailed })
+	if done.Status != job.StatusCompleted {
+		t.Fatalf("a ended %s: %q", done.Status, done.Error)
+	}
+	if got, _ := os.ReadFile(done.FinalPath); !bytes.Equal(got, content) {
+		t.Fatal("a: published file differs")
+	}
+
+	files.mu.Lock()
+	files.released = false
+	files.mu.Unlock()
+	b, err := mgr.Create(ctx, srv.URL+"/b.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(b.ID, "b started", func(j *job.Job) bool { return j.CompletedBytes > 0 })
+	if _, err := mgr.Cancel(ctx, b.ID); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	wait(b.ID, "b cancelled", func(j *job.Job) bool { return j.Status == job.StatusCancelled })
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if _, err := os.Stat(b.WorkDir); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("cancelled download's work directory %s still exists", b.WorkDir)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if _, err := os.Stat(filepath.Join(cfg.DownloadDir, "b.bin")); !os.IsNotExist(err) {
+		t.Fatal("cancelled download was published")
+	}
+}

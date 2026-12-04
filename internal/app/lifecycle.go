@@ -7,12 +7,14 @@ import (
 	"io"
 	"log"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"downloader/internal/config"
 	"downloader/internal/database"
 	"downloader/internal/engine"
 	"downloader/internal/engine/aria2"
+	"downloader/internal/engine/nativehttp"
 	"downloader/internal/engine/qbittorrent"
 	"downloader/internal/engine/ytdlp"
 	"downloader/internal/events"
@@ -167,6 +169,13 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	eng := aria2.NewEngine(cfg.Aria2RPCURL, cfg.Aria2Secret)
 	registry := engine.NewRegistry()
 	registry.Register("aria2", eng)
+	// Built-in HTTP engine (HTTP-1, experimental): always registered so Jobs created with it keep working, but only
+	// selected for new plain HTTP(S) Jobs when DIRECT_ENGINE=native.
+	registry.Register(nativehttp.EngineName, nativehttp.New(execRepo))
+	if strings.EqualFold(cfg.DirectEngine, "native") || strings.EqualFold(cfg.DirectEngine, nativehttp.EngineName) {
+		registry.SetDirectEngine(nativehttp.EngineName)
+		log.Printf("Direct HTTP downloads use the built-in engine (experimental)")
+	}
 
 	resolvedYtdlpPath := ""
 	ytdlpAvailable := ytdlpInfo != nil && ytdlpInfo.Available()
