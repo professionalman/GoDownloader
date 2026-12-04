@@ -159,8 +159,8 @@ type NetworkSettings struct {
 	RetryPolicy                       RetryPolicy            `json:"retryPolicy"`
 	TimeoutPolicy                     TimeoutPolicy          `json:"timeoutPolicy"`
 	DirectConnections                 DirectConnectionPolicy `json:"directConnections"`
-	// DirectEngine selects the engine for new plain HTTP(S) downloads: "" (the startup default, aria2 unless
-	// DIRECT_ENGINE says otherwise), "aria2", or "native_http" (built-in engine, experimental).
+	// DirectEngine selects the engine for new plain HTTP(S) downloads: "" (the startup default: the built-in engine,
+	// or aria2 with DIRECT_ENGINE=aria2), "aria2", or "native_http" (built-in engine).
 	DirectEngine string `json:"directEngine,omitempty"`
 }
 

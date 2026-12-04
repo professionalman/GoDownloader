@@ -362,7 +362,7 @@ export interface AppSettings {
     retryPolicy: RetryPolicy;
     timeoutPolicy: TimeoutPolicy;
     directConnections: DirectConnectionPolicy;
-    /** Engine for new plain HTTP(S) downloads: '' = startup default (aria2). */
+    /** Engine for new plain HTTP(S) downloads: '' = startup default (the built-in engine). */
     directEngine?: DirectEngine;
   };
   torrent?: {
@@ -548,5 +548,5 @@ export interface ToolUpdateCheck {
   updateAvailable: boolean;
 }
 
-/** Engine for new plain HTTP(S) downloads. 'native_http' is GoDownloader's built-in engine (experimental). */
+/** Engine for new plain HTTP(S) downloads. 'native_http' is GoDownloader's built-in engine (the default). */
 export type DirectEngine = '' | 'aria2' | 'native_http';

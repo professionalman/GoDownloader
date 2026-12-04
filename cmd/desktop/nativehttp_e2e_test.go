@@ -171,16 +171,27 @@ func TestNativeHTTP_E2E_DownloadSurvivesRestartAndIsPublished(t *testing.T) {
 	}
 }
 
-// Without the option, plain HTTP links keep using aria2 (default unchanged).
-func TestNativeHTTP_DefaultStaysAria2(t *testing.T) {
+// The built-in engine is the default for new plain HTTP links; DIRECT_ENGINE=aria2 restores aria2.
+func TestNativeHTTP_DefaultIsBuiltIn(t *testing.T) {
 	root := t.TempDir()
 	core := startCoreForTest(t, root)
 	j, err := core.App().Manager().Create(context.Background(), "http://127.0.0.1:9/file.bin")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if j.Engine != "aria2" {
-		t.Fatalf("engine %q, want aria2", j.Engine)
+	if j.Engine != nativehttp.EngineName {
+		t.Fatalf("engine %q, want %s", j.Engine, nativehttp.EngineName)
+	}
+	root2 := t.TempDir()
+	cfg := coreTestConfig(t, root2)
+	cfg.DirectEngine = "aria2"
+	core2, err := startDesktopCore(cfg, filepath.Join(root2, "downloader.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core2.Shutdown(5 * time.Second) })
+	if j, _ := core2.App().Manager().Create(context.Background(), "http://127.0.0.1:9/file.bin"); j.Engine != "aria2" {
+		t.Fatalf("DIRECT_ENGINE=aria2: engine %q", j.Engine)
 	}
 }
 
@@ -483,7 +494,7 @@ func TestNativeHTTP_E2E_MultiConnectionSurvivesRestart(t *testing.T) {
 func TestNativeHTTP_E2E_SettingsSwitch(t *testing.T) {
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "downloader.db")
-	cfg := coreTestConfig(t, root) // startup default: aria2
+	cfg := coreTestConfig(t, root) // startup default: built-in engine
 	core, err := startDesktopCore(cfg, dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -509,12 +520,12 @@ func TestNativeHTTP_E2E_SettingsSwitch(t *testing.T) {
 		return j
 	}
 	before := create(core, "a.bin")
-	setEngine(core, "native_http")
+	setEngine(core, "aria2")
 	after := create(core, "b.bin")
-	if before.Engine != "aria2" || after.Engine != "native_http" {
+	if before.Engine != "native_http" || after.Engine != "aria2" {
 		t.Fatalf("engines %q then %q", before.Engine, after.Engine)
 	}
-	if got, _ := core.App().Manager().Get(ctx, before.ID); got.Engine != "aria2" {
+	if got, _ := core.App().Manager().Get(ctx, before.ID); got.Engine != "native_http" {
 		t.Fatalf("existing job switched engine: %q", got.Engine)
 	}
 	if err := core.Shutdown(5 * time.Second); err != nil {
@@ -525,11 +536,11 @@ func TestNativeHTTP_E2E_SettingsSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = core2.Shutdown(5 * time.Second) })
-	if j := create(core2, "c.bin"); j.Engine != "native_http" {
+	if j := create(core2, "c.bin"); j.Engine != "aria2" {
 		t.Fatalf("choice not applied at startup: %q", j.Engine)
 	}
 	setEngine(core2, "")
-	if j := create(core2, "d.bin"); j.Engine != "aria2" {
+	if j := create(core2, "d.bin"); j.Engine != "native_http" {
 		t.Fatalf("default not restored: %q", j.Engine)
 	}
 }

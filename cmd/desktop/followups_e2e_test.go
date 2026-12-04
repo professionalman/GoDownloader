@@ -84,6 +84,7 @@ func TestFollowups_E2E_EngineOutageHoldsQueueThenResumes(t *testing.T) {
 	root := t.TempDir()
 	cfg := coreTestConfig(t, root)
 	cfg.Aria2RPCURL = srv.URL + "/jsonrpc"
+	cfg.DirectEngine = "aria2" // this test is about aria2 outages
 	core, err := startDesktopCore(cfg, filepath.Join(root, "downloader.db"))
 	if err != nil {
 		t.Fatalf("startDesktopCore: %v", err)

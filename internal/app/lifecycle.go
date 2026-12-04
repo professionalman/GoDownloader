@@ -169,12 +169,14 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	eng := aria2.NewEngine(cfg.Aria2RPCURL, cfg.Aria2Secret)
 	registry := engine.NewRegistry()
 	registry.Register("aria2", eng)
-	// Built-in HTTP engine (HTTP-1, experimental): always registered so Jobs created with it keep working, but only
-	// selected for new plain HTTP(S) Jobs when DIRECT_ENGINE=native.
+	// Built-in HTTP engine: the default engine for new plain HTTP(S) Jobs (no aria2 needed). DIRECT_ENGINE=aria2 makes
+	// aria2 the startup default instead; the Settings choice overrides either. Existing Jobs keep their engine.
 	registry.Register(nativehttp.EngineName, nativehttp.New(execRepo))
-	if strings.EqualFold(cfg.DirectEngine, "native") || strings.EqualFold(cfg.DirectEngine, nativehttp.EngineName) {
+	if strings.EqualFold(cfg.DirectEngine, "aria2") {
+		registry.SetDefaultDirectEngine("aria2")
+		log.Printf("Direct HTTP downloads use aria2 by default (DIRECT_ENGINE=aria2)")
+	} else {
 		registry.SetDefaultDirectEngine(nativehttp.EngineName)
-		log.Printf("Direct HTTP downloads use the built-in engine (experimental)")
 	}
 
 	resolvedYtdlpPath := ""

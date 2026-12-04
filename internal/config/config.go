@@ -17,8 +17,8 @@ type Config struct {
 	DownloadDir                string
 	Aria2RPCURL                string
 	Aria2Secret                string
-	DirectEngine               string // "aria2" (default) or "native" (experimental built-in HTTP engine, HTTP-1)
-	WebDir                    string
+	DirectEngine               string // startup default for new direct downloads: "" or "native" (built-in engine), "aria2"
+	WebDir                     string
 	YtdlpPath                  string
 	FFmpegPath                 string
 	QBitURL                    string
@@ -64,7 +64,7 @@ func New() *Config {
 		DownloadDir:                absDir,
 		Aria2RPCURL:                getEnv("ARIA2_RPC_URL", "http://localhost:6800/jsonrpc"),
 		Aria2Secret:                getEnv("ARIA2_SECRET", ""),
-		DirectEngine:               getEnv("DIRECT_ENGINE", "aria2"),
+		DirectEngine:               getEnv("DIRECT_ENGINE", ""),
 		WebDir:                     getEnv("WEB_DIR", "./web/dist"),
 		YtdlpPath:                  getEnv("YTDLP_PATH", "yt-dlp"),
 		FFmpegPath:                 getEnv("FFMPEG_PATH", ""),

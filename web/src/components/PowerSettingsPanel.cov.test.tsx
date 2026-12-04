@@ -218,13 +218,13 @@ describe('PowerSettingsPanel tracker sources', () => {
     render(<PowerSettingsPanel settings={baseSettings} onSave={onSave} />);
     const select = screen.getByLabelText('Download engine') as HTMLSelectElement;
     expect(select.value).toBe('');
+    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent('built-in engine: no aria2 needed');
+    fireEvent.change(select, { target: { value: 'aria2' } });
     expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent('New direct downloads use aria2.');
-    fireEvent.change(select, { target: { value: 'native_http' } });
-    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent("built-in engine: no aria2 needed");
     expect(screen.getByText(/Unsaved changes/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
-    expect(onSave.mock.calls[0][0].network.directEngine).toBe('native_http');
+    expect(onSave.mock.calls[0][0].network.directEngine).toBe('aria2');
   });
 
   it('shows a saved built-in engine choice', () => {

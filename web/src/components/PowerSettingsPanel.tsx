@@ -234,9 +234,9 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
         <div className="power-grid">
           <label>Download engine
             <select aria-label="Download engine" value={directEngine} onChange={(e) => setDirectEngine(e.target.value as DirectEngine)}>
-              <option value="">Default (aria2)</option>
-              <option value="aria2">aria2</option>
-              <option value="native_http">Built-in (experimental)</option>
+              <option value="">Default (built-in)</option>
+              <option value="native_http">Built-in</option>
+              <option value="aria2">aria2 (needs a running aria2)</option>
             </select>
           </label>
           <label>Splits<input type="number" min="1" max="16" value={split} onChange={(e) => setSplit(Number(e.target.value))} /></label>
@@ -244,7 +244,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
           <label>Minimum split (MiB)<input type="number" min="1" max="1024" value={minSplitMiB} onChange={(e) => setMinSplitMiB(Number(e.target.value))} /></label>
         </div>
         <span className="setting-hint" style={{ display: 'block', marginTop: '4px' }} data-testid="direct-engine-hint">
-          {directEngine === 'native_http'
+          {directEngine !== 'aria2'
             ? "New direct downloads use GoDownloader's built-in engine: no aria2 needed, resumes after restarts, and uses several connections when Connections/server is above 1. Existing downloads keep their engine."
             : 'New direct downloads use aria2. Existing downloads keep their engine.'}
         </span>
