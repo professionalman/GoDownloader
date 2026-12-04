@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { AppSettings, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TrackerSource, UpdateSettingsPayload } from '../types';
+import type { AppSettings, DirectEngine, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TrackerSource, UpdateSettingsPayload } from '../types';
 import { createTrackerSource, deleteTrackerSource, getTrackerSources, refreshAllTrackerSources, refreshTrackerSource, updateTrackerSource } from '../api';
 
 interface Props {
@@ -84,6 +84,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   const [split, setSplit] = useState(network?.directConnections.split ?? 5);
   const [connections, setConnections] = useState(network?.directConnections.maxConnectionsPerServer ?? 1);
   const [minSplitMiB, setMinSplitMiB] = useState((network?.directConnections.minSplitSizeBytes ?? 20 << 20) / (1 << 20));
+  const [directEngine, setDirectEngine] = useState<DirectEngine>((network?.directEngine ?? '') as DirectEngine);
   const [torrentDownload, setTorrentDownload] = useState(torrent?.downloadLimitBytesPerSecond ?? 0);
   const [torrentUpload, setTorrentUpload] = useState(torrent?.uploadLimitBytesPerSecond ?? 0);
   const [seedingMode, setSeedingMode] = useState<SeedingMode>(torrent?.seedingPolicy.mode ?? 'none');
@@ -107,7 +108,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   // Unsaved-change tracking for the fields saved together. Secrets contribute only "was something entered".
   const snapshot = JSON.stringify([
     globalLimit, proxyMode, proxyProtocol, proxyHost, proxyPort, proxyUsername, proxyPassword !== '', clearPassword,
-    userAgent, headerLines, maxAttempts, retryWait, connectTimeout, requestTimeout, split, connections, minSplitMiB,
+    userAgent, headerLines, maxAttempts, retryWait, connectTimeout, requestTimeout, split, connections, minSplitMiB, directEngine,
     torrentDownload, torrentUpload, seedingMode, seedRatio, seedHours, autoTrackers,
     qbitURL, qbitUsername, qbitPassword !== '', clearQBitPassword,
   ]);
@@ -157,6 +158,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
         retryPolicy: { maxAttempts, retryWaitSeconds: retryWait },
         timeoutPolicy: { connectTimeoutSeconds: connectTimeout, requestTimeoutSeconds: requestTimeout },
         directConnections: { split, maxConnectionsPerServer: connections, minSplitSizeBytes: Math.round(minSplitMiB * (1 << 20)) },
+        directEngine,
       },
       torrent: {
         downloadLimitBytesPerSecond: torrentDownload,
@@ -230,10 +232,22 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'direct'}>
         <h4>Direct Downloads</h4>
         <div className="power-grid">
+          <label>Download engine
+            <select aria-label="Download engine" value={directEngine} onChange={(e) => setDirectEngine(e.target.value as DirectEngine)}>
+              <option value="">Default (aria2)</option>
+              <option value="aria2">aria2</option>
+              <option value="native_http">Built-in (experimental)</option>
+            </select>
+          </label>
           <label>Splits<input type="number" min="1" max="16" value={split} onChange={(e) => setSplit(Number(e.target.value))} /></label>
           <label>Connections/server<input type="number" min="1" max="16" value={connections} onChange={(e) => setConnections(Number(e.target.value))} /></label>
           <label>Minimum split (MiB)<input type="number" min="1" max="1024" value={minSplitMiB} onChange={(e) => setMinSplitMiB(Number(e.target.value))} /></label>
         </div>
+        <span className="setting-hint" style={{ display: 'block', marginTop: '4px' }} data-testid="direct-engine-hint">
+          {directEngine === 'native_http'
+            ? "New direct downloads use GoDownloader's built-in engine: no aria2 needed, resumes after restarts, and uses several connections when Connections/server is above 1. Existing downloads keep their engine."
+            : 'New direct downloads use aria2. Existing downloads keep their engine.'}
+        </span>
       </section>
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'torrents'}>
         <h4>Torrents</h4>

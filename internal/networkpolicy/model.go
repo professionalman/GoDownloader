@@ -159,6 +159,21 @@ type NetworkSettings struct {
 	RetryPolicy                       RetryPolicy            `json:"retryPolicy"`
 	TimeoutPolicy                     TimeoutPolicy          `json:"timeoutPolicy"`
 	DirectConnections                 DirectConnectionPolicy `json:"directConnections"`
+	// DirectEngine selects the engine for new plain HTTP(S) downloads: "" (the startup default, aria2 unless
+	// DIRECT_ENGINE says otherwise), "aria2", or "native_http" (built-in engine, experimental).
+	DirectEngine string `json:"directEngine,omitempty"`
+}
+
+// Direct-download engine choices.
+const (
+	DirectEngineDefault = ""
+	DirectEngineAria2   = "aria2"
+	DirectEngineNative  = "native_http"
+)
+
+// ValidDirectEngine reports whether v is an accepted DirectEngine value.
+func ValidDirectEngine(v string) bool {
+	return v == DirectEngineDefault || v == DirectEngineAria2 || v == DirectEngineNative
 }
 
 type TorrentSettings struct {

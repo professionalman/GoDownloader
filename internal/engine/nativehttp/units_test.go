@@ -348,3 +348,33 @@ func TestInsideDir(t *testing.T) {
 		t.Error("insideDir")
 	}
 }
+
+func TestNotEnoughDiskSpaceFailsBeforeWriting(t *testing.T) {
+	content := []byte(strings.Repeat("d", 4<<20))
+	for _, connections := range []int{1, 2} {
+		srv := httptest.NewServer(&fileServer{content: content, etag: `"d"`})
+		e, _ := testEngine()
+		e.freeBytes = func(string) (int64, error) { return 1 << 20, nil }
+		dir := t.TempDir()
+		j := multiJob(fmt.Sprintf("job_space_%d", connections), srv.URL+"/big.bin", connections)
+		if _, err := e.Start(context.Background(), j, dir); err != nil {
+			t.Fatal(err)
+		}
+		s := waitStatus(t, e, j, isDone)
+		srv.Close()
+		if s.Status != job.StatusFailed || s.Error != "Not enough disk space is available (needs 4.0 MiB more, 1.0 MiB free)." {
+			t.Fatalf("%d connections: %+v", connections, s)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Fatalf("%d connections: files written despite the space check: %v", connections, entries)
+		}
+	}
+	e, _ := testEngine()
+	e.freeBytes = func(string) (int64, error) { return 0, errors.New("unknown") }
+	if err := e.ensureSpace(t.TempDir(), 10); err != nil {
+		t.Fatal("an unreadable free-space figure must not block")
+	}
+	if humanBytes(10) != "10 B" || humanBytes(3<<30) != "3.0 GiB" {
+		t.Fatal("humanBytes")
+	}
+}

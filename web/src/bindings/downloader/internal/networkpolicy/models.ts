@@ -61,6 +61,7 @@ export interface NetworkSettings {
     "retryPolicy": RetryPolicy;
     "timeoutPolicy": TimeoutPolicy;
     "directConnections": DirectConnectionPolicy;
+    "directEngine"?: string;
 }
 
 export enum ProxyMode {

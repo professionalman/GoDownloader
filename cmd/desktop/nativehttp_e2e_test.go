@@ -477,3 +477,59 @@ func TestNativeHTTP_E2E_MultiConnectionSurvivesRestart(t *testing.T) {
 		t.Fatalf("range requests %q", files.rangeHeaders())
 	}
 }
+
+// The Settings switch: choosing the built-in engine affects new downloads at once and after a restart; existing
+// downloads keep their engine.
+func TestNativeHTTP_E2E_SettingsSwitch(t *testing.T) {
+	root := t.TempDir()
+	dbPath := filepath.Join(root, "downloader.db")
+	cfg := coreTestConfig(t, root) // startup default: aria2
+	core, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	setEngine := func(c *desktopCore, v string) {
+		t.Helper()
+		var req settings.UpdateSettingsRequest
+		if err := json.Unmarshal([]byte(`{"network":{"directEngine":"`+v+`"}}`), &req); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.App().Settings().UpdatePowerSettings(ctx, &req); err != nil {
+			t.Fatal(err)
+		}
+		c.App().Manager().ReconcileNetworkPoliciesWithResults(ctx) // what the Settings save path runs
+	}
+	create := func(c *desktopCore, name string) *job.Job {
+		t.Helper()
+		j, err := c.App().Manager().Create(ctx, "http://127.0.0.1:9/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	before := create(core, "a.bin")
+	setEngine(core, "native_http")
+	after := create(core, "b.bin")
+	if before.Engine != "aria2" || after.Engine != "native_http" {
+		t.Fatalf("engines %q then %q", before.Engine, after.Engine)
+	}
+	if got, _ := core.App().Manager().Get(ctx, before.ID); got.Engine != "aria2" {
+		t.Fatalf("existing job switched engine: %q", got.Engine)
+	}
+	if err := core.Shutdown(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	core2, err := startDesktopCore(cfg, dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core2.Shutdown(5 * time.Second) })
+	if j := create(core2, "c.bin"); j.Engine != "native_http" {
+		t.Fatalf("choice not applied at startup: %q", j.Engine)
+	}
+	setEngine(core2, "")
+	if j := create(core2, "d.bin"); j.Engine != "aria2" {
+		t.Fatalf("default not restored: %q", j.Engine)
+	}
+}

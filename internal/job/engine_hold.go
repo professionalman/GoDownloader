@@ -84,6 +84,11 @@ type directEngineNamer interface {
 	DirectEngineName() string
 }
 
+// directEngineSetter is implemented by engine registries whose direct-download engine can be changed at runtime.
+type directEngineSetter interface {
+	SetDirectEngine(name string)
+}
+
 // holdEngine records an outage of engine and returns the hold duration. Consecutive outages double the delay up
 // to engineHoldMax; a successful dispatch clears it (releaseEngineHold).
 func (s *Scheduler) holdEngine(engine string, cause error) time.Duration {

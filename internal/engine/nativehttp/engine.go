@@ -19,6 +19,7 @@ import (
 
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/storage"
 )
 
 // EngineName is the registry and Job engine name of the built-in HTTP engine.
@@ -50,6 +51,8 @@ type Engine struct {
 	defaultRetryWait   time.Duration
 	defaultMaxAttempts int
 	stopTimeout        time.Duration
+	// freeBytes reports the free space of the volume holding a path (nil: not checked).
+	freeBytes func(path string) (int64, error)
 }
 
 // New returns a native HTTP engine that keeps its checkpoints in store.
@@ -63,7 +66,34 @@ func New(store CheckpointStore) *Engine {
 		defaultRetryWait:   5 * time.Second,
 		defaultMaxAttempts: 5,
 		stopTimeout:        30 * time.Second,
+		freeBytes:          storage.NewOSFreeSpaceProvider().FreeBytes,
 	}
+}
+
+// ensureSpace fails the download when the volume of dir cannot hold need more bytes (a fresh download needs its
+// full size, a resumed one the rest). An unreadable free-space figure does not block the download.
+func (e *Engine) ensureSpace(dir string, need int64) error {
+	if e.freeBytes == nil || need <= 0 {
+		return nil
+	}
+	free, err := e.freeBytes(dir)
+	if err != nil || free >= need {
+		return nil
+	}
+	return permanent(fmt.Sprintf("Not enough disk space is available (needs %s more, %s free).", humanBytes(need), humanBytes(free)), nil)
+}
+
+func humanBytes(n int64) string {
+	const unit = 1024
+	if n < unit {
+		return fmt.Sprintf("%d B", n)
+	}
+	div, exp := int64(unit), 0
+	for m := n / unit; m >= unit; m /= unit {
+		div *= unit
+		exp++
+	}
+	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
 }
 
 func (e *Engine) Capabilities() networkpolicy.EngineCapabilities {

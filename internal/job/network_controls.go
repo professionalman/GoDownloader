@@ -259,7 +259,22 @@ func (m *Manager) ReconcileNetworkPolicies(ctx context.Context) {
 	}
 }
 
+// ApplyDirectEngineSetting applies the Settings choice of engine for new plain HTTP(S) downloads. Existing Jobs keep
+// their engine.
+func (m *Manager) ApplyDirectEngineSetting(ctx context.Context) {
+	setter, ok := m.engines.(directEngineSetter)
+	if !ok || m.settings == nil {
+		return
+	}
+	st, err := m.settings.GetSettings(ctx)
+	if err != nil {
+		return
+	}
+	setter.SetDirectEngine(st.Network.DirectEngine)
+}
+
 func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []appsettings.ApplicationResult {
+	m.ApplyDirectEngineSetting(ctx)
 	results := []appsettings.ApplicationResult{{
 		Target: "settings", Status: "persisted",
 		Message: "desired network settings were persisted",

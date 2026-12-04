@@ -1,6 +1,9 @@
 package engine
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func TestDirectEngineSelection(t *testing.T) {
 	r := NewRegistry()
@@ -9,7 +12,7 @@ func TestDirectEngineSelection(t *testing.T) {
 	if got := r.Detect("https://example.com/a.zip"); got != "aria2" {
 		t.Fatalf("default %q", got)
 	}
-	r.SetDirectEngine("native_http") // selected but not registered: falls back to aria2
+	r.SetDefaultDirectEngine("native_http") // chosen but not registered: falls back to aria2
 	if got := r.DirectEngineName(); got != "aria2" {
 		t.Fatalf("unregistered selection %q", got)
 	}
@@ -25,4 +28,43 @@ func TestDirectEngineSelection(t *testing.T) {
 			t.Errorf("Detect(%q) = %q, want %q", url, got, want)
 		}
 	}
+	// The Settings choice overrides the startup default; "" returns to it.
+	r.SetDirectEngine("aria2")
+	if got := r.DirectEngineName(); got != "aria2" {
+		t.Fatalf("settings override %q", got)
+	}
+	r.SetDirectEngine("")
+	if got := r.DirectEngineName(); got != "native_http" {
+		t.Fatalf("back to default %q", got)
+	}
+	r.SetDefaultDirectEngine("")
+	r.SetDirectEngine("bogus") // unavailable explicit choice: aria2, not the default
+	if got := r.DirectEngineName(); got != "aria2" {
+		t.Fatalf("unavailable choice %q", got)
+	}
+}
+
+func TestDirectEngineConcurrentChange(t *testing.T) {
+	r := NewRegistry()
+	r.Register("aria2", nil)
+	r.Register("native_http", nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			for k := 0; k < 500; k++ {
+				r.SetDirectEngine([]string{"", "aria2", "native_http"}[k%3])
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			for k := 0; k < 500; k++ {
+				if n := r.Detect("https://h/x.bin"); n != "aria2" && n != "native_http" {
+					t.Errorf("unexpected %q", n)
+				}
+			}
+		}()
+	}
+	wg.Wait()
 }

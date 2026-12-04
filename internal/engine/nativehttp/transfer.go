@@ -358,6 +358,11 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 		}
 	}
 
+	if total > 0 {
+		if err := e.ensureSpace(t.dir, total-offset); err != nil {
+			return false, err
+		}
+	}
 	f, err := os.OpenFile(cp.StagingPath, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
 		return false, fileError("created", err)

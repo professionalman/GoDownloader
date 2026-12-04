@@ -160,6 +160,9 @@ func (e *Engine) saveSegments(cp *job.HTTPCheckpoint, segs []*segment, f *os.Fil
 // startSegments begins a fresh multi-connection download: the staging file is created at its full size, the ranges
 // are recorded, and the open first response feeds range 0.
 func (e *Engine) startSegments(ctx context.Context, t *transfer, s *requestSettings, cp *job.HTTPCheckpoint, segs []*segment, first io.ReadCloser) (bool, error) {
+	if err := e.ensureSpace(t.dir, cp.ContentLength); err != nil {
+		return false, err
+	}
 	f, err := os.OpenFile(cp.StagingPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return false, fileError("created", err)

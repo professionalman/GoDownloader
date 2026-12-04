@@ -27,21 +27,21 @@ import (
 // Manager is the central orchestrator for job lifecycle management.
 // All state transitions go through the Manager.
 type Manager struct {
-	repo             IJobRepository
-	engines          IEngineRegistry
-	bus              IEventBus
-	downloadDir      string
-	dataDir          string
-	torrentRepo      ITorrentRepository
-	queueRepo        IQueueRepository
-	execRepo         IExecutionRepository
-	settings         *settings.SettingsService
-	storageService   storage.IStorageService
-	categoryRepo     storage.ICategoryRepository
-	trackerEntries   ITrackerEntryProvider
+	repo           IJobRepository
+	engines        IEngineRegistry
+	bus            IEventBus
+	downloadDir    string
+	dataDir        string
+	torrentRepo    ITorrentRepository
+	queueRepo      IQueueRepository
+	execRepo       IExecutionRepository
+	settings       *settings.SettingsService
+	storageService storage.IStorageService
+	categoryRepo   storage.ICategoryRepository
+	trackerEntries ITrackerEntryProvider
 	// retryChoices holds the confirmed file selection and seeding policy of torrent jobs being retried (OBS-11),
 	// keyed by job ID, until their metadata is acquired again.
-	retryChoices sync.Map
+	retryChoices     sync.Map
 	scheduler        *Scheduler
 	resourceGovernor *ResourceGovernor
 

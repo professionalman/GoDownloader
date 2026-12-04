@@ -3,6 +3,7 @@ package engine
 import (
 	"net/url"
 	"strings"
+	"sync/atomic"
 
 	"downloader/internal/job"
 )
@@ -47,9 +48,11 @@ var _ job.IEngineRegistry = (*Registry)(nil)
 // Registry maps engine names to implementations and detects which engine to use.
 type Registry struct {
 	engines map[string]job.IEngine
-	// direct is the engine for plain HTTP(S) links: "aria2" by default, the built-in "native_http" engine when the
-	// experimental DIRECT_ENGINE=native option is set. It only affects new Jobs; a Job keeps its engine for life.
-	direct string
+	// The engine for new plain HTTP(S) links: the Settings choice when made, else the startup default (aria2, or the
+	// built-in "native_http" engine with DIRECT_ENGINE=native). It only affects new Jobs; a Job keeps its engine for
+	// life. Both can change while Jobs are being created, so they are atomic.
+	defaultDirect atomic.Value // string
+	direct        atomic.Value // string ("" = use defaultDirect)
 }
 
 // NewRegistry creates a new engine registry.
@@ -64,16 +67,24 @@ func (r *Registry) Register(name string, eng job.IEngine) {
 	r.engines[name] = eng
 }
 
-// SetDirectEngine selects the engine for new plain HTTP(S) Jobs.
-func (r *Registry) SetDirectEngine(name string) {
-	r.direct = name
+// SetDefaultDirectEngine sets the startup default engine for new plain HTTP(S) Jobs.
+func (r *Registry) SetDefaultDirectEngine(name string) {
+	r.defaultDirect.Store(name)
 }
 
-// DirectEngineName is the engine new plain HTTP(S) Jobs use: the selected one when it is registered, else aria2.
+// SetDirectEngine applies the Settings choice ("" returns to the startup default).
+func (r *Registry) SetDirectEngine(name string) {
+	r.direct.Store(name)
+}
+
+// DirectEngineName is the engine new plain HTTP(S) Jobs use: the chosen one when it is registered, else aria2.
 func (r *Registry) DirectEngineName() string {
-	if r.direct != "" {
-		if _, ok := r.engines[r.direct]; ok {
-			return r.direct
+	for _, v := range []*atomic.Value{&r.direct, &r.defaultDirect} {
+		if name, _ := v.Load().(string); name != "" {
+			if _, ok := r.engines[name]; ok {
+				return name
+			}
+			break // an explicit choice of an unavailable engine falls back to aria2, not to the other setting
 		}
 	}
 	return "aria2"

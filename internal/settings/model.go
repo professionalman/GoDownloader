@@ -95,6 +95,7 @@ type UpdateSettingsRequest struct {
 		RetryPolicy                       *networkpolicy.RetryPolicy            `json:"retryPolicy,omitempty"`
 		TimeoutPolicy                     *networkpolicy.TimeoutPolicy          `json:"timeoutPolicy,omitempty"`
 		DirectConnections                 *networkpolicy.DirectConnectionPolicy `json:"directConnections,omitempty"`
+		DirectEngine                      *string                               `json:"directEngine,omitempty"`
 	} `json:"network,omitempty"`
 	Torrent *struct {
 		DownloadLimitBytesPerSecond            *int64                       `json:"downloadLimitBytesPerSecond,omitempty"`

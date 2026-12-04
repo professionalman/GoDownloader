@@ -173,7 +173,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	// selected for new plain HTTP(S) Jobs when DIRECT_ENGINE=native.
 	registry.Register(nativehttp.EngineName, nativehttp.New(execRepo))
 	if strings.EqualFold(cfg.DirectEngine, "native") || strings.EqualFold(cfg.DirectEngine, nativehttp.EngineName) {
-		registry.SetDirectEngine(nativehttp.EngineName)
+		registry.SetDefaultDirectEngine(nativehttp.EngineName)
 		log.Printf("Direct HTTP downloads use the built-in engine (experimental)")
 	}
 
@@ -229,6 +229,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	manager.SetCategoryRepository(catRepo)
 	manager.SetTrackerEntryProvider(trackerService)
 	manager.SetExecutionRepository(execRepo)
+	manager.ApplyDirectEngineSetting(context.Background()) // Settings choice of the direct-download engine
 
 	resourceGovernor := job.NewResourceGovernor(job.DefaultResourceGovernorConfig(), func() int {
 		return settingsService.EffectiveMaxConcurrentDownloads(context.Background())

@@ -546,6 +546,12 @@ func (s *SettingsService) UpdatePowerSettings(ctx context.Context, req *UpdateSe
 		if v.DirectConnections != nil {
 			nw.DirectConnections = *v.DirectConnections
 		}
+		if v.DirectEngine != nil {
+			if !networkpolicy.ValidDirectEngine(*v.DirectEngine) {
+				return nil, fmt.Errorf("invalid direct download engine %q", *v.DirectEngine)
+			}
+			nw.DirectEngine = *v.DirectEngine
+		}
 	}
 	if req.Torrent != nil {
 		v := req.Torrent
@@ -766,6 +772,9 @@ func (s *SettingsService) ValidateUpdate(ctx context.Context, req *UpdateSetting
 		}
 		if value.DirectConnections != nil {
 			nw.DirectConnections = *value.DirectConnections
+		}
+		if value.DirectEngine != nil && !networkpolicy.ValidDirectEngine(*value.DirectEngine) {
+			return fmt.Errorf("invalid direct download engine %q", *value.DirectEngine)
 		}
 		if value.ProxyPassword != nil && *value.ProxyPassword != "" && (s.secrets == nil || !s.secrets.Available()) {
 			return securestore.ErrUnavailable

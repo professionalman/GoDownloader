@@ -187,8 +187,8 @@ func proxyFunc(pp networkpolicy.ProxyPolicy, runtime *networkpolicy.RuntimePolic
 			}
 			return u, nil
 		}, nil
-	default: // system / unset: the standard environment variables (HTTP_PROXY, HTTPS_PROXY, NO_PROXY)
-		return http.ProxyFromEnvironment, nil
+	default: // system / unset: HTTP(S)_PROXY when set, else the Windows Internet Options proxy
+		return systemProxyFunc(), nil
 	}
 }
 

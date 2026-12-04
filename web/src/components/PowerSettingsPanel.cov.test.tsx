@@ -108,6 +108,7 @@ describe('PowerSettingsPanel save payload', () => {
         retryPolicy: { maxAttempts: 4, retryWaitSeconds: 6 },
         timeoutPolicy: { connectTimeoutSeconds: 7, requestTimeoutSeconds: 8 },
         directConnections: { split: 9, maxConnectionsPerServer: 3, minSplitSizeBytes: 2 * (1 << 20) },
+        directEngine: '',
       },
       torrent: {
         downloadLimitBytesPerSecond: 100,
@@ -210,5 +211,25 @@ describe('PowerSettingsPanel tracker sources', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Refresh all' }));
     });
     expect(await screen.findByText('refresh all failed')).toBeInTheDocument();
+  });
+
+  it('selects the direct-download engine and saves the choice', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<PowerSettingsPanel settings={baseSettings} onSave={onSave} />);
+    const select = screen.getByLabelText('Download engine') as HTMLSelectElement;
+    expect(select.value).toBe('');
+    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent('New direct downloads use aria2.');
+    fireEvent.change(select, { target: { value: 'native_http' } });
+    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent("built-in engine: no aria2 needed");
+    expect(screen.getByText(/Unsaved changes/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].network.directEngine).toBe('native_http');
+  });
+
+  it('shows a saved built-in engine choice', () => {
+    const settings = { ...baseSettings, network: { ...baseSettings.network!, directEngine: 'native_http' as const } };
+    render(<PowerSettingsPanel settings={settings} onSave={vi.fn()} />);
+    expect((screen.getByLabelText('Download engine') as HTMLSelectElement).value).toBe('native_http');
   });
 });
