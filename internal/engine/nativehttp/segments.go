@@ -332,20 +332,7 @@ func (e *Engine) runSegments(ctx context.Context, t *transfer, s *requestSetting
 func (e *Engine) fetchRange(ctx context.Context, t *transfer, s *requestSettings, cp *job.HTTPCheckpoint, seg *segment, f *os.File, body io.ReadCloser, segs []*segment) error {
 	if body == nil {
 		cur := seg.cur.Load()
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.source, nil)
-		if err != nil {
-			return permanent("The download address is invalid.", err)
-		}
-		for name, values := range s.headers {
-			req.Header[name] = values
-		}
-		if s.userAgent != "" {
-			req.Header.Set("User-Agent", s.userAgent)
-		}
-		req.Header.Set("Accept-Encoding", "identity")
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", cur, seg.end))
-		req.Header.Set("If-Range", validatorFor(cp))
-		resp, err := s.client.Do(req)
+		resp, err := s.doGet(ctx, t.source, cp.EffectiveURL, fmt.Sprintf("bytes=%d-%d", cur, seg.end), validatorFor(cp))
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()

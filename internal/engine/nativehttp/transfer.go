@@ -286,23 +286,12 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 		}
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, t.source, nil)
-	if err != nil {
-		return false, permanent("The download address is invalid.", err)
-	}
-	for name, values := range s.headers {
-		req.Header[name] = values
-	}
-	if s.userAgent != "" {
-		req.Header.Set("User-Agent", s.userAgent)
-	}
-	req.Header.Set("Accept-Encoding", "identity")
+	var resp *http.Response
 	if offset > 0 {
-		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", offset))
-		req.Header.Set("If-Range", validatorFor(cp))
+		resp, err = s.doGet(ctx, t.source, cp.EffectiveURL, fmt.Sprintf("bytes=%d-", offset), validatorFor(cp))
+	} else {
+		resp, err = s.doGet(ctx, t.source, "", "", "")
 	}
-
-	resp, err := s.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
 			return false, ctx.Err()

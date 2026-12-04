@@ -1,6 +1,7 @@
 package nativehttp
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -98,6 +99,61 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 }
 
 var errTooManyRedirects = errors.New("too many redirects")
+
+// doGet sends one GET for a transfer. A ranged request goes to effective (the post-redirect URL recorded with the
+// checkpoint) when there is one: links like cdimage.debian.org redirect each request to a different mirror, and
+// mirrors can disagree on Last-Modified, which would look like a changed file. When the effective URL no longer
+// works (a signed link expired, a mirror dropped the file, the host is unreachable), the original link is used.
+// Sensitive custom headers are only sent to the original link's host.
+func (s *requestSettings) doGet(ctx context.Context, source, effective, byteRange, ifRange string) (*http.Response, error) {
+	if byteRange != "" && effective != "" && effective != source {
+		resp, err := s.get(ctx, source, effective, byteRange, ifRange)
+		if err == nil {
+			switch resp.StatusCode {
+			case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+				resp.Body.Close()
+			default:
+				return resp, nil
+			}
+		} else if ctx.Err() != nil {
+			return nil, err
+		}
+	}
+	return s.get(ctx, source, source, byteRange, ifRange)
+}
+
+func (s *requestSettings) get(ctx context.Context, source, target, byteRange, ifRange string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	sameHost := strings.EqualFold(req.URL.Hostname(), hostname(source))
+	for name, values := range s.headers {
+		if !sameHost && s.sensitive[name] {
+			continue
+		}
+		req.Header[name] = values
+	}
+	if s.userAgent != "" {
+		req.Header.Set("User-Agent", s.userAgent)
+	}
+	req.Header.Set("Accept-Encoding", "identity")
+	if byteRange != "" {
+		req.Header.Set("Range", byteRange)
+		if ifRange != "" {
+			req.Header.Set("If-Range", ifRange)
+		}
+	}
+	return s.client.Do(req)
+}
+
+func hostname(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
 
 func proxyFunc(pp networkpolicy.ProxyPolicy, runtime *networkpolicy.RuntimePolicy) (func(*http.Request) (*url.URL, error), error) {
 	switch pp.Mode {
