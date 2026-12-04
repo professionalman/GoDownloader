@@ -378,3 +378,39 @@ func TestNotEnoughDiskSpaceFailsBeforeWriting(t *testing.T) {
 		t.Fatal("humanBytes")
 	}
 }
+
+// Links with credentials (https://user:password@host/file) authenticate with HTTP Basic, including range requests.
+func TestURLCredentialsUseBasicAuth(t *testing.T) {
+	content := []byte(strings.Repeat("a", 3<<20))
+	fs := &fileServer{content: content, etag: `"b"`}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, ok := r.BasicAuth(); !ok || u != "alice" || p != "s3cret" {
+			w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		fs.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	e, _ := testEngine()
+	j := multiJob("job_basic", strings.Replace(srv.URL, "http://", "http://alice:s3cret@", 1)+"/secure.bin", 3)
+	if _, err := e.Start(context.Background(), j, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	s := waitStatus(t, e, j, isDone)
+	if s.Status != job.StatusCompleted {
+		t.Fatalf("%+v", s)
+	}
+	assertFile(t, s.OutputPath, content)
+	if len(rangeRequests(fs)) != 2 {
+		t.Fatalf("range requests %v", rangeRequests(fs))
+	}
+
+	bad := testJob("job_basic_bad", strings.Replace(srv.URL, "http://", "http://alice:wrong@", 1)+"/secure.bin")
+	if _, err := e.Start(context.Background(), bad, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitStatus(t, e, bad, isDone); s.Status != job.StatusFailed || s.Error != "The server requires authorization (401)." {
+		t.Fatalf("%+v", s)
+	}
+}

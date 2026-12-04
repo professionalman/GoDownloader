@@ -5,6 +5,7 @@ import {
   FolderTree,
   Gauge,
   HardDrive,
+  Info,
   KeyRound,
   Lock,
   Magnet,
@@ -16,6 +17,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { AboutPanel } from './AboutPanel';
 import { useEffect, useState } from 'react';
 import {
   createCategory,
@@ -43,7 +45,7 @@ interface SettingsPanelProps {
   onClose: () => void;
 }
 
-type SettingsSection = 'general' | 'storage' | 'categories' | 'media-auth' | 'network' | 'direct' | 'torrents' | 'trackers' | 'dependencies' | 'diagnostics';
+type SettingsSection = 'general' | 'storage' | 'categories' | 'media-auth' | 'network' | 'direct' | 'torrents' | 'trackers' | 'dependencies' | 'diagnostics' | 'about';
 
 const baseSections: Array<{ id: SettingsSection; label: string; icon: typeof Settings2 }> = [
   { id: 'general', label: 'General', icon: Settings2 },
@@ -55,6 +57,7 @@ const baseSections: Array<{ id: SettingsSection; label: string; icon: typeof Set
   { id: 'torrents', label: 'Torrents', icon: Magnet },
   { id: 'trackers', label: 'Tracker Sources', icon: Radio },
   { id: 'dependencies', label: 'Dependencies', icon: Activity },
+  { id: 'about', label: 'About', icon: Info },
 ];
 
 const inputClass = 'h-9 w-full rounded-md border border-border bg-surface-2 px-3 text-sm text-foreground outline-none focus:border-primary disabled:cursor-not-allowed disabled:opacity-55';
@@ -414,6 +417,12 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
             {powerSection && !settings && <p role="status" className="text-sm text-muted-foreground">Settings have not loaded yet, so these settings cannot be edited. Close and reopen Settings to try again.</p>}
             {settings && (powerSection || powerMounted) && <PowerSettingsPanel settings={settings} onSave={onSave} activeSection={powerSection ? section : 'none'} onDirtyChange={setPowerDirty} />}
 
+            {section === 'about' && (
+              <div className="space-y-4">
+                <SectionTitle title="About" description="Open-source licences and notices." />
+                <AboutPanel />
+              </div>
+            )}
             {section === 'dependencies' && (
               <div className="space-y-4">
                 <SectionTitle title="Dependencies" description="Read-only results reported by the backend. Secrets are never displayed." />
