@@ -421,9 +421,9 @@ func selectBestAudioFormat(rawFormats []ytdlpFormat, normalizedFormats []job.Med
 		if prefA != prefB {
 			return prefA < prefB
 		}
-		// 4. FileSize / FileSizeAp
+		// 4. FileSize / FileSizeAp: the larger file wins (the comparison was inverted and picked the smaller one).
 		if b.FileSize != a.FileSize {
-			return b.FileSize > a.FileSize
+			return a.FileSize > b.FileSize
 		}
 		return a.FormatID < b.FormatID
 	})
