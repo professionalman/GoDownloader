@@ -2401,6 +2401,10 @@ func (m *Manager) cancelAwaitingSelection(ctx context.Context, j *Job, attempt i
 	log.Printf("job %s cancelled by user request while awaiting format/file selection (type %s, engine %s)", cancelled.ID, cancelled.Type, cancelled.Engine)
 	m.publish(EventJobCancelled, cancelled)
 	m.cleanupTerminalEngineState(cancelled)
+	if cancelled.Type == TypeTorrent {
+		// C2b (Stage C): the torrent GoDownloader added for metadata stayed in qBittorrent after this cancel.
+		m.removeOwnedTorrentAfterCancel(ctx, cancelled)
+	}
 
 	if cancelled.Type == TypeMedia && m.storageService != nil && cancelled.WorkDir != "" {
 		if err := m.storageService.CleanupWorkDir(ctx, cancelled.ID, cancelled.WorkDir); err != nil {

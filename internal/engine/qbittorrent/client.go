@@ -40,6 +40,9 @@ func (e *UnavailableError) Error() string {
 
 func (e *UnavailableError) Unwrap() error { return e.Err }
 
+// Summary is the user-facing reason without the low-level transport error.
+func (e *UnavailableError) Summary() string { return e.Msg }
+
 // EngineUnavailable marks the error for the job scheduler's engine-hold policy.
 func (e *UnavailableError) EngineUnavailable() bool { return true }
 

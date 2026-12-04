@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 )
 
@@ -37,9 +38,26 @@ type engineHold struct {
 	reason string
 }
 
+// engineUnavailableSummary is implemented by engine outage errors that carry a short, user-facing reason (without
+// the low-level transport error appended to Error()).
+type engineUnavailableSummary interface {
+	Summary() string
+}
+
+// engineUnavailableReason is the readable reason for an outage: the engine's summary when it has one (e.g. "aria2 is
+// not reachable at … (is the aria2 daemon running?)"), otherwise the error text, without a trailing period.
+func engineUnavailableReason(err error) string {
+	reason := err.Error()
+	var s engineUnavailableSummary
+	if errors.As(err, &s) && s.Summary() != "" {
+		reason = s.Summary()
+	}
+	return strings.TrimRight(strings.TrimSpace(reason), ".")
+}
+
 // engineWaitingMessage is the reason shown on a queued job while its engine is held.
 func engineWaitingMessage(engine string, err error) string {
-	return fmt.Sprintf("Waiting for %s: %v. GoDownloader retries automatically.", engineDisplayName(engine), err)
+	return fmt.Sprintf("Waiting for %s: %s. GoDownloader retries automatically.", engineDisplayName(engine), engineUnavailableReason(err))
 }
 
 func engineDisplayName(engine string) string {

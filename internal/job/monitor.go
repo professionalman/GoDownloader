@@ -26,6 +26,8 @@ type Monitor struct {
 	lastPersisted       map[string]time.Time
 	lastPolled          map[string]time.Time
 	consecutiveFailures map[string]int
+	// outageSince records, per active job, when its engine stopped answering (OBS-9, engine_outage.go).
+	outageSince map[string]time.Time
 
 	lastCleanupSweep     time.Time
 	cleanupSweepInterval time.Duration
@@ -46,6 +48,7 @@ func NewMonitor(manager *Manager, interval time.Duration) *Monitor {
 		lastPersisted:        make(map[string]time.Time),
 		lastPolled:           make(map[string]time.Time),
 		consecutiveFailures:  make(map[string]int),
+		outageSince:          make(map[string]time.Time),
 		cleanupSweepInterval: 15 * time.Second,
 	}
 }
@@ -162,6 +165,12 @@ func (m *Monitor) tick(ctx context.Context) {
 
 		status, err := eng.Status(ctx, j)
 		if err != nil {
+			if IsEngineUnavailable(err) {
+				// OBS-9: the engine itself is unreachable; its task is not known to be gone. Hold the job and reconnect
+				// instead of failing it after a few seconds.
+				m.recordEngineOutage(ctx, j, err)
+				continue
+			}
 			log.Printf("monitor: failed to get status for job %s: %v", j.ID, err)
 			m.recordFailure(ctx, j, err.Error())
 			continue
@@ -172,6 +181,9 @@ func (m *Monitor) tick(ctx context.Context) {
 
 		// Determine if we should persist to DB this tick
 		persistNow := m.shouldPersist(j.ID, status)
+		if m.endEngineOutage(j) {
+			persistNow = true // persist the cleared connection-lost reason
+		}
 
 		m.manager.UpdateJobFromEngine(ctx, j, status, persistNow)
 	}
@@ -252,5 +264,6 @@ func (m *Monitor) CleanupJob(jobID string) {
 	delete(m.lastPersisted, jobID)
 	delete(m.lastPolled, jobID)
 	delete(m.consecutiveFailures, jobID)
+	delete(m.outageSince, jobID)
 	m.mu.Unlock()
 }
