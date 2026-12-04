@@ -105,7 +105,19 @@ func SanitizeIssueKind(kind string) string {
 
 func SanitizeEngineName(name string) string {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "aria2", "qbittorrent", "ytdlp", "native":
+	case "aria2", "qbittorrent", "ytdlp", "native", "native_http":
+		return strings.ToLower(strings.TrimSpace(name))
+	default:
+		return "other"
+	}
+}
+
+// SanitizeDirectEngine maps a direct-download engine choice to the fixed allowlist.
+func SanitizeDirectEngine(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "":
+		return "default"
+	case "aria2", "native_http":
 		return strings.ToLower(strings.TrimSpace(name))
 	default:
 		return "other"
@@ -242,6 +254,10 @@ type SafeNetworkSettings struct {
 	RequestTimeoutSeconds             int               `json:"requestTimeoutSeconds"`
 	MaxConnectionsPerServer           int               `json:"maxConnectionsPerServer"`
 	Split                             int               `json:"split"`
+	// DirectEngineSetting is the Settings choice for new plain HTTP(S) downloads ("", "aria2", "native_http");
+	// DirectEngineInUse is the engine those downloads actually get (the choice, the startup default, or aria2).
+	DirectEngineSetting string `json:"directEngineSetting"`
+	DirectEngineInUse   string `json:"directEngineInUse"`
 }
 
 type SafeTorrentSettings struct {

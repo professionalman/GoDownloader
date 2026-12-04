@@ -65,6 +65,8 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 					RequestTimeoutSeconds:   appSettings.Network.TimeoutPolicy.RequestTimeoutSeconds,
 					MaxConnectionsPerServer: appSettings.Network.DirectConnections.MaxConnectionsPerServer,
 					Split:                   appSettings.Network.DirectConnections.Split,
+					DirectEngineSetting:     supportbundle.SanitizeDirectEngine(appSettings.Network.DirectEngine),
+					DirectEngineInUse:       p.directEngineInUse(),
 				},
 				Torrent: supportbundle.SafeTorrentSettings{
 					DownloadLimitBytesPerSecond:            appSettings.Torrent.DownloadLimitBytesPerSecond,
@@ -118,6 +120,7 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 		{"aria2", "aria2", "compatibility"},
 		{"qbittorrent", "qbittorrent", "external_user"},
 		{"ytdlp", "yt-dlp", "managed"},
+		{"native_http", "", "builtin"},
 	}
 
 	if p.app.registry != nil {
@@ -127,7 +130,7 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 					Name:             ke.name,
 					Registered:       true,
 					OwnershipMode:    ke.ownershipMode,
-					CachedToolStatus: getCachedToolStatus(ke.toolName),
+					CachedToolStatus: cachedStatusFor(ke.toolName, getCachedToolStatus),
 				})
 			}
 		}
@@ -290,3 +293,19 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 
 // Ensure interface compliance
 var _ supportbundle.SnapshotProvider = (*SupportSnapshotProvider)(nil)
+
+// cachedStatusFor is the cached tool health of an engine's external tool; an in-process engine has none.
+func cachedStatusFor(toolName string, lookup func(string) string) string {
+	if toolName == "" {
+		return "builtin"
+	}
+	return lookup(toolName)
+}
+
+// directEngineInUse is the engine new plain HTTP(S) downloads get right now.
+func (p *SupportSnapshotProvider) directEngineInUse() string {
+	if p.app == nil || p.app.registry == nil {
+		return "unknown"
+	}
+	return supportbundle.SanitizeDirectEngine(p.app.registry.DirectEngineName())
+}

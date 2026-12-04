@@ -10,25 +10,47 @@ import (
 )
 
 // systemProxy is the manual proxy configured in Windows Internet Options (WinINet): one proxy for everything or one
-// per scheme, plus the bypass list. Automatic configuration (PAC scripts, WPAD) is not evaluated.
+// per scheme, plus the bypass list. Automatic configuration (PAC script, WPAD) is evaluated by WinHTTP on Windows
+// (sysproxy_windows.go).
 type systemProxy struct {
 	all, http, https string
 	bypass           []string
 	local            bool // "<local>": bypass host names without a dot
 }
 
+// Indirections for tests (they must not read or change the user's real proxy configuration).
+var (
+	automaticProxyFn  = automaticProxy
+	readSystemProxyFn = readSystemProxy
+)
+
 // systemProxyFunc returns the proxy function for the "system" proxy mode: the standard environment variables when
-// any is set (explicit configuration wins), else the Windows Internet Options proxy, else no proxy.
+// any is set (explicit configuration wins), else the Windows Internet Options configuration (automatic PAC script or
+// WPAD detection first, then the manual proxy), else no proxy.
 func systemProxyFunc() func(*http.Request) (*url.URL, error) {
 	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
 		if os.Getenv(k) != "" {
 			return http.ProxyFromEnvironment
 		}
 	}
-	if p := readSystemProxy(); p != nil {
-		return func(req *http.Request) (*url.URL, error) { return p.proxyFor(req.URL) }
+	auto := automaticProxyFn()
+	manual := readSystemProxyFn()
+	if auto == nil && manual == nil {
+		return http.ProxyFromEnvironment
 	}
-	return http.ProxyFromEnvironment
+	return func(req *http.Request) (*url.URL, error) {
+		// An automatic configuration (PAC script / WPAD) decides first; when it cannot be evaluated, the manual
+		// proxy applies, as in Windows itself.
+		if auto != nil {
+			if proxy, ok := auto(req.URL); ok {
+				return proxy, nil
+			}
+		}
+		if manual != nil {
+			return manual.proxyFor(req.URL)
+		}
+		return nil, nil
+	}
 }
 
 // parseWinINetProxy parses the ProxyServer and ProxyOverride registry values. ProxyServer is either "host:port" or
