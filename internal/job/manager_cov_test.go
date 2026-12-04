@@ -336,7 +336,9 @@ func TestCov_ConfirmTorrentEngineActive(t *testing.T) {
 	if err := m.confirmTorrentEngineActive(ctx, j, te, time.Second); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled ctx must abort, got %v", err)
 	}
-	te.statusFunc = func(context.Context, *Job) (*EngineStatus, error) { return &EngineStatus{Status: StatusPaused, RawState: "pausedDL"}, nil }
+	te.statusFunc = func(context.Context, *Job) (*EngineStatus, error) {
+		return &EngineStatus{Status: StatusPaused, RawState: "pausedDL"}, nil
+	}
 	if err := m.confirmTorrentEngineActive(context.Background(), j, te, time.Millisecond); err == nil || !strings.Contains(err.Error(), "pausedDL") {
 		t.Fatalf("timeout must report the last state, got %v", err)
 	}
@@ -422,11 +424,12 @@ func TestCov_ScheduleRetry(t *testing.T) {
 	if e == nil || e.Action != QueueActionResume || e.NotBefore == nil || e.RetryCount != 1 {
 		t.Fatalf("unexpected queue entry %+v", e)
 	}
-	j, _ = m.ScheduleRetry(ctx, "f", time.Minute)
-	if q.entries["f"].RetryCount != 1 && q.entries["f"].RetryCount != 2 {
-		t.Fatalf("retry count must advance, got %d", q.entries["f"].RetryCount)
+	if _, err := m.ScheduleRetry(ctx, "f", time.Minute); err != nil {
+		t.Fatalf("second retry (from QUEUED) failed: %v", err)
 	}
-	_ = j
+	if got := q.entries["f"].RetryCount; got != 2 {
+		t.Fatalf("retry count must advance from the previous queue entry, got %d", got)
+	}
 	q.enqueueErr = errors.New("db")
 	_, err = m.ScheduleRetry(ctx, "f", time.Minute)
 	requireAppCode(t, err, ErrInternalError)

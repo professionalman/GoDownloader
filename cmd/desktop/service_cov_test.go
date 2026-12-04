@@ -237,7 +237,11 @@ func TestCovDesktopTorrentAndCapabilityIPC(t *testing.T) {
 		})
 	}
 	t.Run("upload accepted while engine unreachable cleans temp copy", func(t *testing.T) {
-		before, _ := filepath.Glob(filepath.Join(os.TempDir(), "godownloader-*.torrent"))
+		// A private temp directory makes the leak check exact and independent of other processes.
+		tmp := t.TempDir()
+		t.Setenv("TMP", tmp)
+		t.Setenv("TEMP", tmp)
+		t.Setenv("TMPDIR", tmp)
 		j, err := svc.UploadTorrent("a.torrent", b64("d8:announce0:e"), "high", "", "", `{}`, `{"mode":"none"}`, []string{"udp://t.example:80"})
 		if err != nil {
 			t.Fatalf("upload: %v", err)
@@ -245,9 +249,8 @@ func TestCovDesktopTorrentAndCapabilityIPC(t *testing.T) {
 		if j.Type != job.TypeTorrent || j.Priority != job.JobPriorityHigh {
 			t.Fatalf("uploaded job %+v", j)
 		}
-		after, _ := filepath.Glob(filepath.Join(os.TempDir(), "godownloader-*.torrent"))
-		if len(after) > len(before) {
-			t.Fatalf("temp torrent leaked: %d -> %d", len(before), len(after))
+		if left, _ := filepath.Glob(filepath.Join(tmp, "godownloader-*.torrent")); len(left) != 0 {
+			t.Fatalf("temp torrent leaked: %v", left)
 		}
 	})
 

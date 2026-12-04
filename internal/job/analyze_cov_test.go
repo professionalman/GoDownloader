@@ -14,7 +14,9 @@ type funcAnalyzer struct {
 	fn func(ctx context.Context, url string) (*MediaInfo, error)
 }
 
-func (a *funcAnalyzer) Analyze(ctx context.Context, url string) (*MediaInfo, error) { return a.fn(ctx, url) }
+func (a *funcAnalyzer) Analyze(ctx context.Context, url string) (*MediaInfo, error) {
+	return a.fn(ctx, url)
+}
 
 type policyAnalyzer struct {
 	funcAnalyzer

@@ -378,7 +378,9 @@ func TestCov_ValidateSubtitleOptions(t *testing.T) {
 		t.Fatalf("defaults not applied: %+v %v", o, err)
 	}
 	o = &SubtitleOptions{Languages: []string{"en"}, Mode: " EMBED ", Format: "VTT"}
-	_ = ValidateSubtitleOptions(o, nil)
+	if err := ValidateSubtitleOptions(o, nil); err != nil {
+		t.Fatalf("valid options rejected: %v", err)
+	}
 	if o.Mode != SubtitleModeEmbed || o.Format != SubtitleFormatVTT {
 		t.Fatalf("normalisation failed: %+v", o)
 	}

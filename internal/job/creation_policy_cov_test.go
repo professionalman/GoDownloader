@@ -15,7 +15,9 @@ type stubTrackerEntries struct {
 	err     error
 }
 
-func (s *stubTrackerEntries) EnabledEntries(context.Context) ([]string, error) { return s.entries, s.err }
+func (s *stubTrackerEntries) EnabledEntries(context.Context) ([]string, error) {
+	return s.entries, s.err
+}
 
 func settingsWith(t *testing.T, raw string) *settings.SettingsService {
 	t.Helper()

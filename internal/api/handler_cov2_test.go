@@ -186,10 +186,18 @@ func TestCovMediaAuthHandlers(t *testing.T) {
 		t.Fatalf("no secret store: %d %s", rec.Code, rec.Body.String())
 	}
 
+	// The secret-store check runs before content validation, so even an invalid file reports the store as unavailable.
 	rec = httptest.NewRecorder()
 	h.ImportMediaCookies(rec, cookieUpload(t, "file", []byte("not a cookie file")))
-	if rec.Code != 400 && rec.Code != 503 {
-		t.Fatalf("invalid cookie file: %d %s", rec.Code, rec.Body.String())
+	if rec.Code != http.StatusServiceUnavailable || errorCode(t, rec) != job.ErrSecretStorageUnavailable {
+		t.Fatalf("invalid cookie file without store: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Oversized uploads are rejected before the service is consulted.
+	rec = httptest.NewRecorder()
+	h.ImportMediaCookies(rec, cookieUpload(t, "file", bytes.Repeat([]byte("x"), mediaauth.MaxCookieFileSize+1)))
+	if rec.Code != 400 || !strings.Contains(rec.Body.String(), "exceeds maximum allowed size") {
+		t.Fatalf("oversized cookie file: %d %s", rec.Code, rec.Body.String())
 	}
 }
 

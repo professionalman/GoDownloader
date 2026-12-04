@@ -43,8 +43,10 @@ type Redactor struct {
 
 var (
 	urlUserinfo = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://)[^/\s@"'<>]+@`)
-	urlQuery    = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://[^\s?"'<>]*)\?[^\s"'<>]*`)
-	tokenParam  = regexp.MustCompile(`token:[^\s"',\]]+`)
+	// The path part may already contain "<redacted>" (userinfo or a registered secret replaced earlier); step over
+	// it so the query string behind it is still redacted.
+	urlQuery   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://(?:[^\s?"'<>]|<redacted>)*)\?[^\s"'<>]*`)
+	tokenParam = regexp.MustCompile(`token:[^\s"',\]]+`)
 )
 
 // NewRedactor returns a redactor that replaces the given user profile path (may be empty).

@@ -554,6 +554,9 @@ export const FormatSelector: React.FC<FormatSelectorProps> = ({ job, onSelect, o
                         aria-pressed={isGroupSelected}
                         onClick={() => handleSelectFormat(activeFormat.formatId)}
                         onKeyDown={(e) => {
+                          // Only keys pressed on the card itself: Enter/Space on a nested codec row or the
+                          // "Codec options" button must not be overridden (or have its native click suppressed).
+                          if (e.target !== e.currentTarget) return;
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
                             handleSelectFormat(activeFormat.formatId);

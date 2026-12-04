@@ -1,0 +1,671 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import type { Job, QueueSnapshot, SyncSnapshot } from './types';
+import * as api from './api';
+import App from './App';
+
+// ---------------------------------------------------------------------------
+// Child components are replaced by stubs that expose their props, so these tests
+// exercise App's own state wiring (event handling, rehydration, action handlers).
+// ---------------------------------------------------------------------------
+const props: Record<string, any> = {};
+
+vi.mock('./components/AppShell', () => ({
+  AppShell: (p: { children: ReactNode; connectionState: string; appVersion: string | null; downloadCount: number; queueCount: number }) => {
+    props.AppShell = p;
+    return (
+      <div>
+        <span data-testid="conn">{p.connectionState}</span>
+        <span data-testid="version">{p.appVersion ?? 'none'}</span>
+        <span data-testid="count">{p.downloadCount}</span>
+        <span data-testid="qcount">{p.queueCount}</span>
+        {p.children}
+      </div>
+    );
+  },
+}));
+vi.mock('./components/DownloadForm', () => ({
+  DownloadForm: (p: { disabled: boolean }) => {
+    props.DownloadForm = p;
+    return <span data-testid="form-disabled">{String(p.disabled)}</span>;
+  },
+}));
+vi.mock('./components/DownloadsPanel', () => ({
+  DownloadsPanel: (p: { jobs: Job[]; initialLoading: boolean; selectedIds: Set<string> }) => {
+    props.DownloadsPanel = p;
+    return (
+      <div data-testid="panel">
+        <span data-testid="loading">{String(p.initialLoading)}</span>
+        <span data-testid="selected">{[...p.selectedIds].sort().join(',')}</span>
+        <ul>
+          {p.jobs.map((j) => (
+            <li key={j.id} data-testid={`job-${j.id}`}>
+              {j.id}:{j.status}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  },
+}));
+vi.mock('./components/QueueSection', () => ({
+  QueueSection: (p: unknown) => {
+    props.QueueSection = p;
+    return <div data-testid="queue-section" />;
+  },
+}));
+vi.mock('./components/SettingsPanel', () => ({
+  SettingsPanel: (p: { settings: unknown }) => {
+    props.SettingsPanel = p;
+    return <div data-testid="settings-panel">{JSON.stringify(p.settings)}</div>;
+  },
+}));
+vi.mock('./components/FormatSelector', () => ({
+  FormatSelector: (p: { job: Job }) => {
+    props.FormatSelector = p;
+    return <div data-testid="format-selector">{p.job.id}</div>;
+  },
+}));
+vi.mock('./components/TorrentFileSelector', () => ({
+  TorrentFileSelector: (p: { job: Job }) => {
+    props.TorrentFileSelector = p;
+    return <div data-testid="torrent-selector">{p.job.id}</div>;
+  },
+}));
+vi.mock('./components/DeleteConfirmDialog', () => ({
+  DeleteConfirmDialog: (p: { job: Job }) => {
+    props.DeleteConfirmDialog = p;
+    return <div data-testid="delete-dialog">{p.job.id}</div>;
+  },
+}));
+vi.mock('./components/RecoveryBanner', async (orig) => {
+  const actual = await orig<typeof import('./components/RecoveryBanner')>();
+  return {
+    ...actual,
+    RecoveryBanner: (p: { onDismiss: () => void }) => {
+      props.RecoveryBanner = p;
+      return <div data-testid="recovery-banner" />;
+    },
+  };
+});
+
+vi.mock('./api', () => {
+  const names = [
+    'getJobs', 'getSyncSnapshot', 'getAppVersion', 'getRecoverySummary', 'createJob', 'createBatchJobs', 'bulkAction',
+    'cancelJob', 'deleteJob', 'pauseJob', 'resumeJob', 'retryJob', 'getSettings', 'updateSettings', 'getQueueSnapshot',
+    'reorderQueue', 'startTorrent', 'stopSeeding', 'openFolder', 'selectFormat', 'uploadTorrent', 'setJobPriority',
+    'subscribeEvents',
+  ];
+  return Object.fromEntries(names.map((n) => [n, vi.fn()]));
+});
+
+const m = vi.mocked(api);
+
+function job(id: string, status = 'queued', name = `name-${id}`): Job {
+  return { id, name, status, type: 'direct', source: `https://e/${id}`, updatedAt: 't' } as unknown as Job;
+}
+
+function queue(queued = 0): QueueSnapshot {
+  return { maxConcurrentDownloads: 3, runningDownloads: 0, queuedDownloads: queued, pausedDownloads: 0, items: [] } as QueueSnapshot;
+}
+
+function snapshot(jobs: Job[], cursor: number, q = queue()): SyncSnapshot {
+  return { jobs, cursor, queue: q } as unknown as SyncSnapshot;
+}
+
+type SubOptions = Parameters<typeof api.subscribeEvents>[0];
+let subs: Array<{ options: SubOptions; close: ReturnType<typeof vi.fn> }>;
+
+function latestSub() {
+  return subs[subs.length - 1];
+}
+
+async function renderApp() {
+  render(<App />);
+  await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'));
+}
+
+beforeEach(() => {
+  for (const k of Object.keys(props)) delete props[k];
+  vi.clearAllMocks();
+  subs = [];
+  m.subscribeEvents.mockImplementation((options: SubOptions) => {
+    const entry = { options, close: vi.fn() };
+    subs.push(entry);
+    return { close: entry.close } as never;
+  });
+  m.getSyncSnapshot.mockResolvedValue(snapshot([job('a'), job('b')], 0, queue(2)));
+  m.getJobs.mockResolvedValue([]);
+  m.getAppVersion.mockResolvedValue('1.2.3');
+  m.getSettings.mockResolvedValue({ maxConcurrentDownloads: 3 } as never);
+  m.getRecoverySummary.mockResolvedValue({
+    reconciledFinalizations: 0,
+    reattachedTransfers: 0,
+    restartedMetadataAcquisitions: 0,
+    interruptedMediaJobs: 0,
+    issues: [],
+  } as never);
+  m.getQueueSnapshot.mockResolvedValue(queue(5));
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+describe('App initial load', () => {
+  it('renders snapshot jobs, queue count, version and subscribes from cursor 0', async () => {
+    await renderApp();
+    expect(screen.getByTestId('job-a')).toBeInTheDocument();
+    expect(screen.getByTestId('job-b')).toBeInTheDocument();
+    expect(screen.getByTestId('count').textContent).toBe('2');
+    expect(screen.getByTestId('qcount').textContent).toBe('2');
+    await waitFor(() => expect(screen.getByTestId('version').textContent).toBe('1.2.3'));
+    expect(screen.getByTestId('conn').textContent).toBe('connecting');
+    expect(subs.length).toBeGreaterThanOrEqual(1);
+    expect(latestSub().options.getCursor!()).toBe(0);
+    expect(screen.queryByTestId('recovery-banner')).toBeNull();
+  });
+
+  it('resubscribes from a positive snapshot cursor', async () => {
+    m.getSyncSnapshot.mockResolvedValue(snapshot([job('a')], 40));
+    await renderApp();
+    await waitFor(() => expect(latestSub().options.getCursor!()).toBe(40));
+    // The subscription that was replaced by the cursor resubscribe is closed.
+    expect(subs.slice(0, -1).every((s) => s.close.mock.calls.length > 0)).toBe(true);
+  });
+
+  it('falls back to getJobs and shows the snapshot error when the snapshot fails', async () => {
+    m.getSyncSnapshot.mockRejectedValue(new Error('snapshot unavailable'));
+    m.getJobs.mockResolvedValue([job('z')]);
+    await renderApp();
+    expect(screen.getByRole('alert')).toHaveTextContent('snapshot unavailable');
+    await waitFor(() => expect(screen.getByTestId('job-z')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByLabelText('Dismiss error'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('tolerates both snapshot and job list failing', async () => {
+    m.getSyncSnapshot.mockRejectedValue(new Error('down'));
+    m.getJobs.mockRejectedValue(new Error('also down'));
+    await renderApp();
+    expect(screen.getByRole('alert')).toHaveTextContent('down');
+    expect(screen.getByTestId('count').textContent).toBe('0');
+  });
+
+  it('shows the recovery banner when interventions exist and hides it on dismiss', async () => {
+    m.getRecoverySummary.mockResolvedValue({
+      reconciledFinalizations: 1,
+      reattachedTransfers: 0,
+      restartedMetadataAcquisitions: 0,
+      interruptedMediaJobs: 0,
+      issues: [],
+    } as never);
+    await renderApp();
+    await waitFor(() => expect(screen.getByTestId('recovery-banner')).toBeInTheDocument());
+    act(() => props.RecoveryBanner.onDismiss());
+    expect(screen.queryByTestId('recovery-banner')).toBeNull();
+  });
+
+  it('logs a warning when the recovery summary fails and keeps settings/version errors silent', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    m.getRecoverySummary.mockRejectedValue(new Error('no summary'));
+    m.getSettings.mockRejectedValue(new Error('no settings'));
+    m.getAppVersion.mockRejectedValue(new Error('no version'));
+    await renderApp();
+    await waitFor(() => expect(warn).toHaveBeenCalledWith('Failed to fetch recovery summary:', expect.any(Error)));
+    expect(screen.getByTestId('version').textContent).toBe('none');
+    expect(screen.queryByRole('alert')).toBeNull();
+    warn.mockRestore();
+  });
+});
+
+describe('App live events', () => {
+  it('upserts, deduplicates by sequence, deletes, and refreshes the queue', async () => {
+    await renderApp();
+    const { onEvent } = latestSub().options;
+
+    act(() => onEvent('job.updated', job('a', 'downloading'), 5));
+    expect(screen.getByTestId('job-a').textContent).toBe('a:downloading');
+    await waitFor(() => expect(screen.getByTestId('qcount').textContent).toBe('5'));
+
+    // Older/equal sequence is ignored.
+    act(() => onEvent('job.updated', job('a', 'paused'), 5));
+    expect(screen.getByTestId('job-a').textContent).toBe('a:downloading');
+
+    // Ephemeral (no sequence) events always apply.
+    act(() => onEvent('job.created', job('c', 'queued')));
+    expect(screen.getByTestId('job-c')).toBeInTheDocument();
+
+    act(() => onEvent('job.deleted', job('b'), 6));
+    expect(screen.queryByTestId('job-b')).toBeNull();
+    expect(latestSub().options.getCursor!()).toBe(6);
+  });
+
+  it('marks the connection connected on open', async () => {
+    await renderApp();
+    act(() => latestSub().options.onConnected!());
+    expect(screen.getByTestId('conn').textContent).toBe('connected');
+  });
+
+  it('rehydrates from a fresh snapshot on sync.required and resubscribes from its cursor', async () => {
+    await renderApp();
+    const first = latestSub();
+    m.getSyncSnapshot.mockResolvedValue(snapshot([job('a', 'completed')], 90, queue(7)));
+    await act(async () => {
+      await first.options.onSyncRequired!({ cursor: 0, reason: 'event_gap' });
+    });
+    expect(first.close).toHaveBeenCalled();
+    expect(screen.getByTestId('job-a').textContent).toBe('a:completed');
+    expect(screen.queryByTestId('job-b')).toBeNull();
+    expect(screen.getByTestId('qcount').textContent).toBe('7');
+    await waitFor(() => expect(latestSub()).not.toBe(first));
+    expect(latestSub().options.getCursor!()).toBe(90);
+  });
+
+  it('stream errors switch to reconnecting and trigger rehydration', async () => {
+    await renderApp();
+    const sub = latestSub();
+    sub.close.mockImplementation(() => {
+      throw new Error('close failed');
+    });
+    m.getSyncSnapshot.mockClear();
+    m.getSyncSnapshot.mockResolvedValue(snapshot([job('a')], 3));
+    act(() => sub.options.onError!());
+    expect(screen.getByTestId('conn').textContent).toBe('reconnecting');
+    await waitFor(() => expect(m.getSyncSnapshot).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(latestSub().options.getCursor!()).toBe(3));
+  });
+
+  it('ignores a superseded rehydration and logs a failed one', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await renderApp();
+    const { onSyncRequired } = latestSub().options;
+
+    let resolveFirst!: (s: SyncSnapshot) => void;
+    m.getSyncSnapshot
+      .mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
+      .mockResolvedValueOnce(snapshot([job('new')], 10));
+    let p1!: Promise<void>;
+    await act(async () => {
+      p1 = onSyncRequired!({ cursor: 0, reason: 'x' }) as unknown as Promise<void>;
+      await onSyncRequired!({ cursor: 0, reason: 'y' });
+    });
+    await act(async () => {
+      resolveFirst(snapshot([job('stale')], 5));
+      await p1;
+    });
+    expect(screen.getByTestId('job-new')).toBeInTheDocument();
+    expect(screen.queryByTestId('job-stale')).toBeNull();
+
+    m.getSyncSnapshot.mockRejectedValueOnce(new Error('rehydrate failed'));
+    await act(async () => {
+      await latestSub().options.onSyncRequired!({ cursor: 0, reason: 'z' });
+    });
+    expect(error).toHaveBeenCalledWith('Failed to rehydrate state from sync snapshot:', expect.any(Error));
+    error.mockRestore();
+  });
+});
+
+describe('App download submission', () => {
+  it('creates a single job, disabling the form while submitting', async () => {
+    let resolve!: (j: Job) => void;
+    m.createJob.mockImplementation(() => new Promise((r) => { resolve = r; }));
+    await renderApp();
+    let p!: Promise<void>;
+    act(() => {
+      p = props.DownloadForm.onSubmit(['https://e/x'], 'high', 'c', 'd', 'rename', undefined, undefined, ['t']);
+    });
+    expect(screen.getByTestId('form-disabled').textContent).toBe('true');
+    await act(async () => {
+      resolve(job('x'));
+      await p;
+    });
+    expect(m.createJob).toHaveBeenCalledWith('https://e/x', 'high', 'c', 'd', 'rename', undefined, undefined, ['t']);
+    expect(screen.getByTestId('job-x')).toBeInTheDocument();
+    expect(screen.getByTestId('form-disabled').textContent).toBe('false');
+    expect(m.getQueueSnapshot).toHaveBeenCalled();
+  });
+
+  it('creates a batch and keeps only items that produced a job', async () => {
+    m.createBatchJobs.mockResolvedValue({ items: [{ job: job('p') }, { error: { message: 'bad' } }, { job: job('q') }] } as never);
+    await renderApp();
+    await act(async () => {
+      await props.DownloadForm.onSubmit(['s1', 's2', 's3'], 'normal');
+    });
+    expect(m.createBatchJobs).toHaveBeenCalledWith([
+      expect.objectContaining({ source: 's1', priority: 'normal' }),
+      expect.objectContaining({ source: 's2' }),
+      expect.objectContaining({ source: 's3' }),
+    ]);
+    expect(screen.getByTestId('job-p')).toBeInTheDocument();
+    expect(screen.getByTestId('job-q')).toBeInTheDocument();
+  });
+
+  it.each([
+    { label: 'Error', thrown: new Error('quota exceeded'), message: 'quota exceeded' },
+    { label: 'non-Error', thrown: 'weird', message: 'Failed to start download' },
+  ])('surfaces and rethrows a $label from job creation', async ({ thrown, message }) => {
+    m.createJob.mockRejectedValue(thrown);
+    await renderApp();
+    let caught: unknown;
+    await act(async () => {
+      await props.DownloadForm.onSubmit(['s'], 'normal').catch((e: unknown) => { caught = e; });
+    });
+    expect((caught as Error).message).toBe(message);
+    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.getByTestId('form-disabled').textContent).toBe('false');
+  });
+
+  it('uploads a torrent and surfaces upload failures', async () => {
+    const file = new File(['x'], 'a.torrent');
+    m.uploadTorrent.mockResolvedValueOnce(job('t1'));
+    await renderApp();
+    await act(async () => {
+      await props.DownloadForm.onUploadTorrent(file, 'low', 'c', 'd', undefined, undefined, ['u']);
+    });
+    expect(m.uploadTorrent).toHaveBeenCalledWith(file, 'low', 'c', 'd', undefined, undefined, ['u']);
+    expect(screen.getByTestId('job-t1')).toBeInTheDocument();
+
+    m.uploadTorrent.mockRejectedValueOnce(42);
+    let caught: unknown;
+    await act(async () => {
+      await props.DownloadForm.onUploadTorrent(file, 'low').catch((e: unknown) => { caught = e; });
+    });
+    expect((caught as Error).message).toBe('Failed to upload torrent');
+    expect(screen.getByRole('alert')).toHaveTextContent('Failed to upload torrent');
+  });
+});
+
+describe('App job actions', () => {
+  type ActionCase = {
+    name: string;
+    prop: string;
+    api: keyof typeof m;
+    fallback: string;
+    from?: 'DownloadsPanel' | 'QueueSection';
+  };
+  const actions: ActionCase[] = [
+    { name: 'cancel', prop: 'onCancel', api: 'cancelJob', fallback: 'Failed to cancel download' },
+    { name: 'pause', prop: 'onPause', api: 'pauseJob', fallback: 'Failed to pause download' },
+    { name: 'resume', prop: 'onResume', api: 'resumeJob', fallback: 'Failed to resume download' },
+    { name: 'retry', prop: 'onRetry', api: 'retryJob', fallback: 'Failed to retry download' },
+    { name: 'stop seeding', prop: 'onStopSeeding', api: 'stopSeeding', fallback: 'Failed to stop seeding' },
+  ];
+
+  it.each(actions)('$name applies the updated job', async ({ prop, api: fn }) => {
+    (m[fn] as any).mockResolvedValue(job('a', 'paused'));
+    await renderApp();
+    m.getQueueSnapshot.mockClear();
+    await act(async () => {
+      await props.DownloadsPanel[prop]('a');
+    });
+    expect(m[fn]).toHaveBeenCalledWith('a');
+    expect(screen.getByTestId('job-a').textContent).toBe('a:paused');
+    expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(actions)('$name surfaces Error messages and falls back for non-Errors', async ({ prop, api: fn, fallback }) => {
+    await renderApp();
+    (m[fn] as any).mockRejectedValueOnce(new Error(`${prop} broke`));
+    await act(async () => {
+      await props.DownloadsPanel[prop]('a');
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(`${prop} broke`);
+    (m[fn] as any).mockRejectedValueOnce({});
+    await act(async () => {
+      await props.DownloadsPanel[prop]('a');
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(fallback);
+  });
+
+  it('updates a job in place via onJobUpdated and passes openFolder through', async () => {
+    await renderApp();
+    act(() => props.DownloadsPanel.onJobUpdated(job('b', 'failed')));
+    expect(screen.getByTestId('job-b').textContent).toBe('b:failed');
+    expect(props.DownloadsPanel.onOpenFolder).toBe(m.openFolder);
+  });
+
+  it('opens the delete dialog, deletes the job, and rethrows delete failures', async () => {
+    m.deleteJob.mockResolvedValueOnce(undefined);
+    await renderApp();
+    act(() => props.DownloadsPanel.onDelete('a'));
+    expect(screen.getByTestId('delete-dialog').textContent).toBe('a');
+    await act(async () => {
+      await props.DeleteConfirmDialog.onConfirm('a', true);
+    });
+    expect(m.deleteJob).toHaveBeenCalledWith('a', true);
+    expect(screen.queryByTestId('job-a')).toBeNull();
+    expect(screen.queryByTestId('delete-dialog')).toBeNull();
+
+    act(() => props.DownloadsPanel.onDelete('b'));
+    act(() => props.DeleteConfirmDialog.onClose());
+    expect(screen.queryByTestId('delete-dialog')).toBeNull();
+
+    act(() => props.DownloadsPanel.onDelete('b'));
+    for (const [thrown, msg] of [[new Error('locked'), 'locked'], ['x', 'Failed to delete download']] as const) {
+      m.deleteJob.mockRejectedValueOnce(thrown);
+      let caught: unknown;
+      await act(async () => {
+        await props.DeleteConfirmDialog.onConfirm('b', false).catch((e: unknown) => { caught = e; });
+      });
+      expect(caught).toBe(thrown);
+      expect(screen.getByRole('alert')).toHaveTextContent(msg);
+    }
+    expect(screen.getByTestId('job-b')).toBeInTheDocument();
+  });
+
+  it('selects a format through the format selector and handles failures', async () => {
+    m.selectFormat.mockResolvedValueOnce(job('a', 'queued'));
+    await renderApp();
+    act(() => props.DownloadsPanel.onSelectFormat('a'));
+    expect(screen.getByTestId('format-selector').textContent).toBe('a');
+    await act(async () => {
+      await props.FormatSelector.onSelect('a', 'f22', { languages: ['en'] });
+    });
+    expect(m.selectFormat).toHaveBeenCalledWith('a', 'f22', { languages: ['en'] });
+    expect(screen.queryByTestId('format-selector')).toBeNull();
+
+    act(() => props.DownloadsPanel.onSelectFormat('a'));
+    act(() => props.FormatSelector.onClose());
+    expect(screen.queryByTestId('format-selector')).toBeNull();
+
+    act(() => props.DownloadsPanel.onSelectFormat('a'));
+    for (const [thrown, msg] of [[new Error('format gone'), 'format gone'], [null, 'Failed to select format']] as const) {
+      m.selectFormat.mockRejectedValueOnce(thrown);
+      let caught: unknown = 'unset';
+      await act(async () => {
+        await props.FormatSelector.onSelect('a', 'f1').catch((e: unknown) => { caught = e; });
+      });
+      expect(caught).toBe(thrown);
+      expect(screen.getByRole('alert')).toHaveTextContent(msg);
+    }
+    expect(screen.getByTestId('format-selector')).toBeInTheDocument();
+  });
+
+  it('starts a torrent through the file selector and closes it', async () => {
+    m.startTorrent.mockResolvedValue(job('b', 'downloading'));
+    await renderApp();
+    act(() => props.DownloadsPanel.onSelectTorrentFiles('b'));
+    expect(screen.getByTestId('torrent-selector').textContent).toBe('b');
+    const files = [{ index: 0, selected: true }];
+    const policy = { mode: 'none' };
+    await act(async () => {
+      await props.TorrentFileSelector.onStart('b', files, policy);
+    });
+    expect(m.startTorrent).toHaveBeenCalledWith('b', files, policy);
+    expect(screen.getByTestId('job-b').textContent).toBe('b:downloading');
+    expect(screen.queryByTestId('torrent-selector')).toBeNull();
+
+    act(() => props.DownloadsPanel.onSelectTorrentFiles('b'));
+    act(() => props.TorrentFileSelector.onClose());
+    expect(screen.queryByTestId('torrent-selector')).toBeNull();
+  });
+
+  it('does not open selectors for unknown job ids', async () => {
+    await renderApp();
+    act(() => {
+      props.DownloadsPanel.onSelectFormat('ghost');
+      props.DownloadsPanel.onSelectTorrentFiles('ghost');
+      props.DownloadsPanel.onDelete('ghost');
+    });
+    expect(screen.queryByTestId('format-selector')).toBeNull();
+    expect(screen.queryByTestId('torrent-selector')).toBeNull();
+    expect(screen.queryByTestId('delete-dialog')).toBeNull();
+  });
+});
+
+describe('App bulk actions', () => {
+  it('ignores an empty selection', async () => {
+    await renderApp();
+    await act(async () => {
+      await props.DownloadsPanel.onBulkAction('pause', []);
+    });
+    expect(m.bulkAction).not.toHaveBeenCalled();
+  });
+
+  it('applies results, deselects succeeded ids, and clears the error on full success', async () => {
+    await renderApp();
+    act(() => props.DownloadsPanel.onSelectVisible(['a', 'b']));
+    expect(screen.getByTestId('selected').textContent).toBe('a,b');
+    m.bulkAction.mockResolvedValue({
+      succeeded: 2,
+      failed: 0,
+      results: [
+        { jobId: 'a', success: true, job: job('a', 'paused') },
+        { jobId: 'b', success: true },
+      ],
+    } as never);
+    await act(async () => {
+      await props.DownloadsPanel.onBulkAction('pause', ['a', 'b']);
+    });
+    expect(m.bulkAction).toHaveBeenCalledWith('pause', ['a', 'b']);
+    expect(screen.getByTestId('job-a').textContent).toBe('a:paused');
+    expect(screen.getByTestId('selected').textContent).toBe('');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('reports per-job failures using job names, ids and a default message', async () => {
+    await renderApp();
+    act(() => props.DownloadsPanel.onSelectVisible(['a', 'b']));
+    m.bulkAction.mockResolvedValue({
+      succeeded: 1,
+      failed: 2,
+      results: [
+        { jobId: 'b', success: true },
+        { jobId: 'a', success: false, error: { code: 'X', message: 'not pausable' } },
+        { jobId: 'ghost', success: false },
+      ],
+    } as never);
+    await act(async () => {
+      await props.DownloadsPanel.onBulkAction('pause', ['a', 'b', 'ghost']);
+    });
+    expect(screen.getByRole('alert').textContent).toContain(
+      '1 succeeded, 2 failed. name-a: not pausable | ghost: Action failed',
+    );
+    expect(screen.getByTestId('selected').textContent).toBe('a');
+  });
+
+  it.each([
+    { thrown: new Error('bulk broke'), msg: 'bulk broke' },
+    { thrown: 'nope', msg: 'Failed to retry selected jobs' },
+  ])('surfaces a thrown bulk error ($msg)', async ({ thrown, msg }) => {
+    m.bulkAction.mockRejectedValue(thrown);
+    await renderApp();
+    await act(async () => {
+      await props.DownloadsPanel.onBulkAction('retry', ['a']);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(msg);
+  });
+
+  it('clears the selection and supports toggling and deselecting', async () => {
+    await renderApp();
+    act(() => props.DownloadsPanel.onToggleSelect('a'));
+    act(() => props.DownloadsPanel.onToggleSelect('b'));
+    expect(screen.getByTestId('selected').textContent).toBe('a,b');
+    act(() => props.DownloadsPanel.onDeselectVisible(['a']));
+    expect(screen.getByTestId('selected').textContent).toBe('b');
+    act(() => props.DownloadsPanel.onClearSelection());
+    expect(screen.getByTestId('selected').textContent).toBe('');
+  });
+});
+
+describe('App queue view and settings', () => {
+  it('switches to the queue view and wires priority and reorder handlers', async () => {
+    await renderApp();
+    act(() => props.AppShell.onViewModeChange('queue'));
+    expect(screen.getByTestId('queue-section')).toBeInTheDocument();
+    expect(screen.queryByTestId('panel')).toBeNull();
+
+    m.setJobPriority.mockResolvedValueOnce(job('a', 'queued', 'renamed'));
+    await act(async () => {
+      await props.QueueSection.onSetPriority('a', 'high');
+    });
+    expect(m.setJobPriority).toHaveBeenCalledWith('a', 'high');
+
+    m.reorderQueue.mockResolvedValueOnce(undefined);
+    m.getQueueSnapshot.mockClear();
+    await act(async () => {
+      await props.QueueSection.onReorder('high', ['b', 'a']);
+    });
+    expect(m.reorderQueue).toHaveBeenCalledWith('high', ['b', 'a']);
+    expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
+
+    // Errors are stored and become visible once back in the downloads view.
+    m.setJobPriority.mockRejectedValueOnce(new Error('priority locked'));
+    await act(async () => {
+      await props.QueueSection.onSetPriority('a', 'low');
+    });
+    act(() => props.AppShell.onViewModeChange('downloads'));
+    expect(screen.getByRole('alert')).toHaveTextContent('priority locked');
+
+    act(() => props.AppShell.onViewModeChange('queue'));
+    for (const [call, msg] of [
+      [() => { m.setJobPriority.mockRejectedValueOnce(1); return props.QueueSection.onSetPriority('a', 'low'); }, 'Failed to change priority'],
+      [() => { m.reorderQueue.mockRejectedValueOnce(new Error('reorder broke')); return props.QueueSection.onReorder('low', []); }, 'reorder broke'],
+      [() => { m.reorderQueue.mockRejectedValueOnce(1); return props.QueueSection.onReorder('low', []); }, 'Failed to reorder queue'],
+    ] as const) {
+      await act(async () => {
+        await call();
+      });
+      act(() => props.AppShell.onViewModeChange('downloads'));
+      expect(screen.getByRole('alert')).toHaveTextContent(msg);
+      act(() => props.AppShell.onViewModeChange('queue'));
+    }
+  });
+
+  it('opens settings, saves through updateSettings, and closes', async () => {
+    m.updateSettings.mockResolvedValue({ maxConcurrentDownloads: 9 } as never);
+    await renderApp();
+    await waitFor(() => expect(m.getSettings).toHaveBeenCalled());
+    act(() => props.AppShell.onOpenSettings());
+    await waitFor(() => expect(screen.getByTestId('settings-panel').textContent).toContain('"maxConcurrentDownloads":3'));
+    await act(async () => {
+      await props.SettingsPanel.onSave({ maxConcurrentDownloads: 9 });
+    });
+    expect(m.updateSettings).toHaveBeenCalledWith({ maxConcurrentDownloads: 9 });
+    expect(screen.getByTestId('settings-panel').textContent).toContain('"maxConcurrentDownloads":9');
+    act(() => props.SettingsPanel.onClose());
+    expect(screen.queryByTestId('settings-panel')).toBeNull();
+  });
+
+  it('keeps the previous queue when a queue refresh fails', async () => {
+    m.getQueueSnapshot.mockRejectedValue(new Error('queue down'));
+    m.pauseJob.mockResolvedValue(job('a', 'paused'));
+    await renderApp();
+    await act(async () => {
+      await props.DownloadsPanel.onPause('a');
+    });
+    expect(screen.getByTestId('qcount').textContent).toBe('2');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('closes the live subscription on unmount', async () => {
+    const { unmount } = render(<App />);
+    await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'));
+    const sub = latestSub();
+    unmount();
+    expect(sub.close).toHaveBeenCalled();
+  });
+});

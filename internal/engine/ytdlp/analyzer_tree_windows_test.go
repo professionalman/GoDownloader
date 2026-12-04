@@ -94,9 +94,10 @@ func buildTreeHelper(t *testing.T) string {
 }
 
 type treeHarness struct {
-	eng *Engine
-	sup *process.Supervisor
-	dir string
+	eng    *Engine
+	sup    *process.Supervisor
+	dir    string
+	helper string
 }
 
 func newTreeHarness(t *testing.T, mode string) *treeHarness {
@@ -110,7 +111,7 @@ func newTreeHarness(t *testing.T, mode string) *treeHarness {
 	eng := NewEngine(helper, "")
 	eng.SetProcessSupervisor(sup)
 	t.Cleanup(func() { reapOwnHelpers(dir, helper) })
-	return &treeHarness{eng: eng, sup: sup, dir: dir}
+	return &treeHarness{eng: eng, sup: sup, dir: dir, helper: helper}
 }
 
 // reapOwnHelpers is failure hygiene: if a regression leaves this test's own helper processes running, terminate
@@ -159,6 +160,7 @@ func (h *treeHarness) waitPID(t *testing.T, name string) uint32 {
 		if b, err := os.ReadFile(filepath.Join(h.dir, name)); err == nil && len(b) > 0 {
 			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
 			if err == nil {
+				h.pin(t, uint32(pid))
 				return uint32(pid)
 			}
 		}
@@ -166,6 +168,42 @@ func (h *treeHarness) waitPID(t *testing.T, name string) uint32 {
 	}
 	t.Fatalf("%s not written", name)
 	return 0
+}
+
+// pin holds a SYNCHRONIZE handle to pid for the rest of the test when pid is still this harness's helper. While
+// the handle is open Windows cannot reuse the PID, so later liveness checks of that PID can never observe an
+// unrelated process that inherited it. Under heavy parallel load (all packages tested at once) PID reuse within the
+// test window is real and previously produced spurious "still alive" failures.
+func (h *treeHarness) pin(t *testing.T, pid uint32) {
+	t.Helper()
+	ph, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return // already gone: nothing to pin
+	}
+	if !h.isHelperImage(ph) {
+		_ = windows.CloseHandle(ph)
+		return
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(ph) })
+}
+
+func (h *treeHarness) isHelperImage(ph windows.Handle) bool {
+	buf := make([]uint16, windows.MAX_LONG_PATH)
+	size := uint32(len(buf))
+	return windows.QueryFullProcessImageName(ph, 0, &buf[0], &size) == nil &&
+		strings.EqualFold(filepath.Clean(windows.UTF16ToString(buf[:size])), filepath.Clean(h.helper))
+}
+
+// helperAlive reports whether pid is a running process of this harness's helper binary. A live process with a
+// different image (a reused PID) does not count.
+func (h *treeHarness) helperAlive(pid uint32) bool {
+	ph, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return false
+	}
+	defer windows.CloseHandle(ph)
+	ev, err := windows.WaitForSingleObject(ph, 0)
+	return err == nil && ev == uint32(windows.WAIT_TIMEOUT) && h.isHelperImage(ph)
 }
 
 // pidAlive reports whether pid is a running process (read-only query of one specific PID).
@@ -182,7 +220,7 @@ func pidAlive(pid uint32) bool {
 func (h *treeHarness) assertTreeGone(t *testing.T, pids ...uint32) {
 	t.Helper()
 	for _, pid := range pids {
-		if pidAlive(pid) {
+		if h.helperAlive(pid) {
 			t.Fatalf("process %d of the analysis tree is still alive after Analyze returned", pid)
 		}
 	}
@@ -210,7 +248,7 @@ func TestAnalyzeTree_CancelKillsChildBeforeGateRelease(t *testing.T) {
 		for h.eng.InUse() {
 			time.Sleep(time.Millisecond)
 		}
-		childAliveAtRelease <- pidAlive(child)
+		childAliveAtRelease <- h.helperAlive(child)
 	}()
 	cancel()
 	cancel() // repeated cancellation is harmless
@@ -224,13 +262,45 @@ func TestAnalyzeTree_CancelKillsChildBeforeGateRelease(t *testing.T) {
 	h.assertTreeGone(t, root, child)
 }
 
+// expiringCtx is a context whose deadline the test triggers explicitly. A wall-clock timeout (previously 3s, started
+// before Analyze) raced process startup: under CPU load (all packages tested concurrently with -cover, plus an
+// on-access scan of the freshly built helper) the deadline could fire before the root had spawned its child, so
+// the tree was torn down early and waitPID failed with "child.pid not written". Expiring only after both PIDs are
+// observed makes the test exercise exactly the intended state (a running two-process tree hitting its deadline).
+type expiringCtx struct {
+	context.Context
+	done chan struct{}
+	once sync.Once
+}
+
+func newExpiringCtx() *expiringCtx {
+	return &expiringCtx{Context: context.Background(), done: make(chan struct{})}
+}
+
+func (c *expiringCtx) Done() <-chan struct{} { return c.done }
+
+func (c *expiringCtx) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *expiringCtx) expire() { c.once.Do(func() { close(c.done) }) }
+
 func TestAnalyzeTree_DeadlineKillsTree(t *testing.T) {
 	h := newTreeHarness(t, "hang")
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
+	ctx := newExpiringCtx()
+	defer ctx.expire()
 	done := make(chan error, 1)
 	go func() { _, err := h.eng.Analyze(ctx, "https://example.invalid/v"); done <- err }()
 	root, child := h.waitPID(t, "root.pid"), h.waitPID(t, "child.pid")
+	if !h.helperAlive(root) || !h.helperAlive(child) {
+		t.Fatal("analysis tree must be running before its deadline expires")
+	}
+	ctx.expire()
 	err := awaitAnalysis(t, done, 30*time.Second)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected deadline error, got %v", err)
