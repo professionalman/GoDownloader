@@ -172,7 +172,7 @@ A live deterministic verification run was executed against the production-built 
 - **Total Combined Working Set:** 220.83 MB.
 
 ### B. Machine-Readable Single-Instance Evidence
-- **Log File:** `C:\Users\bkkav\AppData\Roaming\GoDownloader\core-init.log`
+- **Log File:** `%USERPROFILE%\AppData\Roaming\GoDownloader\core-init.log`
 - **Primary Initialization Line:**
   ```text
   core-init 11768 core-1789844282088-e5c9
@@ -193,7 +193,7 @@ A live deterministic verification run was executed against the production-built 
       "primaryPid": 11768,
       "secondLaunchCount": 2,
       "proofToken": "0c6d2191-761a-474e-bf30-e70303727159",
-      "lastForwardedCwd": "C:\\Users\\bkkav\\Downloads\\downloader"
+      "lastForwardedCwd": "<repo>"
     }
     ```
 
@@ -246,8 +246,8 @@ A live deterministic verification run was executed against the production-built 
 
 ### F. Data Root / CWD Independence Evidence
 - Verified via `evidence/data-root.json` and standalone CLI execution:
-  - Invocation 1 (from repository): `CWD=C:\Users\bkkav\Downloads\downloader` $\to$ `DATA_ROOT=C:\Users\bkkav\AppData\Roaming\GoDownloader`
-  - Invocation 2 (from `$env:TEMP`): `CWD=C:\Users\bkkav\AppData\Local\Temp` $\to$ `DATA_ROOT=C:\Users\bkkav\AppData\Roaming\GoDownloader`
+  - Invocation 1 (from repository): `CWD=<repo>` $\to$ `DATA_ROOT=%USERPROFILE%\AppData\Roaming\GoDownloader`
+  - Invocation 2 (from `$env:TEMP`): `CWD=%USERPROFILE%\AppData\Local\Temp` $\to$ `DATA_ROOT=%USERPROFILE%\AppData\Roaming\GoDownloader`
 - Data root resolves deterministically to the user's roaming AppData directory regardless of working directory.
 
 ---
