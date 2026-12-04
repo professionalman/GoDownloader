@@ -16,6 +16,7 @@ import (
 	"downloader/internal/app"
 	"downloader/internal/buildinfo"
 	"downloader/internal/config"
+	"downloader/internal/updater"
 	"downloader/web"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -33,6 +34,11 @@ func main() {
 			fmt.Println(string(out))
 			return
 		}
+	}
+
+	// Update helper: installs a verified update after the application has closed (runs from a copy of the program).
+	if len(os.Args) >= 3 && os.Args[1] == updater.HelperFlag {
+		os.Exit(runUpdateHelper(os.Args[2]))
 	}
 
 	// Diagnostic flag: print CWD and resolved DATA_ROOT for verification
@@ -86,7 +92,7 @@ func main() {
 
 	// Diagnostic IPC command dispatcher for headless test triggers
 	for _, arg := range os.Args[1:] {
-		if arg == "--trigger-reload" || strings.HasPrefix(arg, "--emit-diagnostic-event=") || arg == "--trigger-quit" ||
+		if arg == "--trigger-reload" || strings.HasPrefix(arg, "--emit-diagnostic-event=") || arg == "--trigger-quit" || arg == "--trigger-update" ||
 			strings.HasPrefix(arg, "--set-close-to-tray=") || strings.HasPrefix(arg, "--set-autostart=") {
 			dataRoot, err := ResolveDesktopDataRoot()
 			if err == nil {
@@ -199,6 +205,8 @@ func main() {
 
 	service := NewDesktopService(appInstance, dataRoot)
 	service.setLifecycle(lifecycle)
+	service.updates = newUpdateService(dataRoot, dbPath, lifecycle.RequestQuit)
+	go service.updates.Run(context.Background(), time.Minute, 24*time.Hour) // notify only; installing needs a click
 	wailsApp.RegisterService(application.NewService(service))
 
 	secondLaunchHandler = func(data application.SecondInstanceData) {
@@ -206,6 +214,10 @@ func main() {
 		for _, arg := range data.Args {
 			if arg == "--trigger-quit" {
 				lifecycle.RequestQuit()
+				return
+			}
+			if arg == "--trigger-update" {
+				go service.runTriggeredUpdate()
 				return
 			}
 			if arg == "--trigger-reload" {
@@ -263,6 +275,10 @@ func main() {
 					for _, arg := range payload.Args {
 						if arg == "--trigger-quit" {
 							lifecycle.RequestQuit()
+							break
+						}
+						if arg == "--trigger-update" {
+							go service.runTriggeredUpdate()
 							break
 						}
 						if arg == "--trigger-reload" {

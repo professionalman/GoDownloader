@@ -32,6 +32,9 @@ import * as supportbundle$0 from "../../internal/supportbundle/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as toolmanager$0 from "../../internal/toolmanager/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as updater$0 from "../../internal/updater/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -47,6 +50,10 @@ export function BulkAction(action: string, jobIDs: string[] | null): $Cancellabl
 
 export function CancelJob(id: string): $CancellablePromise<job$0.Job | null> {
     return $Call.ByID(673696146, id);
+}
+
+export function CheckForUpdate(): $CancellablePromise<updater$0.Status> {
+    return $Call.ByID(1073638667);
 }
 
 /**
@@ -86,6 +93,10 @@ export function DeleteMediaCookies(): $CancellablePromise<mediaauth$0.Settings |
 
 export function DeleteTrackerSource(id: string): $CancellablePromise<void> {
     return $Call.ByID(2218491311, id);
+}
+
+export function DownloadUpdate(): $CancellablePromise<updater$0.Status> {
+    return $Call.ByID(2111023480);
 }
 
 /**
@@ -200,6 +211,10 @@ export function GetTrackerSources(): $CancellablePromise<networkpolicy$0.Tracker
     return $Call.ByID(753764301);
 }
 
+export function GetUpdateStatus(): $CancellablePromise<updater$0.Status> {
+    return $Call.ByID(1848269000);
+}
+
 /**
  * GetYtdlpToolStatus returns the path-free managed yt-dlp status.
  */
@@ -209,6 +224,14 @@ export function GetYtdlpToolStatus(): $CancellablePromise<toolmanager$0.ManagedT
 
 export function ImportMediaCookies(content: string): $CancellablePromise<mediaauth$0.Settings | null> {
     return $Call.ByID(3671726167, content);
+}
+
+/**
+ * InstallUpdate closes GoDownloader and installs the downloaded update; GoDownloader restarts by itself. Running
+ * downloads are checkpointed by the normal shutdown and continue after the restart.
+ */
+export function InstallUpdate(): $CancellablePromise<void> {
+    return $Call.ByID(894177249);
 }
 
 /**

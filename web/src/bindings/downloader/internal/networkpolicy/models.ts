@@ -61,6 +61,11 @@ export interface NetworkSettings {
     "retryPolicy": RetryPolicy;
     "timeoutPolicy": TimeoutPolicy;
     "directConnections": DirectConnectionPolicy;
+
+    /**
+     * DirectEngine selects the engine for new plain HTTP(S) downloads: "" (the startup default: the built-in engine,
+     * or aria2 with DIRECT_ENGINE=aria2), "aria2", or "native_http" (built-in engine).
+     */
     "directEngine"?: string;
 }
 

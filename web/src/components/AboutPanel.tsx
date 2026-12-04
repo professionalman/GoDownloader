@@ -1,9 +1,11 @@
 import thirdPartyNotices from '../generated/third-party-notices.md?raw';
+import { UpdatePanel } from './UpdatePanel';
 
-/** Settings > About: what GoDownloader includes and uses, with the full third-party licence texts. */
+/** Settings > About: version and updates, plus what GoDownloader includes and uses (full third-party licence texts). */
 export function AboutPanel() {
   return (
     <div className="space-y-3" data-testid="about-panel">
+      <UpdatePanel />
       <p className="text-sm text-muted-foreground">
         GoDownloader includes open-source software from other projects. Their licences and notices are listed below.
         yt-dlp, aria2, qBittorrent and FFmpeg are separate programs that GoDownloader does not ship; the notices

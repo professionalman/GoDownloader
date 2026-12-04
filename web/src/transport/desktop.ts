@@ -30,6 +30,8 @@ import type {
 } from '../types';
 import {
   ApiResponseError,
+  type AppUpdateOperations,
+  type AppUpdateStatus,
   type BackendClient,
   type EventSubscribeOptions,
   type EventSubscription,
@@ -597,6 +599,25 @@ class DesktopAppInfoOperations implements AppInfoOperations {
 }
 
 /** DesktopBackendClient coordinates all domains via native Wails v3 IPC and Events */
+
+class DesktopAppUpdateOperations implements AppUpdateOperations {
+  async getStatus(): Promise<AppUpdateStatus> {
+    return (await DesktopService.GetUpdateStatus().catch(wrapIpcError)) as unknown as AppUpdateStatus;
+  }
+
+  async check(): Promise<AppUpdateStatus> {
+    return (await DesktopService.CheckForUpdate().catch(wrapIpcError)) as unknown as AppUpdateStatus;
+  }
+
+  async download(): Promise<AppUpdateStatus> {
+    return (await DesktopService.DownloadUpdate().catch(wrapIpcError)) as unknown as AppUpdateStatus;
+  }
+
+  async install(): Promise<void> {
+    await DesktopService.InstallUpdate().catch(wrapIpcError);
+  }
+}
+
 export class DesktopBackendClient implements BackendClient {
   readonly jobs: JobsOperations = new DesktopJobsOperations();
   readonly queue: QueueOperations = new DesktopQueueOperations();
@@ -607,6 +628,7 @@ export class DesktopBackendClient implements BackendClient {
   readonly sync: SyncOperations = new DesktopSyncOperations();
   readonly tools: ToolsOperations = new DesktopToolsOperations();
   readonly desktopPreferences: DesktopPreferencesOperations = new DesktopPreferencesOperationsImpl();
+  readonly appUpdates: AppUpdateOperations = new DesktopAppUpdateOperations();
   readonly supportBundle: SupportBundleOperations = new SupportBundleOperationsImpl();
   readonly appInfo: AppInfoOperations = new DesktopAppInfoOperations();
 }

@@ -38,6 +38,7 @@ import {
   type EventSubscribeOptions,
   type DesktopPreferences,
   type SupportBundleExportResult,
+  type AppUpdateStatus,
 } from './transport';
 
 export {
@@ -52,6 +53,7 @@ export type {
   EventSubscribeOptions,
   DesktopPreferences,
   SupportBundleExportResult,
+  AppUpdateStatus,
   RecoverySummary,
   RecoveryIssue,
   RecoveryIssueKind,
@@ -365,6 +367,38 @@ export async function updateYtdlp(): Promise<ToolAcquisitionResult> {
 
 export async function checkYtdlpUpdate(): Promise<ToolUpdateCheck> {
   return toolsOps().checkYtdlpUpdate();
+}
+
+// ----------------------------------------------------------------------------
+// Application Updates Domain Facade (desktop only)
+// ----------------------------------------------------------------------------
+
+function appUpdateOps() {
+  const ops = getBackendClient().appUpdates;
+  if (!ops) {
+    throw new Error('Application updates are not available in this mode.');
+  }
+  return ops;
+}
+
+export function hasAppUpdates(): boolean {
+  return Boolean(getBackendClient().appUpdates);
+}
+
+export async function getAppUpdateStatus(): Promise<AppUpdateStatus> {
+  return appUpdateOps().getStatus();
+}
+
+export async function checkAppUpdate(): Promise<AppUpdateStatus> {
+  return appUpdateOps().check();
+}
+
+export async function downloadAppUpdate(): Promise<AppUpdateStatus> {
+  return appUpdateOps().download();
+}
+
+export async function installAppUpdate(): Promise<void> {
+  return appUpdateOps().install();
 }
 
 // ----------------------------------------------------------------------------

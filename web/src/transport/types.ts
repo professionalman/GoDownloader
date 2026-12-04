@@ -225,4 +225,36 @@ export interface BackendClient {
   readonly desktopPreferences?: DesktopPreferencesOperations;
   readonly supportBundle?: SupportBundleOperations;
   readonly appInfo?: AppInfoOperations;
+  readonly appUpdates?: AppUpdateOperations;
+}
+
+/** Result of the last installed (or rolled back) update. */
+export interface AppUpdateResult {
+  from: string;
+  to: string;
+  outcome: 'updated' | 'rolled_back' | 'failed';
+  reason?: string;
+  at: string;
+}
+
+/** Self-update state of the desktop application. */
+export interface AppUpdateStatus {
+  state: 'unsupported' | 'idle' | 'checking' | 'up_to_date' | 'available' | 'downloading' | 'ready' | 'installing' | 'error';
+  currentVersion: string;
+  availableVersion?: string;
+  notes?: string;
+  error?: string;
+  downloaded?: number;
+  total?: number;
+  lastChecked?: string;
+  lastResult?: AppUpdateResult;
+  reason?: string;
+}
+
+/** Domain: application self-update (desktop only). Updates are signed releases on GitHub; installing needs a click. */
+export interface AppUpdateOperations {
+  getStatus(): Promise<AppUpdateStatus>;
+  check(): Promise<AppUpdateStatus>;
+  download(): Promise<AppUpdateStatus>;
+  install(): Promise<void>;
 }

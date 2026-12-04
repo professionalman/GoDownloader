@@ -1,6 +1,8 @@
 package main
 
 import (
+	"downloader/internal/updater"
+
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -106,6 +108,7 @@ type DesktopService struct {
 	stateSyncCursor    int64
 	trayShowCount      int
 	trayQuitCount      int
+	updates            *updater.Service
 }
 
 // NewDesktopService constructs a DesktopService wrapping the primary App instance.
