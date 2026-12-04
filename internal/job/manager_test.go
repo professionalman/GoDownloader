@@ -680,13 +680,35 @@ func (f *fakeTorrentRepository) UpdateTorrentFileSelections(ctx context.Context,
 	return nil
 }
 
+// mergeFakeTorrentSelections mirrors the SQLite repository, which updates selected/priority of the existing file rows
+// (keeping path and size) rather than replacing them.
+func mergeFakeTorrentSelections(existing, selections []TorrentFileRecord) []TorrentFileRecord {
+	if len(existing) == 0 {
+		return selections
+	}
+	out := append([]TorrentFileRecord(nil), existing...)
+	for _, s := range selections {
+		found := false
+		for i := range out {
+			if out[i].FileIndex == s.FileIndex {
+				out[i].Selected, out[i].Priority = s.Selected, s.Priority
+				found = true
+			}
+		}
+		if !found {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
 func (f *fakeTorrentRepository) PersistTorrentSelectionAndEnqueue(ctx context.Context, j *Job, selections []TorrentFileRecord, rec *TorrentJobRecord, qe *QueueEntry) error {
 	f.mu.Lock()
 	if f.updateErr != nil {
 		f.mu.Unlock()
 		return f.updateErr
 	}
-	f.torrentFiles[j.ID] = selections
+	f.torrentFiles[j.ID] = mergeFakeTorrentSelections(f.torrentFiles[j.ID], selections)
 	if rec != nil {
 		f.torrentJobs[j.ID] = cloneTorrentRecord(rec)
 	}

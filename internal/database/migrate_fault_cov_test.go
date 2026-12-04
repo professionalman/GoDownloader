@@ -97,16 +97,9 @@ func newCovMemDB(t *testing.T, fixture func(t *testing.T, conn *sql.DB)) *DB {
 
 // Known crash-consistency gaps (reported as bugs, not fixed here): a fault at these statements leaves state that a
 // clean re-run does not repair, because the re-run detects the already-added column and skips the data step.
-var covKnownNonAtomicMigrationSteps = []string{
-	"UPDATE jobs SET engine_id = aria2_gid",          // V0.1: GIDs are never backfilled
-	"UPDATE jobs SET speed_bytes_per_second = speed", // V0.1: speeds are never backfilled
-	"INSERT OR IGNORE INTO job_queue",                // V0.5: backfill restarts positions at 1
-	"ALTER TABLE jobs ADD COLUMN destination_dir",    // V0.6: default categories are never seeded
-	"ALTER TABLE jobs ADD COLUMN work_dir",           // V0.6
-	"ALTER TABLE jobs ADD COLUMN conflict_policy",    // V0.6
-	"ALTER TABLE jobs ADD COLUMN final_path",         // V0.6
-	"INSERT OR IGNORE INTO categories",               // V0.6: partially seeded categories are not completed
-}
+// covKnownNonAtomicMigrationSteps lists migration statements that may legitimately fail to converge after a fault.
+// Empty: every legacy step runs in one transaction (runLegacyMigration), so every fault point must converge.
+var covKnownNonAtomicMigrationSteps []string
 
 // Pre-checks that read a "migrated" marker outside the migration transaction deliberately ignore read errors and
 // fall through to the transactional path, which re-reads the marker and does surface errors.
@@ -184,6 +177,9 @@ func runMigrateFaultSweep(t *testing.T, fixture func(t *testing.T, conn *sql.DB)
 
 func TestCov_MigrateFaultInjectionFreshDatabase(t *testing.T) {
 	faults, known := runMigrateFaultSweep(t, nil)
+	if len(known) != 0 {
+		t.Errorf("migration did not converge after faults at: %v", known)
+	}
 	if faults < 50 {
 		t.Fatalf("only %d fault points exercised", faults)
 	}
@@ -192,6 +188,9 @@ func TestCov_MigrateFaultInjectionFreshDatabase(t *testing.T) {
 
 func TestCov_MigrateFaultInjectionFromV01(t *testing.T) {
 	faults, known := runMigrateFaultSweep(t, covV01Fixture)
+	if len(known) != 0 {
+		t.Errorf("migration did not converge after faults at: %v", known)
+	}
 	if faults < 60 {
 		t.Fatalf("only %d fault points exercised", faults)
 	}

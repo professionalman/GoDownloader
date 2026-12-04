@@ -39,6 +39,9 @@ type Manager struct {
 	storageService   storage.IStorageService
 	categoryRepo     storage.ICategoryRepository
 	trackerEntries   ITrackerEntryProvider
+	// retryChoices holds the confirmed file selection and seeding policy of torrent jobs being retried (OBS-11),
+	// keyed by job ID, until their metadata is acquired again.
+	retryChoices sync.Map
 	scheduler        *Scheduler
 	resourceGovernor *ResourceGovernor
 
@@ -1285,6 +1288,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 	ctx, cancel := context.WithCancel(context.Background())
 	m.registerCancel(jobID, cancel)
 	defer m.unregisterCancel(jobID)
+	defer m.retryChoices.Delete(jobID) // a retry choice not reused by the end of this acquisition is dropped
 
 	j, err := m.repo.GetByID(ctx, jobID)
 	if err != nil || j == nil {
@@ -1781,6 +1785,10 @@ loop:
 
 	m.publish(EventJobUpdated, j)
 	log.Printf("acquireTorrentMetadata: metadata acquired for job %s (infoHash=%s): %s", jobID, infoHash, metadata.Name)
+
+	if choice, ok := m.retryChoices.LoadAndDelete(jobID); ok {
+		m.restartTorrentWithSavedChoice(ctx, jobID, choice.(*savedTorrentChoice))
+	}
 }
 
 // StartTorrent starts a torrent download after file selection.
@@ -2808,6 +2816,7 @@ func (m *Manager) Retry(ctx context.Context, id string) (*Job, error) {
 			}
 		}
 
+		choice := m.captureTorrentChoiceForRetry(ctx, j)
 		j.Status = StatusAnalyzing
 		j.Name = "Fetching metadata..."
 		j.TorrentInfo = nil
@@ -2825,6 +2834,11 @@ func (m *Manager) Retry(ctx context.Context, id string) (*Job, error) {
 		}
 		m.publish(EventJobUpdated, j)
 
+		if choice != nil {
+			m.retryChoices.Store(j.ID, choice)
+		} else {
+			m.retryChoices.Delete(j.ID)
+		}
 		go m.acquireTorrentMetadata(j.ID, j.Source, torrentFilePath)
 		return j, nil
 	}

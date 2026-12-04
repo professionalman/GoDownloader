@@ -82,23 +82,23 @@ func (db *DB) migrate() error {
 	}
 
 	// Migrate from V0.1 schema if needed
-	if err := db.migrateFromV01(); err != nil {
+	if err := db.runLegacyMigration(db.migrateFromV01); err != nil {
 		return fmt.Errorf("migrate from V0.1: %w", err)
 	}
 
-	if err := db.migrateToV03(); err != nil {
+	if err := db.runLegacyMigration(db.migrateToV03); err != nil {
 		return fmt.Errorf("migrate to V0.3: %w", err)
 	}
-	if err := db.migrateToV04(); err != nil {
+	if err := db.runLegacyMigration(db.migrateToV04); err != nil {
 		return fmt.Errorf("migrate to V0.4: %w", err)
 	}
-	if err := db.migrateToV05(); err != nil {
+	if err := db.runLegacyMigration(db.migrateToV05); err != nil {
 		return fmt.Errorf("migrate to V0.5: %w", err)
 	}
-	if err := db.migrateToV06(); err != nil {
+	if err := db.runLegacyMigration(db.migrateToV06); err != nil {
 		return fmt.Errorf("migrate to V0.6: %w", err)
 	}
-	if err := db.migrateV06EngineCleanupPending(); err != nil {
+	if err := db.runLegacyMigration(db.migrateV06EngineCleanupPending); err != nil {
 		return fmt.Errorf("migrate V0.6 engine cleanup lifecycle: %w", err)
 	}
 	if err := db.migrateToV07NetworkControls(); err != nil {
@@ -111,6 +111,31 @@ func (db *DB) migrate() error {
 		return fmt.Errorf("migrate to V0.9.1 managed tool ledger: %w", err)
 	}
 
+	return nil
+}
+
+// migrationExecer is the part of *sql.DB / *sql.Tx the legacy (V0.1-V0.6) migration steps use.
+type migrationExecer interface {
+	Exec(query string, args ...any) (sql.Result, error)
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+// runLegacyMigration runs one legacy migration step in a single transaction. Each step detects whether it is needed
+// from the schema (PRAGMA table_info) and then adds columns and backfills or seeds data; without a transaction, an
+// interruption between the ALTER TABLE and the backfill left the column in place, so the next start skipped the
+// backfill for good. SQLite DDL is transactional, so the step now either applies completely or not at all.
+func (db *DB) runLegacyMigration(step func(q migrationExecer) error) error {
+	tx, err := db.conn.Begin()
+	if err != nil {
+		return fmt.Errorf("begin migration transaction: %w", err)
+	}
+	if err := step(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit migration transaction: %w", err)
+	}
 	return nil
 }
 
@@ -477,8 +502,8 @@ func (db *DB) migrateToV07NetworkControls() error {
 }
 
 // migrateFromV01 handles migration from V0.1 schema.
-func (db *DB) migrateFromV01() error {
-	rows, err := db.conn.Query("PRAGMA table_info(jobs)")
+func (db *DB) migrateFromV01(q migrationExecer) error {
+	rows, err := q.Query("PRAGMA table_info(jobs)")
 	if err != nil {
 		return fmt.Errorf("query pragma table_info(jobs): %w", err)
 	}
@@ -521,34 +546,34 @@ func (db *DB) migrateFromV01() error {
 
 	// Add missing columns for V0.2
 	if !hasEngineID && hasAria2GID {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN engine_id TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN engine_id TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add column engine_id: %w", err)
 		}
-		if _, err := db.conn.Exec("UPDATE jobs SET engine_id = aria2_gid WHERE aria2_gid != ''"); err != nil {
+		if _, err := q.Exec("UPDATE jobs SET engine_id = aria2_gid WHERE aria2_gid != ''"); err != nil {
 			return fmt.Errorf("update engine_id from aria2_gid: %w", err)
 		}
 	}
 	if !hasEngine {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN engine TEXT NOT NULL DEFAULT 'aria2'"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN engine TEXT NOT NULL DEFAULT 'aria2'"); err != nil {
 			return fmt.Errorf("add column engine: %w", err)
 		}
 	}
 	if !hasSpeedNew && hasSpeedOld {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN speed_bytes_per_second INTEGER NOT NULL DEFAULT 0"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN speed_bytes_per_second INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("add column speed_bytes_per_second: %w", err)
 		}
-		if _, err := db.conn.Exec("UPDATE jobs SET speed_bytes_per_second = speed"); err != nil {
+		if _, err := q.Exec("UPDATE jobs SET speed_bytes_per_second = speed"); err != nil {
 			return fmt.Errorf("update speed_bytes_per_second: %w", err)
 		}
 	}
 	if !hasETASeconds {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN eta_seconds INTEGER NOT NULL DEFAULT 0"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN eta_seconds INTEGER NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("add column eta_seconds: %w", err)
 		}
 	}
 
 	// Convert uppercase statuses to lowercase (V0.1 → V0.2)
-	if _, err := db.conn.Exec("UPDATE jobs SET status = LOWER(status) WHERE status != LOWER(status)"); err != nil {
+	if _, err := q.Exec("UPDATE jobs SET status = LOWER(status) WHERE status != LOWER(status)"); err != nil {
 		return fmt.Errorf("lowercase job status: %w", err)
 	}
 
@@ -556,8 +581,8 @@ func (db *DB) migrateFromV01() error {
 }
 
 // migrateToV03 adds V0.3 media download columns.
-func (db *DB) migrateToV03() error {
-	rows, err := db.conn.Query("PRAGMA table_info(jobs)")
+func (db *DB) migrateToV03(q migrationExecer) error {
+	rows, err := q.Query("PRAGMA table_info(jobs)")
 	if err != nil {
 		return fmt.Errorf("query pragma table_info(jobs): %w", err)
 	}
@@ -587,12 +612,12 @@ func (db *DB) migrateToV03() error {
 	}
 
 	if !hasType {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN type TEXT NOT NULL DEFAULT 'download'"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN type TEXT NOT NULL DEFAULT 'download'"); err != nil {
 			return fmt.Errorf("add column type: %w", err)
 		}
 	}
 	if !hasMediaInfo {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN media_info TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN media_info TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add column media_info: %w", err)
 		}
 	}
@@ -600,9 +625,9 @@ func (db *DB) migrateToV03() error {
 	return nil
 }
 
-func (db *DB) migrateToV04() error {
+func (db *DB) migrateToV04(q migrationExecer) error {
 	// Create torrent_jobs table
-	if _, err := db.conn.Exec(`CREATE TABLE IF NOT EXISTS torrent_jobs (
+	if _, err := q.Exec(`CREATE TABLE IF NOT EXISTS torrent_jobs (
 		job_id TEXT PRIMARY KEY,
 		info_hash TEXT NOT NULL DEFAULT '',
 		name TEXT NOT NULL DEFAULT '',
@@ -615,7 +640,7 @@ func (db *DB) migrateToV04() error {
 	}
 
 	// Create torrent_files table
-	if _, err := db.conn.Exec(`CREATE TABLE IF NOT EXISTS torrent_files (
+	if _, err := q.Exec(`CREATE TABLE IF NOT EXISTS torrent_files (
 		job_id TEXT NOT NULL,
 		file_index INTEGER NOT NULL,
 		path TEXT NOT NULL DEFAULT '',
@@ -629,15 +654,15 @@ func (db *DB) migrateToV04() error {
 	}
 
 	// Add index for looking up torrent jobs by info_hash
-	if _, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_torrent_jobs_info_hash ON torrent_jobs(info_hash)`); err != nil {
+	if _, err := q.Exec(`CREATE INDEX IF NOT EXISTS idx_torrent_jobs_info_hash ON torrent_jobs(info_hash)`); err != nil {
 		return fmt.Errorf("create index idx_torrent_jobs_info_hash: %w", err)
 	}
 
 	return nil
 }
 
-func (db *DB) migrateToV05() error {
-	rows, err := db.conn.Query("PRAGMA table_info(jobs)")
+func (db *DB) migrateToV05(q migrationExecer) error {
+	rows, err := q.Query("PRAGMA table_info(jobs)")
 	if err != nil {
 		return fmt.Errorf("query pragma table_info(jobs): %w", err)
 	}
@@ -667,18 +692,18 @@ func (db *DB) migrateToV05() error {
 	}
 
 	if !hasPriority {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN priority TEXT NOT NULL DEFAULT 'normal'"); err != nil {
 			return fmt.Errorf("add column priority: %w", err)
 		}
 	}
 	if !hasBatchID {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN batch_id TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add column batch_id: %w", err)
 		}
 	}
 
 	// Create job_queue table
-	if _, err := db.conn.Exec(`CREATE TABLE IF NOT EXISTS job_queue (
+	if _, err := q.Exec(`CREATE TABLE IF NOT EXISTS job_queue (
 		job_id TEXT PRIMARY KEY,
 		position INTEGER NOT NULL,
 		action TEXT NOT NULL,
@@ -689,12 +714,12 @@ func (db *DB) migrateToV05() error {
 		return fmt.Errorf("create table job_queue: %w", err)
 	}
 
-	if _, err := db.conn.Exec(`CREATE INDEX IF NOT EXISTS idx_job_queue_position ON job_queue(position)`); err != nil {
+	if _, err := q.Exec(`CREATE INDEX IF NOT EXISTS idx_job_queue_position ON job_queue(position)`); err != nil {
 		return fmt.Errorf("create index idx_job_queue_position: %w", err)
 	}
 
 	// Create app_settings table
-	if _, err := db.conn.Exec(`CREATE TABLE IF NOT EXISTS app_settings (
+	if _, err := q.Exec(`CREATE TABLE IF NOT EXISTS app_settings (
 		key TEXT PRIMARY KEY,
 		value TEXT NOT NULL,
 		updated_at DATETIME NOT NULL
@@ -704,12 +729,12 @@ func (db *DB) migrateToV05() error {
 
 	// Insert default max_concurrent_downloads if missing
 	now := time.Now()
-	if _, err := db.conn.Exec(`INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES ('max_concurrent_downloads', '3', ?)`, now); err != nil {
+	if _, err := q.Exec(`INSERT OR IGNORE INTO app_settings (key, value, updated_at) VALUES ('max_concurrent_downloads', '3', ?)`, now); err != nil {
 		return fmt.Errorf("insert default app_settings: %w", err)
 	}
 
 	// Backfill legacy QUEUED jobs that do not have a job_queue row yet
-	queuedRows, err := db.conn.Query("SELECT j.id, j.created_at FROM jobs j LEFT JOIN job_queue q ON j.id = q.job_id WHERE j.status = 'queued' AND q.job_id IS NULL ORDER BY j.created_at ASC, j.id ASC")
+	queuedRows, err := q.Query("SELECT j.id, j.created_at FROM jobs j LEFT JOIN job_queue q ON j.id = q.job_id WHERE j.status = 'queued' AND q.job_id IS NULL ORDER BY j.created_at ASC, j.id ASC")
 	if err != nil {
 		return fmt.Errorf("query backfill legacy queued jobs: %w", err)
 	}
@@ -733,7 +758,7 @@ func (db *DB) migrateToV05() error {
 
 	var pos int64 = 1
 	for _, b := range backfills {
-		if _, execErr := db.conn.Exec(`INSERT OR IGNORE INTO job_queue (job_id, position, action, enqueued_at, updated_at) VALUES (?, ?, 'start', ?, ?)`, b.id, pos, b.createdAt, b.createdAt); execErr != nil {
+		if _, execErr := q.Exec(`INSERT OR IGNORE INTO job_queue (job_id, position, action, enqueued_at, updated_at) VALUES (?, ?, 'start', ?, ?)`, b.id, pos, b.createdAt, b.createdAt); execErr != nil {
 			return fmt.Errorf("insert backfill legacy queued job %s: %w", b.id, execErr)
 		}
 		pos++
@@ -742,9 +767,9 @@ func (db *DB) migrateToV05() error {
 	return nil
 }
 
-func (db *DB) migrateToV06() error {
+func (db *DB) migrateToV06(q migrationExecer) error {
 	// Create categories table
-	if _, err := db.conn.Exec(`CREATE TABLE IF NOT EXISTS categories (
+	if _, err := q.Exec(`CREATE TABLE IF NOT EXISTS categories (
 		id TEXT PRIMARY KEY,
 		name TEXT NOT NULL COLLATE NOCASE,
 		directory TEXT NOT NULL,
@@ -754,12 +779,12 @@ func (db *DB) migrateToV06() error {
 		return fmt.Errorf("create table categories: %w", err)
 	}
 
-	if _, err := db.conn.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name ON categories(name COLLATE NOCASE)`); err != nil {
+	if _, err := q.Exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_categories_name ON categories(name COLLATE NOCASE)`); err != nil {
 		return fmt.Errorf("create index idx_categories_name: %w", err)
 	}
 
 	// PRAGMA table_info to check missing V0.6 columns in jobs
-	rows, err := db.conn.Query("PRAGMA table_info(jobs)")
+	rows, err := q.Query("PRAGMA table_info(jobs)")
 	if err != nil {
 		return fmt.Errorf("query pragma table_info(jobs): %w", err)
 	}
@@ -798,27 +823,27 @@ func (db *DB) migrateToV06() error {
 	}
 
 	if !hasCategoryID {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN category_id TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN category_id TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add column category_id: %w", err)
 		}
 	}
 	if !hasDestinationDir {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN destination_dir TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN destination_dir TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add column destination_dir: %w", err)
 		}
 	}
 	if !hasWorkDir {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN work_dir TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN work_dir TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add column work_dir: %w", err)
 		}
 	}
 	if !hasConflictPolicy {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN conflict_policy TEXT NOT NULL DEFAULT 'rename'"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN conflict_policy TEXT NOT NULL DEFAULT 'rename'"); err != nil {
 			return fmt.Errorf("add column conflict_policy: %w", err)
 		}
 	}
 	if !hasFinalPath {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN final_path TEXT NOT NULL DEFAULT ''"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN final_path TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("add column final_path: %w", err)
 		}
 	}
@@ -837,7 +862,7 @@ func (db *DB) migrateToV06() error {
 		}
 		for _, seed := range seeds {
 			catID := uuid.New().String()
-			if _, err := db.conn.Exec("INSERT OR IGNORE INTO categories (id, name, directory, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+			if _, err := q.Exec("INSERT OR IGNORE INTO categories (id, name, directory, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
 				catID, seed.name, seed.dir, now, now); err != nil {
 				return fmt.Errorf("seed default category %s: %w", seed.name, err)
 			}
@@ -847,8 +872,8 @@ func (db *DB) migrateToV06() error {
 	return nil
 }
 
-func (db *DB) migrateV06EngineCleanupPending() error {
-	rows, err := db.conn.Query("PRAGMA table_info(jobs)")
+func (db *DB) migrateV06EngineCleanupPending(q migrationExecer) error {
+	rows, err := q.Query("PRAGMA table_info(jobs)")
 	if err != nil {
 		return fmt.Errorf("query pragma table_info(jobs): %w", err)
 	}
@@ -874,7 +899,7 @@ func (db *DB) migrateV06EngineCleanupPending() error {
 	}
 
 	if !hasEngineCleanupPending {
-		if _, err := db.conn.Exec("ALTER TABLE jobs ADD COLUMN engine_cleanup_pending BOOLEAN NOT NULL DEFAULT 0"); err != nil {
+		if _, err := q.Exec("ALTER TABLE jobs ADD COLUMN engine_cleanup_pending BOOLEAN NOT NULL DEFAULT 0"); err != nil {
 			return fmt.Errorf("add column engine_cleanup_pending: %w", err)
 		}
 	}
