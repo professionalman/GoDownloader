@@ -2,8 +2,8 @@
   "info": {
     "040904b0": {
       "ProductName": "GoDownloader",
-      "ProductVersion": "0.9.1",
-      "FileVersion": "0.9.1",
+      "ProductVersion": "0.9.2",
+      "FileVersion": "0.9.2",
       "LegalCopyright": "© 2026 GoDownloader",
       "FileDescription": "GoDownloader Windows Desktop Beta",
       "Comments": "Windows Desktop Beta",
@@ -11,8 +11,8 @@
     },
     "0000": {
       "ProductName": "GoDownloader",
-      "ProductVersion": "0.9.1",
-      "FileVersion": "0.9.1",
+      "ProductVersion": "0.9.2",
+      "FileVersion": "0.9.2",
       "LegalCopyright": "© 2026 GoDownloader",
       "FileDescription": "GoDownloader Windows Desktop Beta",
       "Comments": "Windows Desktop Beta",
@@ -20,7 +20,7 @@
     }
   },
   "fixed": {
-    "file_version": "0.9.1.0",
-    "product_version": "0.9.1.0"
+    "file_version": "0.9.2.0",
+    "product_version": "0.9.2.0"
   }
 }

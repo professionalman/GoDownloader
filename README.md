@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/go-1.25-00ADD8?logo=go&logoColor=white" alt="Go 1.25">
   <img src="https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=white" alt="React 19">
   <img src="https://img.shields.io/badge/sqlite-3-003B57?logo=sqlite&logoColor=white" alt="SQLite">
-  <img src="https://img.shields.io/badge/license-personal_use-gray" alt="License">
+  <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="License: Apache-2.0">
 </p>
 
 ---
@@ -376,4 +376,6 @@ GoDownloader/
 
 ## License
 
-This project is for personal use.
+GoDownloader is licensed under the [Apache License, Version 2.0](LICENSE). Copyright 2026 The GoDownloader Authors.
+
+GoDownloader includes third-party software under its own licences; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). yt-dlp, aria2, qBittorrent and FFmpeg are separate programs that GoDownloader does not ship.

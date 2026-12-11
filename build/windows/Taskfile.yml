@@ -35,7 +35,7 @@ tasks:
       GO_TRIMPATH: '{{.GO_TRIMPATH | default ""}}'
       # -H windowsgui links the production executable for the Windows GUI subsystem (PE subsystem 2), so launching it
       # opens no console window. write-build-manifest.ps1 refuses a console-subsystem executable as a candidate.
-      BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production -buildvcs=false {{.GO_TRIMPATH}} -ldflags="-w -s -H windowsgui -X downloader/internal/buildinfo.Version=0.9.1 -X downloader/internal/buildinfo.Commit={{.GIT_COMMIT}} -X downloader/internal/buildinfo.Modified={{.GIT_MODIFIED}} -X downloader/internal/buildinfo.Configuration=production"{{end}}'
+      BUILD_FLAGS: '{{if eq .DEV "true"}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production -buildvcs=false {{.GO_TRIMPATH}} -ldflags="-w -s -H windowsgui -X downloader/internal/buildinfo.Version=0.9.2 -X downloader/internal/buildinfo.Commit={{.GIT_COMMIT}} -X downloader/internal/buildinfo.Modified={{.GIT_MODIFIED}} -X downloader/internal/buildinfo.Configuration=production"{{end}}'
     env:
       GOOS: windows
       CGO_ENABLED: '1'
@@ -51,11 +51,11 @@ tasks:
     cmds:
       # NSIS reads the executable from, and writes the installer to, the same {{.BIN_DIR}} the desktop build used and
       # the manifest step hashes (passed to makensis as an absolute /DBIN_DIR; installer.nsi has no default).
-      - cmd: powershell -NoProfile -ExecutionPolicy Bypass -File build/windows/package-installer.ps1 -BinDir "{{.BIN_DIR}}" -AppName "{{.APP_NAME}}" -InstallerName "GoDownloader-0.9.1-beta-windows-amd64-setup.exe"
+      - cmd: powershell -NoProfile -ExecutionPolicy Bypass -File build/windows/package-installer.ps1 -BinDir "{{.BIN_DIR}}" -AppName "{{.APP_NAME}}" -InstallerName "GoDownloader-0.9.2-beta-windows-amd64-setup.exe"
         platforms: [windows]
       # Traceability record for the produced artifacts: version, source commit, file names, SHA-256 digests and the
       # build invocation. It is neither a signature nor a bit-for-bit reproducibility claim.
-      - cmd: powershell -NoProfile -ExecutionPolicy Bypass -File build/windows/write-build-manifest.ps1 -Version 0.9.1 -Invocation "wails3 task windows:package" -Artifacts "{{.BIN_DIR}}/{{.APP_NAME}}.exe","{{.BIN_DIR}}/GoDownloader-0.9.1-beta-windows-amd64-setup.exe" -OutFile "{{.BIN_DIR}}/GoDownloader-0.9.1-beta-windows-amd64-build-manifest.json"
+      - cmd: powershell -NoProfile -ExecutionPolicy Bypass -File build/windows/write-build-manifest.ps1 -Version 0.9.2 -Invocation "wails3 task windows:package" -Artifacts "{{.BIN_DIR}}/{{.APP_NAME}}.exe","{{.BIN_DIR}}/GoDownloader-0.9.2-beta-windows-amd64-setup.exe" -OutFile "{{.BIN_DIR}}/GoDownloader-0.9.2-beta-windows-amd64-build-manifest.json"
         platforms: [windows]
 
   generate:syso:

@@ -6,6 +6,9 @@ export function AboutPanel() {
   return (
     <div className="space-y-3" data-testid="about-panel">
       <UpdatePanel />
+      <p className="text-sm text-muted-foreground" data-testid="app-licence">
+        GoDownloader is open-source software licensed under the Apache License, Version 2.0. Copyright 2026 The GoDownloader Authors.
+      </p>
       <p className="text-sm text-muted-foreground">
         GoDownloader includes open-source software from other projects. Their licences and notices are listed below.
         yt-dlp, aria2, qBittorrent and FFmpeg are separate programs that GoDownloader does not ship; the notices

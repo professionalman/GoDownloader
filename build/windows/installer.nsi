@@ -12,15 +12,15 @@
 !endif
 
 Name "GoDownloader"
-OutFile "${BIN_DIR}\GoDownloader-0.9.1-beta-windows-amd64-setup.exe"
+OutFile "${BIN_DIR}\GoDownloader-0.9.2-beta-windows-amd64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\GoDownloader"
 InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "InstallLocation"
 RequestExecutionLevel user
 
-VIProductVersion "0.9.1.0"
+VIProductVersion "0.9.2.0"
 VIAddVersionKey "ProductName" "GoDownloader"
-VIAddVersionKey "ProductVersion" "0.9.1"
-VIAddVersionKey "FileVersion" "0.9.1.0"
+VIAddVersionKey "ProductVersion" "0.9.2"
+VIAddVersionKey "FileVersion" "0.9.2.0"
 VIAddVersionKey "FileDescription" "GoDownloader Windows Desktop Beta Setup"
 VIAddVersionKey "LegalCopyright" "© 2026 GoDownloader"
 
@@ -119,7 +119,7 @@ Section "Install" SecInstall
 
     ; Register uninstall entry in HKCU
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "DisplayName" "GoDownloader"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "DisplayVersion" "0.9.1"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "DisplayVersion" "0.9.2"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "Publisher" "GoDownloader"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "UninstallString" '"$INSTDIR\Uninstall.exe"'
