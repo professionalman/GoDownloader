@@ -63,3 +63,14 @@ This is how a new version reaches users. Installed copies check GitHub Releases 
 
 - **Code signing (Authenticode).** Without it Windows SmartScreen may warn on first install. Updates are verified by the update key either way.
 - **Release channels** (beta / stable) beyond "newest signed release".
+
+## Release history
+
+| Version | Date | Commit | Installer SHA-256 | Notes |
+|---|---|---|---|---|
+| 0.9.2 (beta, pre-release) | 2026-12-12 | `1167ac3` | `9b301b00…4e034` | First release with signed self-updates. The built-in engine is the default. Apache-2.0. The live updater check against GitHub passed. |
+
+**Licence decision (2026-12-12, delegated by the owner).** GoDownloader is licensed under **Apache-2.0**.
+- It is permissive, with an explicit patent grant.
+- It is compatible with every component GoDownloader ships (MIT, BSD, ISC, MPL-2.0); yt-dlp is not shipped.
+- The licence text is the canonical `LICENSE-2.0.txt` (sha256 `cfc7749b…`).
