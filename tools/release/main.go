@@ -9,6 +9,11 @@
 //	    GitHub release.
 //	go run ./tools/release verify -in update-manifest.json
 //	    Checks the signature with the key built into the application.
+//	go run ./tools/release setversion -version 0.9.2
+//	    Writes the version into build/config.yml and every build file that repeats it.
+//	go run ./tools/release package -installer <built installer> -key <path>/update-signing.key [-notes "..."] -out <folder>
+//	    Puts the installer, its signed update-manifest.json and update-manifest.json.sig into <folder>, ready to attach
+//	    to the GitHub release. See docs/RELEASING.md.
 package main
 
 import (
@@ -27,6 +32,7 @@ import (
 	"strings"
 	"time"
 
+	"downloader/internal/releasever"
 	"downloader/internal/updater"
 )
 
@@ -45,6 +51,10 @@ func main() {
 		err = sign(os.Args[2:])
 	case "verify":
 		err = verify(os.Args[2:])
+	case "setversion":
+		err = setversion(os.Args[2:])
+	case "package":
+		err = pkg(os.Args[2:])
 	default:
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
@@ -175,4 +185,83 @@ func verify(args []string) error {
 	}
 	fmt.Printf("valid: GoDownloader %s, installer %s (%d bytes, sha256 %s)\n", m.Version, m.Installer.Name, m.Installer.Size, m.Installer.SHA256)
 	return nil
+}
+
+func setversion(args []string) error {
+	fs := flag.NewFlagSet("setversion", flag.ExitOnError)
+	version := fs.String("version", "", "new version, MAJOR.MINOR.PATCH")
+	_ = fs.Parse(args)
+	changed, err := releasever.Apply(".", *version)
+	if err != nil {
+		return err
+	}
+	for _, f := range changed {
+		fmt.Println("updated", f)
+	}
+	if len(changed) == 0 {
+		fmt.Println("already", *version)
+	}
+	return nil
+}
+
+// pkg prepares the files of one GitHub release: the installer, its manifest and the manifest's signature.
+func pkg(args []string) error {
+	fs := flag.NewFlagSet("package", flag.ExitOnError)
+	installer := fs.String("installer", "", "the installer built for the current version")
+	keyPath := fs.String("key", "", "update-signing.key")
+	notes := fs.String("notes", "", "short release notes shown in the app")
+	out := fs.String("out", "", "empty output folder")
+	_ = fs.Parse(args)
+	version, problems, err := releasever.Check(".")
+	if err != nil {
+		return err
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("build files disagree with build/config.yml (run setversion): %s", strings.Join(problems, "; "))
+	}
+	if want := releasever.InstallerName(version); filepath.Base(*installer) != want {
+		return fmt.Errorf("installer %s does not match version %s (expected %s)", filepath.Base(*installer), version, want)
+	}
+	if *out == "" || *keyPath == "" {
+		return errors.New("-out and -key are required")
+	}
+	if entries, err := os.ReadDir(*out); err == nil && len(entries) > 0 {
+		return fmt.Errorf("%s is not empty", *out)
+	}
+	if err := os.MkdirAll(*out, 0o755); err != nil {
+		return err
+	}
+	dst := filepath.Join(*out, filepath.Base(*installer))
+	if err := copyFile(*installer, dst); err != nil {
+		return err
+	}
+	manifestPath := filepath.Join(*out, updater.ManifestAsset)
+	if err := manifest([]string{"-version", version, "-installer", dst, "-notes", *notes, "-out", manifestPath}); err != nil {
+		return err
+	}
+	if err := sign([]string{"-key", *keyPath, "-in", manifestPath}); err != nil {
+		return err
+	}
+	if err := verify([]string{"-in", manifestPath}); err != nil {
+		return fmt.Errorf("the signed manifest does not verify with the key built into the application: %w", err)
+	}
+	fmt.Printf("\nAttach these files to the GitHub release v%s:\n  %s\n  %s\n  %s\n", version, dst, manifestPath, manifestPath+".sig")
+	return nil
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }
