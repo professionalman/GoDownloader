@@ -20,9 +20,23 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"downloader/internal/releasever"
 )
 
-const installerName = "GoDownloader-0.9.1-beta-windows-amd64-setup.exe"
+// appVersion and installerName follow build/config.yml (the single version source, see internal/releasever).
+var (
+	appVersion    = mustVersion()
+	installerName = releasever.InstallerName(appVersion)
+)
+
+func mustVersion() string {
+	v, err := releasever.Current("..")
+	if err != nil {
+		panic(err)
+	}
+	return v
+}
 
 func findMakensis(t *testing.T) string {
 	t.Helper()
@@ -265,7 +279,7 @@ func main() {
 		_ = os.WriteFile(marker, []byte("executed"), 0o644)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--print-build-info" {
-		fmt.Printf("{\"version\":\"0.9.1\",\"commit\":\"%s\",\"dirty\":false,\"platform\":\"windows/amd64\",\"configuration\":\"production\",\"commitSource\":\"injected\"}\n", os.Getenv("FAKE_COMMIT"))
+		fmt.Printf("{\"version\":\"APP_VERSION\",\"commit\":\"%s\",\"dirty\":false,\"platform\":\"windows/amd64\",\"configuration\":\"production\",\"commitSource\":\"injected\"}\n", os.Getenv("FAKE_COMMIT"))
 	}
 }
 `
@@ -275,7 +289,7 @@ func main() {
 func buildHelper(t *testing.T, exe, ldflags string) {
 	t.Helper()
 	src := t.TempDir()
-	if err := os.WriteFile(filepath.Join(src, "main.go"), []byte(helperSource), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(src, "main.go"), []byte(strings.ReplaceAll(helperSource, "APP_VERSION", appVersion)), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	args := []string{"build", "-o", exe}
@@ -312,7 +326,7 @@ func peSubsystem(t *testing.T, path string) uint16 {
 func runManifest(t *testing.T, cwd, outFile string, env []string, artifacts ...string) (string, error) {
 	t.Helper()
 	cmd := exec.Command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", repoFile(t, "write-build-manifest.ps1"),
-		"-Version", "0.9.1", "-Invocation", "packaging-test", "-ProbeTimeoutSeconds", "10",
+		"-Version", appVersion, "-Invocation", "packaging-test", "-ProbeTimeoutSeconds", "10",
 		"-Artifacts", strings.Join(artifacts, ","), "-OutFile", outFile)
 	cmd.Dir = cwd
 	cmd.Env = append(os.Environ(), env...)
@@ -347,7 +361,7 @@ func productionLdflags(t *testing.T) string {
 // console window). Removing -H windowsgui from the Taskfile makes this fail with subsystem 3 (console).
 func TestPackaging_ProductionLinkerFlagsProduceGUISubsystem(t *testing.T) {
 	flags := productionLdflags(t)
-	for _, keep := range []string{"-w", "-s", "buildinfo.Version=0.9.1", "buildinfo.Commit=", "buildinfo.Modified=", "buildinfo.Configuration=production"} {
+	for _, keep := range []string{"-w", "-s", "buildinfo.Version=" + appVersion, "buildinfo.Commit=", "buildinfo.Modified=", "buildinfo.Configuration=production"} {
 		if !strings.Contains(flags, keep) {
 			t.Errorf("production ldflags lost %q: %s", keep, flags)
 		}
@@ -475,7 +489,7 @@ func TestPackaging_ManifestCapturesBuildInfoFromGUIExecutable(t *testing.T) {
 		t.Fatalf("manifest JSON: %v\n%s", err, raw)
 	}
 	bi := m.Source.EmbeddedBuildInfo
-	if !m.ReleaseCandidate || !m.Source.EmbeddedCommitMatchesHead || bi.Version != "0.9.1" || bi.Commit != head || bi.Dirty || bi.Configuration != "production" {
+	if !m.ReleaseCandidate || !m.Source.EmbeddedCommitMatchesHead || bi.Version != appVersion || bi.Commit != head || bi.Dirty || bi.Configuration != "production" {
 		t.Fatalf("build info not captured from the GUI-subsystem executable: %s", raw)
 	}
 }

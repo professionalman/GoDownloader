@@ -46,7 +46,7 @@ func TestApplyChangesEveryFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(changed) != 5 {
+	if len(changed) != 6 {
 		t.Fatalf("changed %v", changed)
 	}
 	v, problems, err := Check(root)

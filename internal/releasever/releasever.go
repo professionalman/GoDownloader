@@ -47,6 +47,7 @@ var rules = []rule{
 	{"build/windows/Taskfile.yml", regexp.MustCompile(`buildinfo\.Version=([0-9.]+)`), plain, 1},
 	{"build/windows/Taskfile.yml", regexp.MustCompile(`GoDownloader-([0-9.]+)-beta-windows-amd64`), plain, 3},
 	{"build/windows/Taskfile.yml", regexp.MustCompile(`write-build-manifest\.ps1 -Version ([0-9.]+)`), plain, 1},
+	{"build/windows/package-installer.ps1", regexp.MustCompile(`\$InstallerName = 'GoDownloader-([0-9.]+)-beta-windows-amd64-setup\.exe'`), plain, 1},
 }
 
 func plain(v string) string { return v }
