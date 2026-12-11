@@ -17,6 +17,8 @@ import type {
   MediaAuthSettings,
   UpdateMediaAuthPayload,
   MediaDependencyStatus,
+  ManagedComponent,
+  ManagedComponentResult,
   YtdlpToolStatus,
   ToolAcquisitionResult,
   ToolUpdateCheck,
@@ -174,6 +176,8 @@ export interface ToolsOperations {
   updateYtdlp(): Promise<ToolAcquisitionResult>;
   checkYtdlpUpdate(): Promise<ToolUpdateCheck>;
   getMediaDependencies(): Promise<MediaDependencyStatus>;
+  /** Downloads, verifies and activates the latest FFmpeg or Deno from its pinned source (used after a restart). */
+  installComponent(name: ManagedComponent): Promise<ManagedComponentResult>;
 }
 
 /** Domain: State synchronization & live event subscription */

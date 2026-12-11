@@ -10,9 +10,9 @@ import (
 	"strings"
 )
 
-// Media dependency diagnostics. FFmpeg and FFprobe stay externally managed (user-configured or on PATH); GoDownloader
-// never installs them, and never installs or manages a JavaScript runtime. These diagnostics only inspect and
-// version-probe executables, and report path-free results suitable for the Settings UI.
+// Media dependency diagnostics. FFmpeg/FFprobe and the JavaScript runtime (Deno) come from a configured path, from
+// GoDownloader's managed copy (installed only on the user's request, see components.go) or from PATH. These
+// diagnostics only inspect and version-probe executables, and report path-free results suitable for the Settings UI.
 
 // Dependency states.
 const (
@@ -27,6 +27,7 @@ const (
 	DependencySourceUserConfigured  = "user_configured"
 	DependencySourceSystemPath      = "system_path"
 	DependencySourceAlongsideFFmpeg = "alongside_ffmpeg"
+	DependencySourceManaged         = "managed"
 	DependencySourceNone            = "none"
 )
 
@@ -48,7 +49,10 @@ type ExternalDependencyStatus struct {
 type JavaScriptRuntimeStatus struct {
 	Detected   bool   `json:"detected"`
 	Runtime    string `json:"runtime,omitempty"`
+	Source     string `json:"source,omitempty"`
 	Diagnostic string `json:"diagnostic"`
+	// RestartRequired is set when Deno was installed after startup: yt-dlp receives it on its next start.
+	RestartRequired bool `json:"restartRequired,omitempty"`
 }
 
 // WorkflowReadiness states whether a media workflow's required tools are available.
@@ -68,6 +72,8 @@ type MediaDependencyStatus struct {
 	FFprobe           ExternalDependencyStatus `json:"ffprobe"`
 	JavaScriptRuntime JavaScriptRuntimeStatus  `json:"javascriptRuntime"`
 	Workflows         []WorkflowReadiness      `json:"workflows"`
+	ManagedFFmpeg     ComponentStatus          `json:"managedFfmpeg"`
+	ManagedDeno       ComponentStatus          `json:"managedDeno"`
 }
 
 func executableName(base string) string {
@@ -83,6 +89,8 @@ func sourceLabel(source string) string {
 		return "configured"
 	case DependencySourceAlongsideFFmpeg:
 		return "FFmpeg folder"
+	case DependencySourceManaged:
+		return "installed by GoDownloader"
 	case DependencySourceSystemPath:
 		return "system PATH"
 	}
@@ -188,6 +196,13 @@ func (m *Manager) inspectFFmpeg(ctx context.Context) (ExternalDependencyStatus, 
 		}
 		configured = &st
 	}
+	if managed := m.ManagedComponentPath(ComponentFFmpeg, "ffmpeg.exe"); managed != "" {
+		st, runs := m.inspectExecutableRuns(ctx, ToolFFmpeg, "FFmpeg", managed, DependencySourceManaged, "ffmpeg version")
+		if runs {
+			st.Ownership = OwnershipManaged
+			return st, managed
+		}
+	}
 	if sysPath, err := m.lookPathFn(ToolFFmpeg); err == nil {
 		st, runs := m.inspectExecutableRuns(ctx, ToolFFmpeg, "FFmpeg", sysPath, DependencySourceSystemPath, "ffmpeg version")
 		if runs {
@@ -235,13 +250,31 @@ func (m *Manager) inspectFFprobe(ctx context.Context, engineFFmpegPath string) E
 }
 
 func (m *Manager) inspectJavaScriptRuntime() JavaScriptRuntimeStatus {
+	if managed := m.ManagedComponentPath(ComponentDeno, "deno.exe"); managed != "" {
+		st := JavaScriptRuntimeStatus{Detected: true, Runtime: "deno", Source: DependencySourceManaged,
+			Diagnostic: "Deno installed by GoDownloader. yt-dlp uses it for sites that require JavaScript challenge solving."}
+		m.mu.RLock()
+		engineDir, known := m.engineDenoDir, m.engineDenoKnown
+		m.mu.RUnlock()
+		if known && !samePath(engineDir, filepath.Dir(managed)) {
+			st.RestartRequired = true
+			st.Diagnostic += " Restart GoDownloader to use it."
+		}
+		return st
+	}
 	if _, err := m.lookPathFn("deno"); err == nil {
-		return JavaScriptRuntimeStatus{Detected: true, Runtime: "deno",
+		return JavaScriptRuntimeStatus{Detected: true, Runtime: "deno", Source: DependencySourceSystemPath,
 			Diagnostic: "Deno was found on PATH. yt-dlp uses it for sites that require JavaScript challenge solving."}
 	}
-	return JavaScriptRuntimeStatus{Diagnostic: "No Deno runtime was found on PATH. Some sites (for example YouTube) may " +
-		"require a JavaScript runtime for yt-dlp. GoDownloader does not install one; install Deno and add it to PATH if " +
-		"such downloads fail."}
+	return JavaScriptRuntimeStatus{Diagnostic: "No Deno runtime was found. Some sites (for example YouTube) need a " +
+		"JavaScript runtime for yt-dlp: install Deno here (Install), or install it yourself and add it to PATH."}
+}
+
+// SetEngineDenoDir records the folder of the managed Deno the media engine was started with ("" = none).
+func (m *Manager) SetEngineDenoDir(dir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.engineDenoDir, m.engineDenoKnown = dir, true
 }
 
 // MediaDependencies inspects the media toolchain without changing any state.
@@ -253,7 +286,7 @@ func (m *Manager) MediaDependencies(ctx context.Context) MediaDependencyStatus {
 	// path (yt-dlp, run without --ffmpeg-location, only finds FFmpeg on the PATH it inherited from GoDownloader).
 	if engineKnown && ffmpegPath != "" {
 		pinnedElsewhere := enginePath != "" && !samePath(enginePath, ffmpegPath)
-		configuredLater := enginePath == "" && ffmpeg.Source == DependencySourceUserConfigured
+		configuredLater := enginePath == "" && (ffmpeg.Source == DependencySourceUserConfigured || ffmpeg.Source == DependencySourceManaged)
 		if pinnedElsewhere || configuredLater {
 			ffmpeg.RestartRequired = true
 			ffmpeg.Diagnostic = strings.TrimSpace(ffmpeg.Diagnostic + " The running media engine is still configured " +
@@ -281,6 +314,8 @@ func (m *Manager) MediaDependencies(ctx context.Context) MediaDependencyStatus {
 		FFmpeg:            ffmpeg,
 		FFprobe:           ffprobe,
 		JavaScriptRuntime: m.inspectJavaScriptRuntime(),
+		ManagedFFmpeg:     m.ComponentStatus(ComponentFFmpeg),
+		ManagedDeno:       m.ComponentStatus(ComponentDeno),
 	}
 	st.Workflows = mediaWorkflows(st)
 	return st

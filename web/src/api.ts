@@ -24,6 +24,8 @@ import type {
   RecoveryIssue,
   RecoveryIssueKind,
   MediaDependencyStatus,
+  ManagedComponent,
+  ManagedComponentResult,
   YtdlpToolStatus,
   ToolAcquisitionResult,
   ToolUpdateCheck,
@@ -355,6 +357,10 @@ export async function getYtdlpToolStatus(): Promise<YtdlpToolStatus> {
 
 export async function getMediaDependencyStatus(): Promise<MediaDependencyStatus> {
   return toolsOps().getMediaDependencies();
+}
+
+export async function installMediaComponent(name: ManagedComponent): Promise<ManagedComponentResult> {
+  return toolsOps().installComponent(name);
 }
 
 export async function installYtdlp(): Promise<ToolAcquisitionResult> {

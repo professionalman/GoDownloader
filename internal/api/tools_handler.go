@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/gorilla/mux"
+
 	"downloader/internal/toolmanager"
 )
 
@@ -15,6 +17,30 @@ type ManagedToolService interface {
 	UpdateYtdlp(ctx context.Context) (*toolmanager.AcquisitionResult, error)
 	CheckYtdlpUpdate(ctx context.Context) (*toolmanager.UpdateCheckResult, error)
 	MediaDependencies(ctx context.Context) toolmanager.MediaDependencyStatus
+}
+
+// componentInstaller is the optional managed-component surface (FFmpeg, Deno). Requests name only the component.
+type componentInstaller interface {
+	InstallComponent(ctx context.Context, name string) (toolmanager.ComponentResult, error)
+}
+
+// InstallComponentTool handles POST /api/v1/tools/components/{name}/install (name: ffmpeg or deno).
+func (h *Handler) InstallComponentTool(w http.ResponseWriter, r *http.Request) {
+	if !h.requireTools(w) {
+		return
+	}
+	inst, ok := h.tools.(componentInstaller)
+	name := mux.Vars(r)["name"]
+	if !ok || (name != toolmanager.ComponentFFmpeg && name != toolmanager.ComponentDeno) {
+		writeError(w, http.StatusNotFound, "UNKNOWN_COMPONENT", "unknown component")
+		return
+	}
+	res, err := inst.InstallComponent(r.Context(), name)
+	if err != nil {
+		writeAcquisitionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 // SetManagedToolService wires the managed tool service.

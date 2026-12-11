@@ -35,7 +35,7 @@ func TestJSRuntimeHint(t *testing.T) {
 	}
 	for _, stderr := range hinted {
 		msg := cleanError(stderr)
-		if !strings.Contains(msg, "JavaScript runtime") || !strings.Contains(msg, "does not install") {
+		if !strings.Contains(msg, "JavaScript runtime") || !strings.Contains(msg, "Settings > Dependencies") {
 			t.Errorf("expected runtime hint for %q, got %q", stderr, msg)
 		}
 	}

@@ -277,11 +277,11 @@ func TestMediaDependencies_JavaScriptRuntime(t *testing.T) {
 	m := mediaTestManager(t)
 	f := newFakeTools(t)
 	f.install(m)
-	if st := m.MediaDependencies(context.Background()); st.JavaScriptRuntime.Detected || !strings.Contains(st.JavaScriptRuntime.Diagnostic, "does not install one") {
+	if st := m.MediaDependencies(context.Background()); st.JavaScriptRuntime.Detected || !strings.Contains(st.JavaScriptRuntime.Diagnostic, "install Deno here") {
 		t.Fatalf("absent deno: %+v", st.JavaScriptRuntime)
 	}
 	f.onPath["deno"] = f.file(t, "deno", "deno", "ok")
-	if st := m.MediaDependencies(context.Background()); !st.JavaScriptRuntime.Detected || st.JavaScriptRuntime.Runtime != "deno" {
+	if st := m.MediaDependencies(context.Background()); !st.JavaScriptRuntime.Detected || st.JavaScriptRuntime.Runtime != "deno" || st.JavaScriptRuntime.Source != DependencySourceSystemPath {
 		t.Fatalf("deno not detected: %+v", st.JavaScriptRuntime)
 	}
 }

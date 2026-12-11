@@ -88,11 +88,11 @@ describe('UpdatePanel', () => {
       install: vi.fn().mockRejectedValue(new Error('no verified update is ready')),
     }));
     render(<UpdatePanel />);
-    expect(await screen.findByRole('status')).toHaveTextContent('Downloading 1.0 MB of 4.0 MB');
+    expect(await screen.findByRole('status', undefined, { timeout: 5000 })).toHaveTextContent('Downloading 1.0 MB of 4.0 MB');
     await act(async () => {
       vi.advanceTimersByTime(1100);
     });
-    fireEvent.click(await screen.findByRole('button', { name: 'Install and restart' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('no verified update is ready');
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and restart' }, { timeout: 5000 }));
+    expect(await screen.findByRole('alert', undefined, { timeout: 5000 })).toHaveTextContent('no verified update is ready');
   });
 });

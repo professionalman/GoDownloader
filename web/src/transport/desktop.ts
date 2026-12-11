@@ -19,6 +19,8 @@ import type {
   MediaAuthSettings,
   UpdateMediaAuthPayload,
   MediaDependencyStatus,
+  ManagedComponent,
+  ManagedComponentResult,
   YtdlpToolStatus,
   ToolAcquisitionResult,
   ToolUpdateCheck,
@@ -533,6 +535,11 @@ class DesktopToolsOperations implements ToolsOperations {
   async getMediaDependencies(): Promise<MediaDependencyStatus> {
     const res = await DesktopService.GetMediaDependencyStatus().catch(wrapIpcError);
     return res as unknown as MediaDependencyStatus;
+  }
+
+  async installComponent(name: ManagedComponent): Promise<ManagedComponentResult> {
+    const res = await DesktopService.InstallManagedComponent(name).catch(wrapIpcError);
+    return res as unknown as ManagedComponentResult;
   }
 
   async installYtdlp(): Promise<ToolAcquisitionResult> {

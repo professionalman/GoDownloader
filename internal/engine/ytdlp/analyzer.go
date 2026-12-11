@@ -143,7 +143,7 @@ func (e *Engine) runAnalysisProcess(ctx context.Context, args []string) ([]byte,
 	}
 
 	var stdout, stderr bytes.Buffer
-	cmd := exec.Command(e.ytdlpPath, args...)
+	cmd := e.withRuntimeEnv(exec.Command(e.ytdlpPath, args...))
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	cmd.WaitDelay = analysisPipeDrainDelay
@@ -323,9 +323,9 @@ var jsRuntimeMarkers = []string{
 	"--remote-components",
 }
 
-// jsRuntimeHint is appended to yt-dlp failures that indicate a missing JavaScript runtime. GoDownloader does not
-// install or manage JavaScript runtimes and never enables remote challenge-solver downloads.
-const jsRuntimeHint = " (This site may require a JavaScript runtime for yt-dlp, such as Deno. GoDownloader does not install it: install a supported runtime, make sure it is on PATH, and retry.)"
+// jsRuntimeHint is appended to yt-dlp failures that indicate a missing JavaScript runtime. GoDownloader installs
+// Deno only when the user asks (Settings > Dependencies) and never enables remote challenge-solver downloads.
+const jsRuntimeHint = " (This site may require a JavaScript runtime for yt-dlp, such as Deno. Install Deno in Settings > Dependencies (then restart GoDownloader), or install it yourself and add it to PATH, and retry.)"
 
 // ffmpegMissingMarkers are lower-case yt-dlp messages for a missing FFmpeg or FFprobe.
 var ffmpegMissingMarkers = []string{

@@ -227,6 +227,14 @@ export function ImportMediaCookies(content: string): $CancellablePromise<mediaau
 }
 
 /**
+ * InstallManagedComponent downloads, verifies and activates the latest managed FFmpeg ("ffmpeg") or Deno ("deno").
+ * It is used after the next restart.
+ */
+export function InstallManagedComponent(name: string): $CancellablePromise<toolmanager$0.ComponentResult | null> {
+    return $Call.ByID(3952238500, name);
+}
+
+/**
  * InstallUpdate closes GoDownloader and installs the downloaded update; GoDownloader restarts by itself. Running
  * downloads are checkpointed by the normal shutdown and continue after the restart.
  */

@@ -34,10 +34,14 @@ type Manager struct {
 	// engine passes no --ffmpeg-location); engineFFmpegKnown reports whether the host recorded it.
 	engineFFmpegPath  string
 	engineFFmpegKnown bool
+	// engineDenoDir is the managed Deno folder the media engine was started with ("" = none).
+	engineDenoDir   string
+	engineDenoKnown bool
 
 	// Hooks for testing
-	lookPathFn    func(file string) (string, error)
-	execCommandFn func(ctx context.Context, name string, arg ...string) *exec.Cmd
+	componentClientFn func() *releaseClient
+	lookPathFn        func(file string) (string, error)
+	execCommandFn     func(ctx context.Context, name string, arg ...string) *exec.Cmd
 	// probeQBitFn probes a qBittorrent endpoint and returns (version, error).
 	probeQBitFn func(ctx context.Context, url string) (string, error)
 	// probeAria2Fn probes an aria2 RPC endpoint and returns (version, error).
@@ -231,9 +235,10 @@ func (m *Manager) resolveYtdlp(ctx context.Context) (*ToolInfo, error) {
 	return missingInfo, fmt.Errorf("%w: %s", ErrToolNotFound, ToolYtdlp)
 }
 
-// resolveFFmpeg resolves FFmpeg (ExternalUserManaged) following precedence:
+// resolveFFmpeg resolves FFmpeg following precedence:
 // 1. Explicitly configured path (cfg.FFmpegPath)
-// 2. System PATH lookup
+// 2. FFmpeg installed by GoDownloader (managed component)
+// 3. System PATH lookup
 func (m *Manager) resolveFFmpeg(ctx context.Context) (*ToolInfo, error) {
 	m.mu.RLock()
 	cfgPath := m.configuredPaths[ToolFFmpeg]
@@ -265,7 +270,28 @@ func (m *Manager) resolveFFmpeg(ctx context.Context) (*ToolInfo, error) {
 		}
 	}
 
-	// Step 2: System PATH lookup
+	// Step 2: FFmpeg installed by GoDownloader (Settings > Dependencies)
+	if managed := m.ManagedComponentPath(ComponentFFmpeg, "ffmpeg.exe"); managed != "" {
+		if ver, err := m.probeVersion(ctx, managed, "-version"); err == nil {
+			info := &ToolInfo{
+				Name:               ToolFFmpeg,
+				Version:            ver,
+				PlatformArch:       fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
+				OwnershipMode:      OwnershipManaged,
+				ExecutablePath:     managed,
+				VerificationStatus: VerificationStatusVerified,
+				Status:             StatusActive,
+				Provenance:         ProvenanceManaged,
+				ProbedAt:           time.Now().UTC(),
+			}
+			m.recordTool(ctx, info)
+			return info, nil
+		} else {
+			log.Printf("toolmanager: managed ffmpeg probe failed: %v", err)
+		}
+	}
+
+	// Step 3: System PATH lookup
 	if sysPath, err := m.lookPathFn(ToolFFmpeg); err == nil && isRegularFile(sysPath) {
 		ver, err := m.probeVersion(ctx, sysPath, "-version")
 		if err == nil {

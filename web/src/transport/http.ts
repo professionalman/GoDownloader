@@ -23,6 +23,8 @@ import type {
   MediaAuthSettings,
   UpdateMediaAuthPayload,
   MediaDependencyStatus,
+  ManagedComponent,
+  ManagedComponentResult,
   YtdlpToolStatus,
   ToolAcquisitionResult,
   ToolUpdateCheck,
@@ -549,6 +551,10 @@ class HttpToolsOperations implements ToolsOperations {
 
   async getMediaDependencies(): Promise<MediaDependencyStatus> {
     return handleResponse<MediaDependencyStatus>(await authFetch(`${API_BASE}/tools/media-dependencies`));
+  }
+
+  async installComponent(name: ManagedComponent): Promise<ManagedComponentResult> {
+    return handleResponse<ManagedComponentResult>(await authFetch(`${API_BASE}/tools/components/${name}/install`, { method: 'POST' }));
   }
 
   async installYtdlp(): Promise<ToolAcquisitionResult> {

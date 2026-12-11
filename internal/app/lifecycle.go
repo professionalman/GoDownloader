@@ -193,6 +193,13 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	// use (it receives --ffmpeg-location only when an FFmpeg was resolved here).
 	toolMgr.SetEngineFFmpegPath(resolvedFFmpegPath)
 	ytdlpEng := ytdlp.NewEngine(resolvedYtdlpPath, resolvedFFmpegPath)
+	// Managed Deno (installed in Settings > Dependencies) goes first on yt-dlp's PATH; used from the next start on.
+	denoDir := ""
+	if deno := toolMgr.ManagedComponentPath(toolmanager.ComponentDeno, "deno.exe"); deno != "" {
+		denoDir = filepath.Dir(deno)
+	}
+	ytdlpEng.SetJavaScriptRuntimeDir(denoDir)
+	toolMgr.SetEngineDenoDir(denoDir)
 	ytdlpEng.SetAuthProvider(mediaAuthService)
 	ytdlpEng.SetProcessSupervisor(processSupervisor)
 	// Managed activation coordinates with yt-dlp executions through this engine's shared UsageGate. The registry

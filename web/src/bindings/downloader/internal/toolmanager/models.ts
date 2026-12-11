@@ -14,6 +14,33 @@ export interface AcquisitionResult {
 }
 
 /**
+ * ComponentResult is the outcome of an install.
+ */
+export interface ComponentResult {
+    "component": string;
+    "version": string;
+    "changed": boolean;
+    "restartRequired": boolean;
+}
+
+/**
+ * ComponentStatus is the path-free status shown in Settings > Dependencies.
+ */
+export interface ComponentStatus {
+    "component": string;
+    "installed": boolean;
+    "version"?: string;
+    "installedAt"?: string | null;
+
+    /**
+     * the publisher, e.g. "github.com/denoland/deno"
+     */
+    "source": string;
+    "canInstall": boolean;
+    "reason"?: string;
+}
+
+/**
  * ExternalDependencyStatus is the path-free status of one externally managed executable.
  */
 export interface ExternalDependencyStatus {
@@ -38,7 +65,13 @@ export interface ExternalDependencyStatus {
 export interface JavaScriptRuntimeStatus {
     "detected": boolean;
     "runtime"?: string;
+    "source"?: string;
     "diagnostic": string;
+
+    /**
+     * RestartRequired is set when Deno was installed after startup: yt-dlp receives it on its next start.
+     */
+    "restartRequired"?: boolean;
 }
 
 /**
@@ -69,6 +102,8 @@ export interface MediaDependencyStatus {
     "ffprobe": ExternalDependencyStatus;
     "javascriptRuntime": JavaScriptRuntimeStatus;
     "workflows": WorkflowReadiness[] | null;
+    "managedFfmpeg": ComponentStatus;
+    "managedDeno": ComponentStatus;
 }
 
 /**

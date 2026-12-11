@@ -3,6 +3,8 @@
 
 export type {
     AcquisitionResult,
+    ComponentResult,
+    ComponentStatus,
     ExternalDependencyStatus,
     JavaScriptRuntimeStatus,
     ManagedToolStatus,

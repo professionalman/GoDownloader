@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 
 	"downloader/internal/toolmanager"
 )
@@ -80,4 +81,21 @@ func (s *DesktopService) CheckYtdlpUpdate() (*toolmanager.UpdateCheckResult, err
 		return nil, toolIPCError(err)
 	}
 	return res, nil
+}
+
+// InstallManagedComponent downloads, verifies and activates the latest managed FFmpeg ("ffmpeg") or Deno ("deno").
+// It is used after the next restart.
+func (s *DesktopService) InstallManagedComponent(name string) (*toolmanager.ComponentResult, error) {
+	tm, err := s.toolManager()
+	if err != nil {
+		return nil, err
+	}
+	if name != toolmanager.ComponentFFmpeg && name != toolmanager.ComponentDeno {
+		return nil, fmt.Errorf("unknown component %q", name)
+	}
+	res, err := tm.InstallComponent(context.Background(), name)
+	if err != nil {
+		return nil, toolIPCError(err)
+	}
+	return &res, nil
 }

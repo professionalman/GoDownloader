@@ -99,6 +99,7 @@ func NewRouter(cfg *config.Config, manager *job.Manager, sseHandler *events.SSEH
 	api.Handle("/tools/yt-dlp/install", secManager.RequireAuthenticatedSensitiveAction(http.HandlerFunc(h.InstallYtdlpTool))).Methods("POST")
 	api.Handle("/tools/yt-dlp/update", secManager.RequireAuthenticatedSensitiveAction(http.HandlerFunc(h.UpdateYtdlpTool))).Methods("POST")
 	api.Handle("/tools/yt-dlp/check-update", secManager.RequireAuthenticatedSensitiveAction(http.HandlerFunc(h.CheckYtdlpToolUpdate))).Methods("POST")
+	api.Handle("/tools/components/{name}/install", secManager.RequireAuthenticatedSensitiveAction(http.HandlerFunc(h.InstallComponentTool))).Methods("POST")
 
 	api.HandleFunc("/queue", h.GetQueueSnapshot).Methods("GET")
 	api.HandleFunc("/queue/reorder", h.ReorderQueue).Methods("PUT")

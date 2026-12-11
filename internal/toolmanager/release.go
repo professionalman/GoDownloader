@@ -168,9 +168,41 @@ func (c *releaseClient) get(ctx context.Context, path, accept string) (*http.Res
 	if resp.StatusCode != http.StatusOK {
 		host := resp.Request.URL.Hostname()
 		resp.Body.Close()
+		if isRateLimited(resp) {
+			msg := "GitHub's download limit for this network has been reached; try again later"
+			if reset := rateLimitReset(resp); reset != "" {
+				msg = "GitHub's download limit for this network has been reached; try again after " + reset
+			}
+			return nil, fmt.Errorf("%w: %s", ErrAcquisitionNetwork, msg)
+		}
 		return nil, fmt.Errorf("%w: unexpected HTTP %d from %s", ErrAcquisitionNetwork, resp.StatusCode, host)
 	}
 	return resp, nil
+}
+
+// isRateLimited reports whether a GitHub API response is a rate-limit
+// refusal (primary limit: 403/429 with X-RateLimit-Remaining 0; secondary
+// limit: 403/429 with Retry-After).
+func isRateLimited(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	return resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
+}
+
+// rateLimitReset formats the local time at which the limit resets, or "".
+func rateLimitReset(resp *http.Response) string {
+	if s := resp.Header.Get("X-RateLimit-Reset"); s != "" {
+		if sec, err := strconv.ParseInt(s, 10, 64); err == nil && sec > 0 {
+			return time.Unix(sec, 0).Local().Format("15:04")
+		}
+	}
+	if s := resp.Header.Get("Retry-After"); s != "" {
+		if sec, err := strconv.Atoi(s); err == nil && sec > 0 {
+			return time.Now().Add(time.Duration(sec) * time.Second).Local().Format("15:04")
+		}
+	}
+	return ""
 }
 
 // readBounded reads at most max bytes and fails if the body is larger.

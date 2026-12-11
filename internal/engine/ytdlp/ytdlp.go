@@ -39,8 +39,10 @@ var (
 
 // Engine implements job.IEngine and job.IMediaAnalyzer for yt-dlp.
 type Engine struct {
-	ytdlpPath    string
-	ffmpegPath   string
+	ytdlpPath  string
+	ffmpegPath string
+	// jsRuntimeDir is the folder of a managed JavaScript runtime (Deno) put first on yt-dlp's PATH ("" = none).
+	jsRuntimeDir string
 	authProvider job.IMediaAuthProvider
 	supervisor   process.ISupervisor
 	usageGate    *UsageGate
@@ -58,6 +60,28 @@ func NewEngine(ytdlpPath, ffmpegPath string) *Engine {
 		supervisor: process.NewSupervisor(),
 		usageGate:  NewUsageGate(),
 	}
+}
+
+// SetJavaScriptRuntimeDir makes yt-dlp find the managed Deno in dir (it searches PATH for a JavaScript runtime).
+func (e *Engine) SetJavaScriptRuntimeDir(dir string) {
+	e.jsRuntimeDir = dir
+}
+
+// withRuntimeEnv puts the managed JavaScript runtime folder first on the child's PATH.
+func (e *Engine) withRuntimeEnv(cmd *exec.Cmd) *exec.Cmd {
+	if e.jsRuntimeDir == "" {
+		return cmd
+	}
+	env := os.Environ()
+	for i, kv := range env {
+		if k, v, ok := strings.Cut(kv, "="); ok && strings.EqualFold(k, "PATH") {
+			env[i] = k + "=" + e.jsRuntimeDir + string(os.PathListSeparator) + v
+			cmd.Env = env
+			return cmd
+		}
+	}
+	cmd.Env = append(env, "PATH="+e.jsRuntimeDir)
+	return cmd
 }
 
 // UsageGate returns the tool usage gate for coordinating shared execution and maintenance.
@@ -536,7 +560,7 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 	if cleanup != nil {
 		defer cleanup()
 	}
-	cmd := exec.Command(e.ytdlpPath, args...)
+	cmd := e.withRuntimeEnv(exec.Command(e.ytdlpPath, args...))
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {

@@ -52,8 +52,15 @@ starts them or talks to them; it does not modify them.
 - **aria2** (GNU GPL version 2 or later): optional, installed and run by you; GoDownloader sends it requests over
   its RPC interface.
 - **qBittorrent** (GNU GPL version 2 or later): installed and run by you; GoDownloader uses its Web API.
-- **FFmpeg / FFprobe** (GNU LGPL version 2.1 or later, or GNU GPL, depending on how your copy was built): provided
-  by you; yt-dlp runs it to merge and convert media.
+- **FFmpeg / FFprobe**: either provided by you, or downloaded only when you choose *Install* in Settings →
+  Dependencies, from the Windows builds published at https://github.com/FFmpeg-Builds/FFmpeg-Builds, and checked
+  against that release's published SHA-256. Those "gpl" builds are distributed under the **GNU General Public
+  License** because they include GPL-only components such as libx264 (FFmpeg itself is LGPL 2.1 or later). Source
+  code: https://ffmpeg.org and the build scripts at https://github.com/FFmpeg-Builds/FFmpeg-Builds. yt-dlp runs it to
+  merge and convert media.
+- **Deno** (MIT licence): either provided by you, or downloaded only when you choose *Install* in Settings →
+  Dependencies, from the official releases at https://github.com/denoland/deno/releases, and checked against the
+  release's published SHA-256. yt-dlp uses it for sites that require JavaScript.
 
 ## Go runtime
 

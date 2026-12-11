@@ -509,7 +509,7 @@ export interface ToolAcquisitionResult {
 }
 
 export type MediaDependencyState = 'available' | 'missing' | 'invalid' | 'probe_failed';
-export type MediaDependencySource = 'user_configured' | 'system_path' | 'alongside_ffmpeg' | 'none';
+export type MediaDependencySource = 'user_configured' | 'system_path' | 'alongside_ffmpeg' | 'managed' | 'none';
 
 /** Path-free status of an externally managed media tool (FFmpeg, FFprobe). */
 export interface ExternalDependencyStatus {
@@ -536,8 +536,31 @@ export interface MediaDependencyStatus {
   ytdlp: YtdlpToolStatus;
   ffmpeg: ExternalDependencyStatus;
   ffprobe: ExternalDependencyStatus;
-  javascriptRuntime: { detected: boolean; runtime?: string; diagnostic: string };
+  javascriptRuntime: { detected: boolean; runtime?: string; source?: string; diagnostic: string; restartRequired?: boolean };
   workflows: MediaWorkflowReadiness[];
+  /** FFmpeg and Deno installed by GoDownloader on the user's request (absent on older backends). */
+  managedFfmpeg?: ManagedComponentStatus;
+  managedDeno?: ManagedComponentStatus;
+}
+
+/** A media component GoDownloader can install on request (FFmpeg + FFprobe, Deno). */
+export type ManagedComponent = 'ffmpeg' | 'deno';
+
+export interface ManagedComponentStatus {
+  component: ManagedComponent;
+  installed: boolean;
+  version?: string;
+  installedAt?: string;
+  source: string;
+  canInstall: boolean;
+  reason?: string;
+}
+
+export interface ManagedComponentResult {
+  component: ManagedComponent;
+  version: string;
+  changed: boolean;
+  restartRequired: boolean;
 }
 
 export interface ToolUpdateCheck {
