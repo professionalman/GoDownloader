@@ -221,7 +221,7 @@ func (m *Manager) inspectFFmpeg(ctx context.Context) (ExternalDependencyStatus, 
 	}
 	return ExternalDependencyStatus{
 		Tool: ToolFFmpeg, State: DependencyMissing, Ownership: OwnershipExternalUser, Source: DependencySourceNone,
-		Diagnostic: "FFmpeg was not found. Install FFmpeg and add it to PATH (or configure FFMPEG_PATH), then restart GoDownloader.",
+		Diagnostic: "FFmpeg was not found. Install FFmpeg here, or install it yourself and add it to PATH (or configure FFMPEG_PATH), then restart GoDownloader.",
 	}, ""
 }
 

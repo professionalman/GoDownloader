@@ -652,7 +652,7 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 			}
 		}
 		joined := strings.Join(stderrLines, "\n")
-		errMsg = withFFmpegHint(joined, withJSRuntimeHint(joined, errMsg))
+		errMsg = withHints(joined, errMsg)
 		stderrMu.Unlock()
 		state.err = errMsg
 		log.Printf("ytdlp: job %s failed: %s", jobID, errMsg)

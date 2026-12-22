@@ -335,8 +335,40 @@ var ffmpegMissingMarkers = []string{
 	"ffprobe and ffmpeg not found",
 }
 
-// ffmpegHint is appended to yt-dlp failures caused by a missing FFmpeg/FFprobe. GoDownloader does not install them.
-const ffmpegHint = " (This download needs FFmpeg and FFprobe, which GoDownloader does not install: install FFmpeg with FFprobe in the same folder, restart GoDownloader, and check Settings → Dependencies, which shows where yt-dlp looks for them.)"
+// ffmpegHint is appended to yt-dlp failures caused by a missing FFmpeg/FFprobe. GoDownloader installs them only when
+// the user asks (Settings > Dependencies).
+const ffmpegHint = " (This download needs FFmpeg and FFprobe. Install FFmpeg in Settings > Dependencies (then restart GoDownloader), or install FFmpeg with FFprobe in the same folder yourself, restart, and check Settings > Dependencies.)"
+
+// signInMarkers are lower-case yt-dlp messages for sites that refuse anonymous access (YouTube's bot check, Vimeo,
+// Reddit and others that require a logged-in account).
+var signInMarkers = []string{
+	"sign in to confirm",
+	"not a bot",
+	"only works when logged-in",
+	"account authentication is required",
+	"login required",
+	"requires authentication",
+	"use --cookies-from-browser or --cookies",
+}
+
+// signInHint is appended to yt-dlp failures where the site requires a signed-in account.
+const signInHint = " (This site requires you to be signed in. In Settings > Media Auth, choose a browser where you are signed in to this site, or upload a cookies file, and retry. If you already did, sign in again in that browser: the saved sign-in may have expired.)"
+
+// withSignInHint appends signInHint when the yt-dlp output shows the site refused anonymous access.
+func withSignInHint(output, msg string) string {
+	lower := strings.ToLower(output)
+	for _, marker := range signInMarkers {
+		if strings.Contains(lower, marker) {
+			return msg + signInHint
+		}
+	}
+	return msg
+}
+
+// withHints applies every applicable remedy hint to a yt-dlp failure message.
+func withHints(output, msg string) string {
+	return withSignInHint(output, withFFmpegHint(output, withJSRuntimeHint(output, msg)))
+}
 
 // withFFmpegHint appends ffmpegHint when output reports a missing FFmpeg or FFprobe.
 func withFFmpegHint(output, msg string) string {
@@ -361,7 +393,7 @@ func withJSRuntimeHint(output, msg string) string {
 }
 
 func cleanError(stderr string) string {
-	return withFFmpegHint(stderr, withJSRuntimeHint(stderr, cleanErrorLine(stderr)))
+	return withHints(stderr, cleanErrorLine(stderr))
 }
 
 func cleanErrorLine(stderr string) string {

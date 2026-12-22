@@ -160,7 +160,7 @@ func TestWithFFmpegHint(t *testing.T) {
 		"ERROR: ffmpeg not found. Please install or provide the path using --ffmpeg-location",
 	} {
 		got := withFFmpegHint(stderr, cleanErrorLine(stderr))
-		if !strings.Contains(got, "needs FFmpeg and FFprobe") || !strings.Contains(got, "Settings → Dependencies") {
+		if !strings.Contains(got, "needs FFmpeg and FFprobe") || !strings.Contains(got, "Settings > Dependencies") {
 			t.Errorf("no FFmpeg guidance for %q: %q", stderr, got)
 		}
 	}

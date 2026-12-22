@@ -204,8 +204,8 @@ export function YtdlpToolPanel() {
       )}
       <p className="text-[11px] leading-relaxed text-muted-foreground">
         Downloads come only from the official yt-dlp GitHub releases and are installed only after the signed checksum
-        verifies. Some sites (such as YouTube) may also need a JavaScript runtime like Deno, which GoDownloader does not
-        install.
+        verifies. Some sites (such as YouTube) also need a JavaScript runtime (Deno) and FFmpeg, which you can install
+        below under Media tools.
       </p>
     </div>
   );

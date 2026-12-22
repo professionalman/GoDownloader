@@ -44,3 +44,23 @@ func TestJSRuntimeHint(t *testing.T) {
 		t.Errorf("unrelated error altered: %q", msg)
 	}
 }
+
+func TestSignInHint(t *testing.T) {
+	blocked := []string{
+		"ERROR: [youtube] abc: Sign in to confirm you're not a bot. Use --cookies-from-browser or --cookies for the authentication.",
+		"ERROR: [vimeo] 1: The web client only works when logged-in. Use --cookies, --cookies-from-browser, --username and --password",
+		"ERROR: [Reddit] x: Account authentication is required. Use --cookies-from-browser or --cookies for the authentication.",
+	}
+	for _, stderr := range blocked {
+		msg := cleanError(stderr)
+		if !strings.Contains(msg, "Settings > Media Auth") || strings.Count(msg, "signed in to this site") != 1 {
+			t.Errorf("expected one sign-in hint for %q, got %q", stderr, msg)
+		}
+	}
+	if msg := cleanError("ERROR: unable to download video data: HTTP Error 403: Forbidden"); strings.Contains(msg, "Media Auth") {
+		t.Errorf("plain 403 got a sign-in hint: %q", msg)
+	}
+	if msg := cleanError("ERROR: ffmpeg is not installed"); !strings.Contains(msg, "Install FFmpeg in Settings > Dependencies") {
+		t.Errorf("ffmpeg hint not updated: %q", msg)
+	}
+}
