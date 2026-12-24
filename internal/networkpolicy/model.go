@@ -55,6 +55,12 @@ type DirectConnectionPolicy struct {
 	MinSplitSizeBytes       int64 `json:"minSplitSizeBytes"`
 }
 
+// DefaultDirectConnections is the connection policy of a download when nothing else is configured: up to four connections
+// to a server. The built-in engine uses them only for files that are large enough to gain from it.
+func DefaultDirectConnections() DirectConnectionPolicy {
+	return DirectConnectionPolicy{Split: 5, MaxConnectionsPerServer: 4, MinSplitSizeBytes: 20 << 20}
+}
+
 type JobNetworkPolicy struct {
 	DownloadLimitBytesPerSecond int64                   `json:"downloadLimitBytesPerSecond"`
 	UploadLimitBytesPerSecond   int64                   `json:"uploadLimitBytesPerSecond,omitempty"`

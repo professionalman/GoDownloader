@@ -31,6 +31,11 @@ type dummySettingsRepo struct{}
 func (d *dummySettingsRepo) Get(ctx context.Context, key string) (string, error) { return "", nil }
 func (d *dummySettingsRepo) Set(ctx context.Context, key, value string) error    { return nil }
 
+// plentyOfSpace makes the tests independent of how full the drive of this PC is.
+type plentyOfSpace struct{}
+
+func (plentyOfSpace) FreeBytes(string) (int64, error) { return 100 << 30, nil }
+
 func setupStorageTestEnv(t *testing.T) (*Manager, *fakeJobRepository, *fakeQueueRepo, *storage.StorageService, string, string) {
 	t.Helper()
 	tmpDir := t.TempDir()
@@ -45,8 +50,7 @@ func setupStorageTestEnv(t *testing.T) (*Manager, *fakeJobRepository, *fakeQueue
 	settingsRepo := &dummySettingsRepo{}
 
 	settingsSvc := settings.NewSettingsService(settingsRepo, downloadDir, dataDir)
-	freeSpace := storage.NewOSFreeSpaceProvider()
-	storageSvc := storage.NewStorageService(catRepo, settingsSvc, freeSpace, downloadDir, dataDir)
+	storageSvc := storage.NewStorageService(catRepo, settingsSvc, plentyOfSpace{}, downloadDir, dataDir)
 
 	bus := newFakeEventBus()
 	reg := &fakeEngineRegistry{engines: make(map[string]IEngine)}

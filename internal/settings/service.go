@@ -195,11 +195,9 @@ func (s *SettingsService) GetEffectiveQBitCredentials(ctx context.Context, fallb
 
 func defaultPowerSettings() (networkpolicy.NetworkSettings, networkpolicy.TorrentSettings) {
 	return networkpolicy.NetworkSettings{
-			Proxy:       networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeDisabled},
-			HTTPHeaders: []networkpolicy.HTTPHeader{},
-			DirectConnections: networkpolicy.DirectConnectionPolicy{
-				Split: 5, MaxConnectionsPerServer: 1, MinSplitSizeBytes: 20 << 20,
-			},
+			Proxy:             networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeDisabled},
+			HTTPHeaders:       []networkpolicy.HTTPHeader{},
+			DirectConnections: networkpolicy.DefaultDirectConnections(),
 		}, networkpolicy.TorrentSettings{
 			SeedingPolicy: networkpolicy.SeedingPolicy{Mode: networkpolicy.SeedingModeNone},
 		}
@@ -223,7 +221,7 @@ func (s *SettingsService) getPowerSettings(ctx context.Context) (networkpolicy.N
 		nw.Proxy.Mode = networkpolicy.ProxyModeDisabled
 	}
 	if nw.DirectConnections.Split == 0 {
-		nw.DirectConnections = networkpolicy.DirectConnectionPolicy{Split: 5, MaxConnectionsPerServer: 1, MinSplitSizeBytes: 20 << 20}
+		nw.DirectConnections = networkpolicy.DefaultDirectConnections()
 	}
 	if torrent.SeedingPolicy.Mode == "" {
 		torrent.SeedingPolicy.Mode = networkpolicy.SeedingModeNone

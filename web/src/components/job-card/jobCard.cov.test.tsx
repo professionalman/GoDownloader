@@ -7,6 +7,7 @@ import { JobCard } from './JobCard';
 import { JobCardHeader, JobCardMeta } from './JobCardHeader';
 import { JobPrimaryAction } from './JobPrimaryAction';
 import { JobActionsMenu } from './JobActionsMenu';
+import { JobProgress } from './JobProgress';
 import { JobSeedingStatus } from './JobSeedingStatus';
 
 vi.mock('../../api', async () => {
@@ -301,6 +302,19 @@ describe('JobCardHeader and JobCardMeta', () => {
     render(<JobCardMeta job={makeJob({ name: '', source: 'https://host.example/x', priority: 'high' })} />);
     expect(screen.getByTitle('https://host.example/x')).toHaveTextContent('Untitled');
     expect(screen.getByText('High')).toBeInTheDocument();
+  });
+});
+
+describe('JobProgress', () => {
+  it('says why an active download is waiting, and nothing once it goes on', () => {
+    const reason = 'No network connection. GoDownloader continues as soon as it is back.';
+    const { rerender } = render(<JobProgress job={makeJob({ error: reason })} />);
+    expect(screen.getByRole('status')).toHaveTextContent(reason);
+    rerender(<JobProgress job={makeJob()} />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    rerender(<JobProgress job={makeJob({ status: 'failed', error: 'boom' })} />);
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('boom');
   });
 });
 

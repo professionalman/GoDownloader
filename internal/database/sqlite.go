@@ -36,7 +36,9 @@ func New(dbPath string) (*DB, error) {
 		}
 	}
 
-	conn, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000")
+	// FULL: what was stored survives a power cut. Downloads and finished files rely on the order of what is stored here
+	// and what is written to their files.
+	conn, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000&_synchronous=FULL")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database: %w", err)
 	}

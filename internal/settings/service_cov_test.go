@@ -339,7 +339,7 @@ func TestCov_PowerSettingsPersistedDefaultsFilled(t *testing.T) {
 				t.Fatal(err)
 			}
 			if st.Network.Proxy.Mode != networkpolicy.ProxyModeDisabled ||
-				st.Network.DirectConnections != (networkpolicy.DirectConnectionPolicy{Split: 5, MaxConnectionsPerServer: 1, MinSplitSizeBytes: 20 << 20}) ||
+				st.Network.DirectConnections != (networkpolicy.DirectConnectionPolicy{Split: 5, MaxConnectionsPerServer: 4, MinSplitSizeBytes: 20 << 20}) ||
 				st.Torrent.SeedingPolicy.Mode != networkpolicy.SeedingModeNone {
 				t.Errorf("defaults not filled: %+v %+v", st.Network, st.Torrent)
 			}

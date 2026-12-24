@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -70,6 +71,8 @@ type fileServer struct {
 	requests    []http.Header
 	// fakeRanges advertises Accept-Ranges but answers every range request with the whole file (200).
 	fakeRanges bool
+	// hold, while not 0, ends every answer after this many bytes and waits for the client to go away.
+	hold int64
 	// slow writes the body in 32 KiB pieces with a short pause, so a test can pause mid-transfer.
 	slow bool
 }
@@ -77,6 +80,12 @@ type fileServer struct {
 func (fs *fileServer) setContent(b []byte, etag string) {
 	fs.mu.Lock()
 	fs.content, fs.etag = b, etag
+	fs.mu.Unlock()
+}
+
+func (fs *fileServer) setHold(n int64) {
+	fs.mu.Lock()
+	fs.hold = n
 	fs.mu.Unlock()
 }
 
@@ -91,6 +100,9 @@ func (fs *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fs.requests = append(fs.requests, r.Header.Clone())
 	content, etag, status := fs.content, fs.etag, fs.status
 	blockAfter, abortAfter := fs.blockAfter, fs.abortAfter
+	if fs.hold > 0 {
+		blockAfter = fs.hold
+	}
 	fs.blockAfter, fs.abortAfter = 0, 0
 	fs.mu.Unlock()
 
@@ -104,7 +116,9 @@ func (fs *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("ETag", etag)
 	start, end := int64(0), int64(len(content))-1
 	code := http.StatusOK
-	if !fs.noRanges {
+	if fs.noRanges {
+		w.Header().Set("Accept-Ranges", "none")
+	} else {
 		w.Header().Set("Accept-Ranges", "bytes")
 		if rg := r.Header.Get("Range"); rg != "" && !fs.fakeRanges {
 			ifRange := r.Header.Get("If-Range")
@@ -376,8 +390,8 @@ func TestDroppedConnectionIsRetriedWithRange(t *testing.T) {
 func TestHTTPErrorsFailWithReadableMessage(t *testing.T) {
 	for code, want := range map[int]string{
 		404: "The file was not found on the server (404).",
-		403: "The server refused access to the file (403).",
-		401: "The server requires authorization (401).",
+		403: "The server refused access to the file (403). The link may have expired or may need a sign-in.",
+		401: "The server asks for a sign-in (401). Open the link in your browser and copy a fresh download link, or add the user name and password to the link.",
 		503: "The server reported an error (503).",
 	} {
 		fs := &fileServer{status: code}
@@ -459,6 +473,10 @@ func TestCancelStopsAndForgetsTransfer(t *testing.T) {
 	if e.get(j.ID) != nil {
 		t.Fatal("cancelled transfer still tracked")
 	}
+	// The monitor may still ask with the state it read before the job was cancelled.
+	if s, err := e.Status(context.Background(), j); err == nil || e.get(j.ID) != nil {
+		t.Fatalf("the cancelled download started again: %+v", s)
+	}
 	j.Status = job.StatusCancelled
 	if s, _ := e.Status(context.Background(), j); s.Status != job.StatusCancelled {
 		t.Fatalf("%+v", s)
@@ -517,6 +535,66 @@ func TestSensitiveHeaderNotForwardedToOtherHost(t *testing.T) {
 	}
 	if got.Get("X-Api-Key") != "" || got.Get("X-Plain") != "p" {
 		t.Fatalf("redirected request headers %v", got)
+	}
+}
+
+// What the user entered for a server goes only to that server, reached at least as safely as before.
+func TestSameServer(t *testing.T) {
+	for _, c := range []struct {
+		from, to string
+		want     bool
+	}{
+		{"https://h/a", "https://H/b", true},
+		{"https://h/a", "https://h:443/b", true},
+		{"http://h/a", "https://h/b", true},
+		{"https://h/a", "http://h/b", false},
+		{"https://h/a", "https://h:8443/b", false},
+		{"http://h:8080/a", "https://h/b", false},
+		{"https://h/a", "https://x.h/b", false},
+	} {
+		from, _ := url.Parse(c.from)
+		to, _ := url.Parse(c.to)
+		if got := sameServer(from, to); got != c.want {
+			t.Errorf("%s to %s: %v", c.from, c.to, got)
+		}
+	}
+}
+
+func TestSignInAfterARedirect(t *testing.T) {
+	content := randomBytes(t, 3<<20)
+	var other *httptest.Server
+	var leaked atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Header.Get("Authorization") == "":
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/start":
+			http.Redirect(w, r, "http://"+r.Host+"/dir/f.bin", http.StatusFound) // a full address on the same server
+		case r.URL.Path == "/away":
+			http.Redirect(w, r, other.URL+"/f.bin", http.StatusFound)
+		default:
+			serve(w, r, content, 0)
+		}
+	}))
+	defer srv.Close()
+	other = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // same host name, other port
+		if r.Header.Get("Authorization")+r.Header.Get("Cookie") != "" {
+			leaked.Store(true)
+		}
+		serve(w, r, content, 0)
+	}))
+	defer other.Close()
+
+	e, _ := testEngine()
+	link := strings.Replace(srv.URL, "http://", "http://alice:s3cret@", 1)
+	mustComplete(t, download(t, e, multiJob("job_same", link+"/start", 3), t.TempDir()), content)
+
+	j := multiJob("job_away", srv.URL+"/away", 3)
+	j.NetworkPolicy.HTTPHeaders = []networkpolicy.HTTPHeader{{Name: "Authorization", Sensitive: true}, {Name: "Cookie", Value: "id=1"}}
+	j.SetRuntimeNetworkPolicy(&networkpolicy.RuntimePolicy{Policy: j.NetworkPolicy, HeaderValues: map[string]string{"authorization": "Bearer secret"}})
+	mustComplete(t, download(t, e, j, t.TempDir()), content)
+	if leaked.Load() {
+		t.Fatal("the secret headers went to another server")
 	}
 }
 

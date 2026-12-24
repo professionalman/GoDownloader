@@ -317,7 +317,7 @@ All settings are optional. Defaults work out of the box for a typical local setu
 | `DEFAULT_CONNECT_TIMEOUT_SECONDS` | `0` | Connection timeout (0 = engine default) |
 | `DEFAULT_REQUEST_TIMEOUT_SECONDS` | `0` | Request timeout (0 = engine default) |
 | `DEFAULT_ARIA2_SPLIT` | `5` | aria2 split count (1–16) |
-| `DEFAULT_ARIA2_MAX_CONNECTIONS_PER_SERVER` | `1` | aria2 connections per server (1–16) |
+| `DEFAULT_ARIA2_MAX_CONNECTIONS_PER_SERVER` | `4` | Connections per server for direct downloads (1–16) |
 | `DEFAULT_ARIA2_MIN_SPLIT_SIZE_BYTES` | `20971520` | aria2 minimum split size (1 MiB–1 GiB) |
 | `DEFAULT_SEEDING_MODE` | `none` | Seeding policy: `none`, `unlimited`, `ratio`, `duration`, `ratio_or_duration` |
 | `DEFAULT_SEED_RATIO` | — | Ratio threshold for ratio-based modes |

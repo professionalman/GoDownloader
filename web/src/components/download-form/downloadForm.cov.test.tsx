@@ -303,7 +303,7 @@ describe('downloadPolicy edge cases', () => {
       timeoutPolicy: { connectTimeoutSeconds: 0, requestTimeoutSeconds: 9 },
     });
     expect(buildNetworkPolicy({ minSplitMiB: '2' })).toEqual({
-      directConnections: { split: 5, maxConnectionsPerServer: 1, minSplitSizeBytes: 2 * 1024 * 1024 },
+      directConnections: { split: 5, maxConnectionsPerServer: 4, minSplitSizeBytes: 2 * 1024 * 1024 },
     });
     expect(buildNetworkPolicy({ maxConnectionsPerServer: '3' })).toEqual({
       directConnections: { split: 5, maxConnectionsPerServer: 3, minSplitSizeBytes: 20 * 1024 * 1024 },

@@ -5,6 +5,9 @@ import type {
 
 export type DestinationMode = 'default' | 'category' | 'custom';
 
+/** Connection settings used when nothing else is chosen. Same values as networkpolicy.DefaultDirectConnections in Go. */
+export const DEFAULT_CONNECTIONS = { split: 5, maxConnectionsPerServer: 4, minSplitMiB: 20 };
+
 export function resolveDestination(
   mode: DestinationMode,
   categoryId?: string,
@@ -154,9 +157,9 @@ export function buildNetworkPolicy(
       (inputs.minSplitMiB !== undefined && inputs.minSplitMiB !== ''))
   ) {
     policy.directConnections = {
-      split: Number(inputs.split || 5),
-      maxConnectionsPerServer: Number(inputs.maxConnectionsPerServer || 1),
-      minSplitSizeBytes: Number(inputs.minSplitMiB || 20) * MIB,
+      split: Number(inputs.split || DEFAULT_CONNECTIONS.split),
+      maxConnectionsPerServer: Number(inputs.maxConnectionsPerServer || DEFAULT_CONNECTIONS.maxConnectionsPerServer),
+      minSplitSizeBytes: Number(inputs.minSplitMiB || DEFAULT_CONNECTIONS.minSplitMiB) * MIB,
     };
   }
 

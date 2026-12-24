@@ -1,11 +1,11 @@
 // Package nativehttp is GoDownloader's built-in HTTP(S) download engine.
 //
-// HTTP-1 (experimental core): one connection per download, written positionally into a staging file
-// ("<name>.part") inside the Job's own work directory, with a durable checkpoint (remote identity and verified
-// bytes) in SQLite. A checkpoint only ever records bytes that were flushed to disk first, so a resume never trusts
-// unsaved data. Resume asks for the remaining range with If-Range and accepts it only when the server proves it is
-// the same file; otherwise the download restarts from the beginning. The finished file is renamed from .part and
-// handed to GoDownloader's journaled finalization, exactly like aria2 output.
+// A download is written positionally into a staging file ("<name>.part") inside the Job's own work directory, over one
+// connection or several (segments.go), with a durable checkpoint (remote identity and verified bytes) in SQLite. A
+// checkpoint only ever records bytes that were flushed to disk first, so a resume never trusts unsaved data. Resume
+// asks for the remaining range with If-Range and accepts it only when the server proves it is the same file; otherwise
+// the download restarts from the beginning. The finished file is renamed from .part and handed to GoDownloader's
+// journaled finalization, exactly like aria2 output.
 package nativehttp
 
 import (
@@ -36,6 +36,7 @@ var (
 	_ job.IDownloadLimitController       = (*Engine)(nil)
 	_ job.IGlobalDownloadLimitController = (*Engine)(nil)
 	_ job.IShutdownableEngine            = (*Engine)(nil)
+	_ job.ICleanupableEngine             = (*Engine)(nil)
 )
 
 // Engine runs native HTTP transfers. It is safe for concurrent use.
@@ -45,12 +46,17 @@ type Engine struct {
 
 	mu        sync.Mutex
 	transfers map[string]*transfer
+	cancelled map[string]bool // Jobs cancelled since they were last started: Status must not re-attach them
+
+	conns *connBudget
 
 	checkpointInterval time.Duration
-	checkpointBytes    int64
 	defaultRetryWait   time.Duration
 	defaultMaxAttempts int
+	refusalWait        time.Duration // first pause of an extra connection the server refused
+	outageLimit        time.Duration // how long a download that holds data tries to reach its server again
 	stopTimeout        time.Duration
+	offline            func() bool // reports whether this PC has no network at the moment
 	// freeBytes reports the free space of the volume holding a path (nil: not checked).
 	freeBytes func(path string) (int64, error)
 }
@@ -61,11 +67,15 @@ func New(store CheckpointStore) *Engine {
 		store:              store,
 		global:             newLimiter(0),
 		transfers:          make(map[string]*transfer),
+		cancelled:          make(map[string]bool),
+		conns:              newConnBudget(),
 		checkpointInterval: time.Second,
-		checkpointBytes:    8 << 20,
 		defaultRetryWait:   5 * time.Second,
 		defaultMaxAttempts: 5,
+		refusalWait:        30 * time.Second,
+		outageLimit:        30 * time.Minute,
 		stopTimeout:        30 * time.Second,
+		offline:            pcOffline,
 		freeBytes:          storage.NewOSFreeSpaceProvider().FreeBytes,
 	}
 }
@@ -80,7 +90,7 @@ func (e *Engine) ensureSpace(dir string, need int64) error {
 	if err != nil || free >= need {
 		return nil
 	}
-	return permanent(fmt.Sprintf("Not enough disk space is available (needs %s more, %s free).", humanBytes(need), humanBytes(free)), nil)
+	return &transferError{Msg: fmt.Sprintf("Not enough disk space is available (needs %s more, %s free).", humanBytes(need), humanBytes(free)), Local: true}
 }
 
 func humanBytes(n int64) string {
@@ -119,15 +129,40 @@ func (e *Engine) Start(_ context.Context, j *job.Job, dir string) (string, error
 	if _, err := newRequestSettings(t.runtime); err != nil {
 		return "", fmt.Errorf("invalid network settings: %w", err)
 	}
+	if err := e.waitUntilStopped(j.ID); err != nil {
+		return "", err
+	}
 	e.mu.Lock()
 	if cur := e.transfers[j.ID]; cur != nil && cur.running() {
 		e.mu.Unlock()
 		return j.ID, nil
 	}
+	delete(e.cancelled, j.ID)
 	e.transfers[j.ID] = t
 	e.mu.Unlock()
 	e.launch(t)
 	return j.ID, nil
+}
+
+// waitUntilStopped waits for a transfer that was paused but had not ended when Pause gave up waiting. Otherwise it would
+// count as running, and starting it again would do nothing.
+func (e *Engine) waitUntilStopped(id string) error {
+	t := e.get(id)
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	finished, paused := t.finished, t.state == job.StatusPaused
+	t.mu.Unlock()
+	if !paused || finished == nil {
+		return nil
+	}
+	select {
+	case <-finished:
+		return nil
+	case <-time.After(e.stopTimeout):
+		return errors.New("The download is still being stopped. Try again in a moment.")
+	}
 }
 
 // Pause stops the transfer; its checkpoint and staging file are kept for Resume.
@@ -140,11 +175,27 @@ func (e *Engine) Pause(_ context.Context, j *job.Job) error {
 
 // Resume continues a paused (or, after a restart, unknown) transfer from its checkpoint.
 func (e *Engine) Resume(_ context.Context, j *job.Job) error {
+	_, err := e.resume(j, false)
+	return err
+}
+
+// resume returns the transfer that is running afterwards. With reattach (a status question about a transfer the engine
+// does not know) an existing transfer stays as it is, and a cancelled one is not started again.
+func (e *Engine) resume(j *job.Job, reattach bool) (*transfer, error) {
+	if !reattach {
+		if err := e.waitUntilStopped(j.ID); err != nil {
+			return nil, err
+		}
+	}
 	e.mu.Lock()
-	t := e.transfers[j.ID]
-	if t != nil && t.running() {
+	if reattach && e.cancelled[j.ID] {
 		e.mu.Unlock()
-		return nil
+		return nil, fmt.Errorf("job %s was cancelled", j.ID)
+	}
+	t := e.transfers[j.ID]
+	if t != nil && (reattach || t.running()) {
+		e.mu.Unlock()
+		return t, nil
 	}
 	dir := j.WorkDir
 	var previous *networkpolicy.RuntimePolicy
@@ -154,7 +205,7 @@ func (e *Engine) Resume(_ context.Context, j *job.Job) error {
 	}
 	if dir == "" {
 		e.mu.Unlock()
-		return fmt.Errorf("no download directory recorded for job %s", j.ID)
+		return nil, fmt.Errorf("no download directory recorded for job %s", j.ID)
 	}
 	t = newTransfer(j, dir)
 	if j.RuntimeNetworkPolicy() == nil && previous != nil {
@@ -163,22 +214,40 @@ func (e *Engine) Resume(_ context.Context, j *job.Job) error {
 		t.runtime = previous
 		t.limit.setRate(previous.Policy.DownloadLimitBytesPerSecond)
 	}
+	delete(e.cancelled, j.ID)
 	e.transfers[j.ID] = t
 	e.mu.Unlock()
 	e.launch(t)
-	return nil
+	return t, nil
 }
 
 // Cancel stops the transfer for good. The Job's work directory (staging file) is removed by the Job manager.
 func (e *Engine) Cancel(_ context.Context, j *job.Job) error {
 	e.mu.Lock()
 	t := e.transfers[j.ID]
-	delete(e.transfers, j.ID)
+	e.cancelled[j.ID] = true
 	e.mu.Unlock()
-	if t != nil {
-		e.stop(t, job.StatusCancelled)
+	if t == nil {
+		return nil
 	}
+	// Until it has stopped, Status goes on reporting the transfer; afterwards it must not start it again.
+	e.stop(t, job.StatusDownloading)
+	e.mu.Lock()
+	if e.transfers[j.ID] == t {
+		delete(e.transfers, j.ID)
+	}
+	e.mu.Unlock()
 	return nil
+}
+
+// Cleanup forgets the transfer of a Job that has ended, and with it the passwords of its network policy. Retry starts
+// from the checkpoint.
+func (e *Engine) Cleanup(jobID string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if t := e.transfers[jobID]; t != nil && !t.running() {
+		delete(e.transfers, jobID)
+	}
 }
 
 // Status reports the transfer of j. After an application restart no transfer is in memory: a Job that was
@@ -192,11 +261,12 @@ func (e *Engine) Status(ctx context.Context, j *job.Job) (*job.EngineStatus, err
 		if j.WorkDir == "" {
 			return nil, fmt.Errorf("built-in HTTP transfer for job %s cannot be resumed: no download directory recorded", j.ID)
 		}
-		if err := e.Resume(ctx, j); err != nil {
+		t, err := e.resume(j, true)
+		if err != nil {
 			return nil, err
 		}
 		log.Printf("native_http: re-attached job %s from its checkpoint", j.ID)
-		return e.get(j.ID).status(), nil
+		return t.status(), nil
 	case job.StatusPaused:
 		st := &job.EngineStatus{Status: job.StatusPaused, TotalBytes: j.TotalBytes, CompletedBytes: j.CompletedBytes}
 		if cp, _, err := e.store.GetHTTPCheckpoint(ctx, j.ID); err == nil && cp != nil {
@@ -213,12 +283,12 @@ func (e *Engine) Status(ctx context.Context, j *job.Job) (*job.EngineStatus, err
 	return nil, fmt.Errorf("no built-in HTTP transfer is running for job %s", j.ID)
 }
 
+// SetDownloadLimit changes the limit of a running or paused transfer. A Job without one (paused before the last
+// application start) needs nothing here: its limit is part of the policy it is resumed with.
 func (e *Engine) SetDownloadLimit(_ context.Context, j *job.Job, bytesPerSecond int64) error {
-	t := e.get(j.ID)
-	if t == nil {
-		return fmt.Errorf("no built-in HTTP transfer for job %s", j.ID)
+	if t := e.get(j.ID); t != nil {
+		t.limit.setRate(bytesPerSecond)
 	}
-	t.limit.setRate(bytesPerSecond)
 	return nil
 }
 
@@ -272,7 +342,7 @@ func (e *Engine) launch(t *transfer) {
 	finished := make(chan struct{})
 	t.mu.Lock()
 	t.state = job.StatusDownloading
-	t.errMsg = ""
+	t.errMsg, t.notice = "", ""
 	t.cancel = cancel
 	t.finished = finished
 	t.mu.Unlock()

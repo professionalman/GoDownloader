@@ -54,13 +54,13 @@ func (l *limiter) chunk(max int) int {
 	return c
 }
 
-// wait blocks until n bytes may be transferred or ctx ends.
-func (l *limiter) wait(ctx context.Context, n int) error {
+// wait blocks until n bytes may be transferred or ctx ends. waited reports whether the limit held the caller back.
+func (l *limiter) wait(ctx context.Context, n int) (waited bool, err error) {
 	for {
 		l.mu.Lock()
 		if l.rate <= 0 {
 			l.mu.Unlock()
-			return nil
+			return waited, nil
 		}
 		now := time.Now()
 		l.tokens += now.Sub(l.last).Seconds() * float64(l.rate)
@@ -75,8 +75,9 @@ func (l *limiter) wait(ctx context.Context, n int) error {
 		if l.tokens >= need {
 			l.tokens -= float64(n)
 			l.mu.Unlock()
-			return nil
+			return waited, nil
 		}
+		waited = true
 		sleep := time.Duration((need - l.tokens) / float64(l.rate) * float64(time.Second))
 		l.mu.Unlock()
 		if sleep > 100*time.Millisecond {
@@ -89,7 +90,7 @@ func (l *limiter) wait(ctx context.Context, n int) error {
 		select {
 		case <-ctx.Done():
 			t.Stop()
-			return ctx.Err()
+			return waited, ctx.Err()
 		case <-t.C:
 		}
 	}

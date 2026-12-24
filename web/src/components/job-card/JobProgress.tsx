@@ -115,6 +115,11 @@ export function JobProgress({ job }: JobProgressProps) {
         </div>
       )}
 
+      {/* An active download that has to wait (no network, engine unreachable) carries the reason in job.error. */}
+      {isDownloading && job.error && (
+        <p className="mt-1 text-xs text-warning" role="status">{job.error}</p>
+      )}
+
       {isCompleted && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span className="num font-medium text-foreground">{getCompletedDisplaySize(job)}</span>

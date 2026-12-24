@@ -19,7 +19,9 @@ type EngineStatus struct {
 
 	Progress float64
 
-	Error              string
+	Error string
+	// Notice says why an active download is not progressing (for example while the network is gone).
+	Notice             string
 	FileName           string
 	OutputPath         string
 	UploadSpeed        int64

@@ -23,6 +23,19 @@ const (
 	unknownLength = -1
 	readBuffer    = 256 << 10
 	maxRestarts   = 3
+	// maxAttemptShare is how much of the outage limit one attempt can use up: the PC may have slept during it.
+	maxAttemptShare = 2 * time.Minute
+	// maxRetryWait is the longest pause between two attempts of the same download.
+	maxRetryWait = time.Minute
+	// networkPoll is how often a download without any network looks whether there is one again.
+	networkPoll = 2 * time.Second
+	// silentAfter is how long the last measured speed is shown when no more data arrives.
+	silentAfter = 3 * time.Second
+
+	offlineNotice      = "No network connection. GoDownloader continues as soon as it is back."
+	reconnectingNotice = "The connection was lost. GoDownloader reconnects automatically."
+	retryingNotice     = " GoDownloader tries again automatically."
+	keptNotice         = " The part already downloaded is kept."
 )
 
 // transfer is the in-memory state of one Job's download.
@@ -36,6 +49,7 @@ type transfer struct {
 	mu         sync.Mutex
 	state      job.JobStatus
 	errMsg     string
+	notice     string // why a running download is waiting ("" = it is not)
 	total      int64
 	done       int64
 	speed      int64
@@ -50,6 +64,11 @@ type transfer struct {
 	// rangesIgnored is set when the server advertised ranges but answered a range request with the whole file:
 	// this transfer then uses one connection only.
 	rangesIgnored atomic.Bool
+
+	// Used by the goroutine that runs the transfer only.
+	received    bool // some data arrived, now or before the application was restarted
+	viaSource   bool // the next request goes to the original link
+	startedOver bool // the server answered an attempt to continue with the whole file
 }
 
 func newTransfer(j *job.Job, dir string) *transfer {
@@ -71,6 +90,10 @@ func newTransfer(j *job.Job, dir string) *transfer {
 func (t *transfer) running() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.runningLocked()
+}
+
+func (t *transfer) runningLocked() bool {
 	if t.finished == nil {
 		return false
 	}
@@ -85,10 +108,14 @@ func (t *transfer) running() bool {
 func (t *transfer) status() *job.EngineStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	speed := t.speed
+	if time.Since(t.sampleAt) > silentAfter {
+		speed = 0
+	}
 	st := &job.EngineStatus{
 		Status:              t.state,
 		CompletedBytes:      t.done,
-		SpeedBytesPerSecond: t.speed,
+		SpeedBytesPerSecond: speed,
 		Error:               t.errMsg,
 		FileName:            t.fileName,
 	}
@@ -99,14 +126,21 @@ func (t *transfer) status() *job.EngineStatus {
 		} else if t.state == job.StatusCompleted {
 			st.Progress = 100
 		}
-		if t.speed > 0 && t.total > t.done {
-			st.ETASeconds = (t.total - t.done) / t.speed
+		if speed > 0 && t.total > t.done {
+			st.ETASeconds = (t.total - t.done) / speed
 		}
+	}
+	if t.state == job.StatusDownloading {
+		st.Notice = t.notice
 	}
 	if t.state == job.StatusCompleted {
 		st.OutputPath = t.outputPath
 		st.Progress = 100
 		st.SpeedBytesPerSecond = 0
+	}
+	if (t.state == job.StatusCompleted || t.state == job.StatusFailed) && t.runningLocked() {
+		// The outcome is reported only when the transfer has really ended, so that whoever sees it can start again.
+		st.Status, st.Error, st.OutputPath = job.StatusDownloading, "", ""
 	}
 	return st
 }
@@ -126,6 +160,14 @@ func (t *transfer) resetDone(n int64) {
 	t.mu.Unlock()
 }
 
+// waiting shows why nothing is being received at the moment.
+func (t *transfer) waiting(notice string) {
+	t.mu.Lock()
+	t.notice = notice
+	t.speed = 0
+	t.mu.Unlock()
+}
+
 // advanceDone records progress reported concurrently by several connections; it never moves backwards.
 func (t *transfer) advanceDone(n int64) {
 	t.mu.Lock()
@@ -133,6 +175,14 @@ func (t *transfer) advanceDone(n int64) {
 	if n >= t.done {
 		t.setDoneLocked(n, time.Now())
 	}
+}
+
+// rangeAddress is where a range is requested from: the address that sent the file, or "" for the original link.
+func (t *transfer) rangeAddress(cp *job.HTTPCheckpoint) string {
+	if t.viaSource {
+		return ""
+	}
+	return cp.EffectiveURL
 }
 
 func trimPart(stagingPath string) string {
@@ -159,14 +209,22 @@ func (t *transfer) setDoneLocked(n int64, now time.Time) {
 		}
 		t.sampleAt, t.sampleBytes = now, n
 	}
+	if n > t.done {
+		t.notice = "" // data arrives again
+	}
 	t.done = n
 }
 
-func (t *transfer) fail(err error) {
+// fail ends t with err. The user is told when Retry can continue where the download stopped.
+func (e *Engine) fail(t *transfer, err error) {
 	msg := err.Error()
 	var te *transferError
 	if errors.As(err, &te) {
 		msg = te.Msg
+	}
+	if cp, _, cpErr := e.store.GetHTTPCheckpoint(context.Background(), t.jobID); cpErr == nil && cp != nil &&
+		cp.VerifiedBytes > 0 && cp.RangeSupported && validatorFor(cp) != "" && !t.startedOver && !t.rangesIgnored.Load() {
+		msg += keptNotice
 	}
 	t.mu.Lock()
 	t.state = job.StatusFailed
@@ -184,103 +242,175 @@ func (t *transfer) complete(outputPath string, size int64) {
 	t.done = size
 	t.total = size
 	t.speed = 0
-	t.errMsg = ""
+	t.errMsg, t.notice = "", ""
 	t.mu.Unlock()
 	log.Printf("native_http: job %s completed (%d bytes)", t.jobID, size)
 }
 
+// attemptsAllowed is how often a download may fail in a row before it gives up.
+func (e *Engine) attemptsAllowed(t *transfer) int {
+	if n := t.runtime.Policy.RetryPolicy.MaxAttempts; n > 0 {
+		return n
+	}
+	return e.defaultMaxAttempts
+}
+
+// retryWait is the pause after a first failure. It doubles with every further failure in a row.
+func (e *Engine) retryWait(t *transfer) time.Duration {
+	if s := t.runtime.Policy.RetryPolicy.RetryWaitSeconds; s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	return e.defaultRetryWait
+}
+
+func doubled(wait time.Duration, times int) time.Duration {
+	return max(wait, min(wait<<min(times, 10), maxRetryWait))
+}
+
 // run drives attempts until the transfer completes, fails for good, or ctx ends (pause, cancel, shutdown).
+//
+// Three kinds of failure are told apart:
+//   - The server is the problem: the download gives up after a number of failures in a row.
+//   - The way to the server is the problem. Without any network the download waits until there is one, so that closing
+//     a laptop, restarting a router or signing in to Windows before the Wi-Fi does not fail it. A download that already
+//     received data also tries for outageLimit to reach a server that does not answer. A limit for the number of
+//     attempts that the user chose applies here too.
+//   - The server cannot continue a download, so every interruption throws the received bytes away. Those attempts are
+//     counted although data arrived, so that a bad connection does not download the same bytes over and over.
 func (e *Engine) run(ctx context.Context, t *transfer) {
 	settings, err := newRequestSettings(t.runtime)
 	if err != nil {
-		t.fail(permanent("The download's network settings are invalid.", err))
+		e.fail(t, permanent("The download's network settings are invalid.", err))
 		return
 	}
 	// Each transfer has its own client: release its kept-alive connections when the transfer ends (completed,
 	// failed, paused, cancelled) instead of leaving sockets open until the idle timeout.
 	defer settings.client.CloseIdleConnections()
-	policy := t.runtime.Policy.RetryPolicy
-	maxAttempts := policy.MaxAttempts
-	if maxAttempts <= 0 {
-		maxAttempts = e.defaultMaxAttempts
-	}
-	wait := e.defaultRetryWait
-	if policy.RetryWaitSeconds > 0 {
-		wait = time.Duration(policy.RetryWaitSeconds) * time.Second
-	}
+	maxAttempts, firstWait := e.attemptsAllowed(t), e.retryWait(t)
+	waitsForNetwork := t.runtime.Policy.RetryPolicy.MaxAttempts == 0
 
-	failures, restarts := 0, 0
+	failures, restarts, lost, outages := 0, 0, 0, 0
+	var unreachable time.Duration
 	for {
-		progressed, err := e.attempt(ctx, t, settings)
-		if err == nil {
+		began := time.Now()
+		got, kept, err := e.attempt(ctx, t, settings)
+		tried := min(time.Since(began), maxAttemptShare)
+		if err == nil || ctx.Err() != nil {
 			return
 		}
-		if ctx.Err() != nil {
-			return
+		if got {
+			t.received = true
+			t.viaSource = false
+			failures, outages, unreachable, tried = 0, 0, 0, 0 // a failure after progress is a fresh problem, not a repeat
+		}
+		if errors.Is(err, errMore) {
+			continue
 		}
 		if errors.Is(err, errRestart) {
 			restarts++
 			if restarts > maxRestarts {
-				t.fail(permanent("The server keeps changing the file, so the download cannot continue.", nil))
+				e.fail(t, permanent("The server keeps changing the file, so the download cannot continue.", nil))
 				return
 			}
 			log.Printf("native_http: job %s restarts from the beginning (the server no longer serves the same file)", t.jobID)
 			continue
 		}
+		if got {
+			if kept {
+				lost = 0
+			} else if lost++; lost >= maxAttempts {
+				e.fail(t, permanent("The connection keeps breaking, and this server does not allow a download to be continued.", err))
+				return
+			}
+		}
 		var te *transferError
-		if errors.As(err, &te) && !te.Retryable {
-			t.fail(err)
+		if !errors.As(err, &te) {
+			te = &transferError{Msg: err.Error(), Retryable: true}
+		}
+		var wait time.Duration
+		offline := te.Connectivity && te.Retryable && e.offline()
+		if waitsForNetwork && (offline || (te.Connectivity && t.received)) {
+			wait = doubled(firstWait, outages)
+			outages++
+			if offline {
+				t.waiting(offlineNotice)
+			} else {
+				if unreachable+tried >= e.outageLimit {
+					e.fail(t, err)
+					return
+				}
+				unreachable += tried + wait
+				t.waiting(reconnectingNotice)
+			}
+		} else {
+			failures++
+			t.viaSource = failures > 1 // the recorded address may be broken for good; the link may lead to another one
+			if te.RetryAfter > maxRetryAfter {
+				e.fail(t, permanent(waitUntil(time.Now().Add(te.RetryAfter), time.Now()), err))
+				return
+			}
+			if !te.Retryable || failures >= maxAttempts {
+				e.fail(t, err)
+				return
+			}
+			wait = max(doubled(firstWait, failures-1), te.RetryAfter)
+			t.waiting(te.Msg + retryingNotice)
+		}
+		log.Printf("native_http: job %s attempt failed (%v); next try in %s", t.jobID, err, wait)
+		back, ok := e.pause(ctx, wait, offline)
+		if !ok {
 			return
 		}
-		if progressed {
-			failures = 0 // a failure after progress is a fresh problem, not a repeat
-		}
-		failures++
-		if failures >= maxAttempts {
-			t.fail(err)
-			return
-		}
-		log.Printf("native_http: job %s attempt failed (%v); retrying in %s (%d/%d)", t.jobID, err, wait, failures, maxAttempts)
-		t.mu.Lock()
-		t.speed = 0
-		t.mu.Unlock()
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
+		if back {
+			outages = 0
 		}
 	}
 }
 
-// attempt makes one HTTP request and writes what it receives. It reports whether any new byte was written.
-func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (progressed bool, err error) {
+// pause waits before the next attempt; ok is false when ctx ended. For a PC that is offline it ends as soon as there is
+// a network again (back).
+func (e *Engine) pause(ctx context.Context, wait time.Duration, offline bool) (back, ok bool) {
+	for ; offline && wait > networkPoll; wait -= networkPoll {
+		if !sleep(ctx, networkPoll) {
+			return false, false
+		}
+		if !e.offline() {
+			return true, true
+		}
+	}
+	return false, sleep(ctx, wait)
+}
+
+// attempt runs the download until it completes or something goes wrong. got reports whether new data arrived, kept
+// whether the next attempt can continue after it.
+func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (got, kept bool, err error) {
 	cp, rows, cpErr := e.store.GetHTTPCheckpoint(ctx, t.jobID)
 	if cpErr != nil {
-		log.Printf("native_http: job %s checkpoint unreadable, starting from the beginning: %v", t.jobID, cpErr)
-		cp = nil
+		return false, false, retryable("The progress of the download could not be read.", cpErr)
 	}
 	if cp != nil && (cp.StagingPath == "" || !insideDir(cp.StagingPath, t.dir)) {
 		cp = nil // a checkpoint is only trusted for a staging file inside this Job's own directory
 	}
 
 	var offset int64
+	continued := "" // name of the file a part of which is already there
+	connections, minSplit := connectionsFor(t.runtime.Policy.DirectConnections)
 	if cp != nil {
-		if fi, statErr := os.Stat(cp.StagingPath); statErr == nil {
-			if cp.ContentLength >= 0 && cp.VerifiedBytes >= cp.ContentLength && fi.Size() >= cp.ContentLength && cp.ContentLength > 0 {
-				// Crash or stop between the final flush and the rename: the file is already complete.
-				return false, e.finish(t, cp)
-			}
-			multi := len(rows) > 1
-			if multi && cp.RangeSupported && validatorFor(cp) != "" && cp.ContentLength > 0 {
-				if segs := segmentsFromCheckpoint(rows, cp.ContentLength, fi.Size()); segs != nil {
-					return e.resumeSegments(ctx, t, s, cp, segs)
+		if done, err := e.finishDownloaded(t, cp); done || err != nil {
+			return false, false, err
+		}
+		if fi, statErr := os.Stat(cp.StagingPath); statErr == nil && cp.VerifiedBytes > 0 && cp.RangeSupported && validatorFor(cp) != "" {
+			t.received = true
+			if cp.ContentLength > 0 {
+				segs := segmentsFromCheckpoint(rows, cp.ContentLength, fi.Size())
+				if len(segs) > 1 || (len(segs) == 1 && connections > 1 && !t.rangesIgnored.Load()) {
+					got, err := e.resumeSegments(ctx, t, s, cp, segs, connections)
+					return got, true, err
 				}
 			}
 			// A multi-range checkpoint's verified bytes are spread over the file, never a prefix: resuming one
 			// stream from them would claim unwritten bytes. Only a single-range checkpoint resumes as one stream.
-			if !multi && cp.RangeSupported && validatorFor(cp) != "" {
+			if len(rows) < 2 {
 				offset = min(cp.VerifiedBytes, fi.Size())
 			}
 		}
@@ -288,51 +418,72 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 
 	var resp *http.Response
 	if offset > 0 {
-		resp, err = s.doGet(ctx, t.source, cp.EffectiveURL, fmt.Sprintf("bytes=%d-", offset), validatorFor(cp))
+		continued = trimPart(cp.StagingPath)
+		t.setIdentity(cp.ContentLength, continued) // shown while the server cannot be reached
+		t.resetDone(offset)
+		resp, err = s.doGet(ctx, t.source, t.rangeAddress(cp), fmt.Sprintf("bytes=%d-", offset), validatorFor(cp))
 	} else {
 		resp, err = s.doGet(ctx, t.source, "", "", "")
 	}
 	if err != nil {
 		if ctx.Err() != nil {
-			return false, ctx.Err()
+			return false, false, ctx.Err()
 		}
-		return false, networkError(err)
+		return false, false, networkError(err)
 	}
 	defer resp.Body.Close()
 
 	total := int64(unknownLength)
+	until := int64(unknownLength) // offset up to which this response carries the file
 	resuming := false
 	switch {
 	case offset > 0 && resp.StatusCode == http.StatusPartialContent:
-		start, size, ok := parseContentRange(resp.Header.Get("Content-Range"))
-		etag := resp.Header.Get("ETag")
-		if !ok || start != offset || (cp.ContentLength >= 0 && size != cp.ContentLength) || (etag != "" && cp.ETag != "" && etag != cp.ETag) {
+		start, end, size, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		if !ok || start != offset || (cp.ContentLength >= 0 && size >= 0 && size != cp.ContentLength) || otherVersionPart(cp, resp) {
 			e.resetCheckpoint(ctx, cp)
-			return false, errRestart
+			return false, false, errRestart
 		}
-		total, resuming = cp.ContentLength, true
+		cp.ContentLength = max(cp.ContentLength, size)
+		total, until, resuming = cp.ContentLength, end+1, true
+		follow(cp, resp) // an expired address was replaced through the original link
 	case offset > 0 && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable:
+		if size, ok := strings.CutPrefix(resp.Header.Get("Content-Range"), "bytes */"); cp.ContentLength < 0 && (!ok || size == strconv.FormatInt(offset, 10)) {
+			// The length was never announced, and there is nothing after what is already here.
+			cp.ContentLength = offset
+			t.setIdentity(offset, continued)
+			e.saveCheckpoint(ctx, cp)
+			return false, true, e.finish(t, cp)
+		}
 		e.resetCheckpoint(ctx, cp)
-		return false, errRestart
+		return false, false, errRestart
 	case resp.StatusCode == http.StatusOK:
 		// Fresh download, or a resume the server answered with the whole (possibly changed) file: start over.
-		offset = 0
-		total = resp.ContentLength
-		if total < 0 {
-			total = unknownLength
-		}
+		total = max(resp.ContentLength, unknownLength)
+		until = total
 	case offset == 0 && resp.StatusCode == http.StatusPartialContent:
-		start, size, ok := parseContentRange(resp.Header.Get("Content-Range"))
+		start, end, size, ok := parseContentRange(resp.Header.Get("Content-Range"))
 		if !ok || start != 0 {
-			return false, permanent("The server sent an unexpected partial response.", nil)
+			return false, false, permanent("The server sent an unexpected partial response.", nil)
 		}
-		total = size
+		total, until = size, end+1
 	default:
-		return false, httpStatusError(resp.StatusCode)
+		return false, false, httpStatusError(resp.StatusCode, resp.Header)
 	}
 
+	acceptRanges := strings.ToLower(resp.Header.Get("Accept-Ranges"))
 	if !resuming {
-		name := fileNameFor(resp.Header.Get("Content-Disposition"), resp.Request.URL)
+		contentType, err := contentTypeOf(resp, s.stallTimeout)
+		if err != nil {
+			return false, false, err
+		}
+		if unexpectedPage(contentType, resp.Header, t.source, continued) {
+			return false, false, errWebPage // what is already downloaded stays, for the next try
+		}
+		if offset > 0 {
+			offset, t.startedOver = 0, true
+			log.Printf("native_http: job %s starts over: the server sent the whole file instead of the rest", t.jobID)
+		}
+		name := fileNameFor(resp.Header, contentType, resp.Request.URL, t.source)
 		staging := filepath.Join(t.dir, name+partSuffix)
 		if cp != nil && cp.StagingPath != staging {
 			_ = os.Remove(cp.StagingPath) // the earlier staging file belongs to this Job and is now stale
@@ -342,30 +493,31 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			CheckpointVersion: 1,
 			EffectiveURL:      resp.Request.URL.String(),
 			ETag:              resp.Header.Get("ETag"),
-			LastModified:      resp.Header.Get("Last-Modified"),
+			LastModified:      lastModified(resp.Header),
 			ContentLength:     total,
-			RangeSupported:    strings.Contains(strings.ToLower(resp.Header.Get("Accept-Ranges")), "bytes"),
-			StagingPath:       staging,
+			// Servers may support ranges without announcing it. Asking is safe: If-Range makes a server that cannot
+			// continue send the whole file, and the download starts over.
+			RangeSupported: strings.TrimSpace(acceptRanges) != "none",
+			StagingPath:    staging,
 		}
 	}
-	t.setIdentity(total, strings.TrimSuffix(filepath.Base(cp.StagingPath), partSuffix))
+	kept = resuming || (cp.RangeSupported && validatorFor(cp) != "" && !t.startedOver && !t.rangesIgnored.Load())
+	t.setIdentity(total, trimPart(cp.StagingPath))
 
-	// HTTP-2: a fresh download of a file that supports ranges and proves its identity may use several connections.
-	if !resuming && resp.StatusCode == http.StatusOK && cp.RangeSupported && validatorFor(cp) != "" && total > 0 && !t.rangesIgnored.Load() {
-		n, minSplit := connectionsFor(t.runtime.Policy.DirectConnections)
-		if segs := planSegments(total, n, minSplit); segs != nil {
-			return e.startSegments(ctx, t, s, cp, segs, resp.Body)
-		}
+	// A fresh download of a file whose server announces ranges and proves its identity may use several connections.
+	if connections > 1 && total >= minSplitFloor && !resuming && resp.StatusCode == http.StatusOK && strings.Contains(acceptRanges, "bytes") && validatorFor(cp) != "" && !t.rangesIgnored.Load() {
+		got, err := e.startSegments(ctx, t, s, cp, planSegments(total, connections, minSplit), connections, resp.Body)
+		return got, kept && !t.rangesIgnored.Load(), err
 	}
 
 	if total > 0 {
 		if err := e.ensureSpace(t.dir, total-offset); err != nil {
-			return false, err
+			return false, false, err
 		}
 	}
 	f, err := os.OpenFile(cp.StagingPath, os.O_RDWR|os.O_CREATE, 0o644)
 	if err != nil {
-		return false, fileError("created", err)
+		return false, false, fileError("created", err)
 	}
 	closed := false
 	defer func() {
@@ -375,94 +527,149 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 	}()
 	// Bytes beyond the checkpoint were never confirmed on disk; drop them so the file is exactly what is verified.
 	if err := f.Truncate(offset); err != nil {
-		return false, fileError("written", err)
+		return false, false, fileError("written", err)
 	}
 	cp.VerifiedBytes = offset
 	e.saveCheckpoint(ctx, cp)
-	t.setDone(offset)
+	t.resetDone(offset)
 
-	pos, saved, lastSave := offset, offset, time.Now()
-	persist := func() {
-		if pos == saved {
-			return
-		}
-		if err := f.Sync(); err != nil {
-			log.Printf("native_http: job %s flush failed: %v", t.jobID, err)
-			return
-		}
-		cp.VerifiedBytes = pos
-		e.saveCheckpoint(context.Background(), cp)
-		saved, lastSave = pos, time.Now()
-	}
-
-	var stalled atomic.Bool
-	watchdog := time.AfterFunc(s.stallTimeout, func() {
-		stalled.Store(true)
-		_ = resp.Body.Close()
-	})
-	defer watchdog.Stop()
-
-	buf := make([]byte, readBuffer)
-	for {
-		n := e.global.chunk(t.limit.chunk(len(buf)))
-		if err := t.limit.wait(ctx, n); err != nil {
-			persist()
-			return pos > offset, err
-		}
-		if err := e.global.wait(ctx, n); err != nil {
-			persist()
-			return pos > offset, err
-		}
-		k, rerr := resp.Body.Read(buf[:n])
-		watchdog.Reset(s.stallTimeout)
-		if k > 0 {
-			if total >= 0 && pos+int64(k) > total {
-				persist()
-				e.resetCheckpoint(ctx, cp)
-				return pos > offset, errRestart
-			}
-			if _, werr := f.WriteAt(buf[:k], pos); werr != nil {
-				persist()
-				return pos > offset, fileError("written", werr)
-			}
-			pos += int64(k)
-			t.setDone(pos)
-			if time.Since(lastSave) >= e.checkpointInterval || pos-saved >= e.checkpointBytes {
-				persist()
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			persist()
-			if ctx.Err() != nil {
-				return pos > offset, ctx.Err()
-			}
-			if stalled.Load() {
-				return pos > offset, retryable("The connection stalled (no data received).", rerr)
-			}
-			return pos > offset, networkError(rerr)
+	host := hostname(cp.EffectiveURL)
+	e.conns.acquire(host, true)
+	defer e.conns.release(host)
+	pos, err := e.receiveAll(ctx, t, s, cp, f, resp.Body, offset, until, total)
+	got = pos > offset
+	if errors.Is(err, errMore) {
+		// Going on at once is right only when the next request really starts further on.
+		if saved, _, readErr := e.store.GetHTTPCheckpoint(ctx, t.jobID); !kept || readErr != nil || saved == nil || saved.VerifiedBytes <= offset {
+			return got, false, retryable("The server sent only a part of the file.", nil)
 		}
 	}
-
-	if total >= 0 && pos != total {
-		persist()
-		return pos > offset, retryable("The connection closed before the download finished.", nil)
+	if err != nil {
+		return got, kept, err
 	}
 	if err := f.Sync(); err != nil {
-		return pos > offset, fileError("saved", err)
+		return got, kept, fileError("saved", err)
 	}
 	closed = true
 	if err := f.Close(); err != nil {
-		return pos > offset, fileError("saved", err)
+		return got, kept, fileError("saved", err)
 	}
 	if cp.ContentLength < 0 {
 		cp.ContentLength = pos
 	}
 	cp.VerifiedBytes = pos
 	e.saveCheckpoint(context.Background(), cp)
-	return pos > offset, e.finish(t, cp)
+	return got, kept, e.finish(t, cp)
+}
+
+// receiveAll writes one response, which carries the bytes [offset, until) of the file, and returns the position it
+// reached. Meanwhile the checkpoint follows in the background, so that flushing the disk does not hold up the connection.
+func (e *Engine) receiveAll(ctx context.Context, t *transfer, s *requestSettings, cp *job.HTTPCheckpoint, f *os.File, body io.ReadCloser, offset, until, total int64) (int64, error) {
+	var pos atomic.Int64
+	pos.Store(offset)
+	save := func() {
+		verified := pos.Load()
+		if verified == cp.VerifiedBytes {
+			return
+		}
+		if err := f.Sync(); err != nil {
+			log.Printf("native_http: job %s flush failed: %v", t.jobID, err)
+			return
+		}
+		cp.VerifiedBytes = verified
+		e.saveCheckpoint(context.Background(), cp)
+	}
+	stop, saverDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(saverDone)
+		ticker := time.NewTicker(e.checkpointInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				save()
+			}
+		}
+	}()
+	err := e.copyBody(ctx, t, s, f, body, &pos, until, total)
+	close(stop)
+	<-saverDone
+	switch {
+	case errors.Is(err, errRestart):
+		e.resetCheckpoint(ctx, cp)
+	case err != nil:
+		save()
+	}
+	return pos.Load(), err
+}
+
+func (e *Engine) copyBody(ctx context.Context, t *transfer, s *requestSettings, f *os.File, body io.ReadCloser, pos *atomic.Int64, until, total int64) error {
+	var stalled atomic.Bool
+	watchdog := time.AfterFunc(s.stallTimeout, func() {
+		stalled.Store(true)
+		_ = body.Close()
+	})
+	watchdog.Stop() // it runs only while the connection is being read
+	defer watchdog.Stop()
+
+	buf := make([]byte, readBuffer)
+	for {
+		n := e.global.chunk(t.limit.chunk(len(buf)))
+		if _, err := e.pace(ctx, t, n); err != nil {
+			return err
+		}
+		watchdog.Reset(s.stallTimeout)
+		k, rerr := body.Read(buf[:n])
+		watchdog.Stop()
+		if k > 0 {
+			at := pos.Load()
+			if total >= 0 && at+int64(k) > total {
+				return errRestart
+			}
+			if _, werr := f.WriteAt(buf[:k], at); werr != nil {
+				return fileError("written", werr)
+			}
+			t.setDone(pos.Add(int64(k)))
+		}
+		switch {
+		case rerr == nil:
+		case rerr == io.EOF && (until < 0 || pos.Load() == total):
+			return nil
+		case rerr == io.EOF && pos.Load() == until:
+			return errMore
+		case rerr == io.EOF:
+			return networkError(io.ErrUnexpectedEOF)
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case stalled.Load():
+			return connectivity("The connection stalled (no data received).", rerr)
+		default:
+			return networkError(rerr)
+		}
+	}
+}
+
+// finishDownloaded completes a Job whose file was already downloaded in full: the last run ended after the final flush
+// but before the file was renamed or, when it is already renamed, before it was moved to its destination.
+func (e *Engine) finishDownloaded(t *transfer, cp *job.HTTPCheckpoint) (bool, error) {
+	if cp.ContentLength <= 0 || cp.VerifiedBytes < cp.ContentLength {
+		return false, nil
+	}
+	if fi, err := os.Stat(cp.StagingPath); err == nil {
+		if fi.Size() < cp.ContentLength {
+			return false, nil
+		}
+		return true, e.finish(t, cp)
+	}
+	final := strings.TrimSuffix(cp.StagingPath, partSuffix)
+	if fi, err := os.Stat(final); err != nil || !fi.Mode().IsRegular() || fi.Size() != cp.ContentLength {
+		return false, nil
+	}
+	log.Printf("native_http: job %s: the file is already downloaded", t.jobID)
+	t.complete(final, cp.ContentLength)
+	return true, nil
 }
 
 // finish renames the complete staging file to its final name inside the Job's directory.
@@ -471,6 +678,9 @@ func (e *Engine) finish(t *transfer, cp *job.HTTPCheckpoint) error {
 		if err := os.Truncate(cp.StagingPath, cp.ContentLength); err != nil {
 			return fileError("saved", err)
 		}
+	}
+	if err := clearSparse(cp.StagingPath); err != nil {
+		log.Printf("native_http: job %s: the file stays marked as sparse: %v", t.jobID, err)
 	}
 	final := strings.TrimSuffix(cp.StagingPath, partSuffix)
 	if _, err := os.Stat(final); err == nil {
@@ -520,33 +730,77 @@ func validatorFor(cp *job.HTTPCheckpoint) string {
 	return cp.LastModified
 }
 
+// differentTag reports whether two ETags name different versions of a file. A missing one proves nothing, and servers may
+// mark the same tag as weak in one answer and as strong in the next.
+func differentTag(a, b string) bool {
+	return a != "" && b != "" && strings.TrimPrefix(a, "W/") != strings.TrimPrefix(b, "W/")
+}
+
+// otherVersion reports whether the headers of an answer describe another version of the file than cp.
+func otherVersion(cp *job.HTTPCheckpoint, h http.Header) bool {
+	if etag := h.Get("ETag"); etag != "" && cp.ETag != "" {
+		return differentTag(etag, cp.ETag)
+	}
+	modified := h.Get("Last-Modified")
+	return modified != "" && cp.LastModified != "" && modified != cp.LastModified
+}
+
+// otherVersionPart is otherVersion for a partial answer. Mirrors have their own dates for the same file, so a date
+// counts only when it comes from the address cp was made with.
+func otherVersionPart(cp *job.HTTPCheckpoint, resp *http.Response) bool {
+	return differentTag(resp.Header.Get("ETag"), cp.ETag) || (resp.Request.URL.String() == cp.EffectiveURL && otherVersion(cp, resp.Header))
+}
+
+// follow makes the address that sent resp the one further ranges are requested from, with the date it uses for the file.
+func follow(cp *job.HTTPCheckpoint, resp *http.Response) {
+	from := resp.Request.URL.String()
+	if from == cp.EffectiveURL {
+		return
+	}
+	cp.EffectiveURL = from
+	if modified := lastModified(resp.Header); modified != "" {
+		cp.LastModified = modified
+	}
+}
+
+// lastModified returns the date that identifies this version of the file, or "" when it proves nothing: some servers
+// send the current time, and a file that has just changed may change again within the same second (RFC 9110, 8.8.2.2).
+func lastModified(h http.Header) string {
+	modified := h.Get("Last-Modified")
+	at, err := http.ParseTime(modified)
+	if sent, sentErr := http.ParseTime(h.Get("Date")); err == nil && sentErr == nil && sent.Sub(at) < time.Minute {
+		return ""
+	}
+	return modified
+}
+
 // parseContentRange parses "bytes <start>-<end>/<size>". size is unknownLength for "*".
-func parseContentRange(v string) (start, size int64, ok bool) {
+func parseContentRange(v string) (start, end, size int64, ok bool) {
 	v = strings.TrimSpace(v)
 	if !strings.HasPrefix(v, "bytes ") {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	rangePart, sizePart, found := strings.Cut(strings.TrimPrefix(v, "bytes "), "/")
 	if !found {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	startStr, endStr, found := strings.Cut(rangePart, "-")
 	if !found {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	start, err1 := strconv.ParseInt(strings.TrimSpace(startStr), 10, 64)
 	end, err2 := strconv.ParseInt(strings.TrimSpace(endStr), 10, 64)
 	if err1 != nil || err2 != nil || start < 0 || end < start {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
 	if strings.TrimSpace(sizePart) == "*" {
-		return start, unknownLength, true
+		return start, end, unknownLength, true
 	}
 	size, err := strconv.ParseInt(strings.TrimSpace(sizePart), 10, 64)
 	if err != nil || size <= end {
-		return 0, 0, false
+		return 0, 0, 0, false
 	}
-	return start, size, true
+	return start, end, size, true
 }
 
 func insideDir(path, dir string) bool {

@@ -31,7 +31,7 @@ func rangeRequests(fs *fileServer) []string {
 
 func TestMultiConnectionDownload(t *testing.T) {
 	content := randomBytes(t, 6<<20+5)
-	fs := &fileServer{content: content, etag: `"m1"`}
+	fs := &fileServer{content: content, etag: `"m1"`, slow: true}
 	srv := httptest.NewServer(fs)
 	defer srv.Close()
 	e, st := testEngine()
@@ -74,7 +74,7 @@ func TestMultiConnectionDownload(t *testing.T) {
 
 func TestMultiConnectionPauseResumeEachRange(t *testing.T) {
 	content := randomBytes(t, 4<<20)
-	fs := &fileServer{content: content, etag: `"m2"`, slow: true}
+	fs := &fileServer{content: content, etag: `"m2"`, hold: 512 << 10} // every connection stops in the middle of its range
 	srv := httptest.NewServer(fs)
 	defer srv.Close()
 	e, st := testEngine()
@@ -83,10 +83,11 @@ func TestMultiConnectionPauseResumeEachRange(t *testing.T) {
 	if _, err := e.Start(context.Background(), j, dir); err != nil {
 		t.Fatal(err)
 	}
-	waitStatus(t, e, j, func(s *job.EngineStatus) bool { return s.CompletedBytes >= 1<<20 })
+	waitStatus(t, e, j, func(s *job.EngineStatus) bool { return s.CompletedBytes == 2<<20 })
 	if err := e.Pause(context.Background(), j); err != nil {
 		t.Fatal(err)
 	}
+	fs.setHold(0)
 	cp := st.get(j.ID)
 	st.mu.Lock()
 	rows := append([]job.HTTPCheckpointSegment(nil), st.seg[j.ID]...)
@@ -206,8 +207,10 @@ func TestMultiConnectionReattachAfterRestart(t *testing.T) {
 }
 
 func TestPlanAndRebuildSegments(t *testing.T) {
-	if planSegments(10<<20, 1, 1<<20) != nil || planSegments(0, 4, 1) != nil || planSegments(3<<20, 8, 2<<20) != nil {
-		t.Fatal("must not split small files or single connections")
+	for _, whole := range [][]*segment{planSegments(10<<20, 1, 1<<20), planSegments(3<<20, 8, 2<<20), planSegments(5, 4, 1<<20)} {
+		if len(whole) != 1 || whole[0].start != 0 {
+			t.Fatal("must not split small files or single connections")
+		}
 	}
 	segs := planSegments(10<<20+1, 4, 1<<20)
 	if len(segs) != 4 || segs[0].start != 0 || segs[3].end != 10<<20 {
@@ -227,7 +230,7 @@ func TestPlanAndRebuildSegments(t *testing.T) {
 		{SegmentIndex: 1, StartOffset: 100, CurrentOffset: 180, EndOffset: 199},
 	}
 	got := segmentsFromCheckpoint(rows, 200, 150)
-	if got == nil || got[0].cur.Load() != 50 || got[1].cur.Load() != 100 {
+	if got == nil || got[0].cur != 50 || got[1].cur != 100 {
 		t.Fatalf("a head beyond the file size must restart its range: %+v", got)
 	}
 	bad := [][]job.HTTPCheckpointSegment{
@@ -292,6 +295,56 @@ func TestUntrustedMultiCheckpointRestartsFromZero(t *testing.T) {
 	}
 }
 
+// sizeStore records how large the staging file was whenever a checkpoint was saved.
+type sizeStore struct {
+	*memStore
+	sizes []int64
+}
+
+func (s *sizeStore) SaveHTTPCheckpoint(ctx context.Context, cp *job.HTTPCheckpoint, segs []job.HTTPCheckpointSegment) error {
+	size := int64(-1)
+	if fi, err := os.Stat(cp.StagingPath); err == nil {
+		size = fi.Size()
+	}
+	s.memStore.mu.Lock()
+	s.sizes = append(s.sizes, size)
+	s.memStore.mu.Unlock()
+	return s.memStore.SaveHTTPCheckpoint(ctx, cp, segs)
+}
+
+// A checkpoint that claims more than was written is recognised by a staging file that is too short. The file may
+// therefore get its full size only after the corrected plan was saved.
+func TestPlanIsSavedBeforeTheFileGetsItsFullSize(t *testing.T) {
+	content := randomBytes(t, 4<<20)
+	fs := &fileServer{content: content, etag: `"g"`}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	dir := t.TempDir()
+	st := &sizeStore{memStore: newMemStore()}
+	mustComplete(t, download(t, New(st), multiJob("job_new", srv.URL+"/new.bin", 4), dir), content)
+	if st.sizes[0] != 0 {
+		t.Fatalf("a new file already had %d bytes when its plan was saved", st.sizes[0])
+	}
+
+	// The second half is claimed, but the file ends after the first quarter: a power cut lost the rest.
+	dir = t.TempDir()
+	staging := filepath.Join(dir, "cut.bin"+partSuffix)
+	if err := os.WriteFile(staging, content[:1<<20], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st = &sizeStore{memStore: newMemStore()}
+	_ = st.memStore.SaveHTTPCheckpoint(context.Background(), &job.HTTPCheckpoint{
+		JobID: "job_cut", ContentLength: 4 << 20, VerifiedBytes: 3 << 20, StagingPath: staging, RangeSupported: true, ETag: `"g"`,
+	}, []job.HTTPCheckpointSegment{
+		{SegmentIndex: 0, StartOffset: 0, CurrentOffset: 1 << 20, EndOffset: 2<<20 - 1},
+		{SegmentIndex: 1, StartOffset: 2 << 20, CurrentOffset: 4 << 20, EndOffset: 4<<20 - 1},
+	})
+	mustComplete(t, download(t, New(st), multiJob("job_cut", srv.URL+"/cut.bin", 4), dir), content)
+	if st.sizes[0] != 1<<20 {
+		t.Fatalf("the short file had %d bytes when the corrected plan was saved", st.sizes[0])
+	}
+}
+
 func TestMultiConnectionRangeRetriesAfterDrop(t *testing.T) {
 	content := randomBytes(t, 4<<20)
 	fs := &fileServer{content: content, etag: `"d"`, abortAfter: 300 << 10} // the first (range 0) connection drops
@@ -334,7 +387,7 @@ func TestMultiConnectionRangeErrorFails(t *testing.T) {
 	_ = e.Pause(context.Background(), j)
 	_ = e.Resume(context.Background(), j)
 	s := waitStatus(t, e, j, isDone)
-	if s.Status != job.StatusFailed || s.Error != "The file was not found on the server (404)." {
+	if s.Status != job.StatusFailed || s.Error != "The file was not found on the server (404)."+keptNotice {
 		t.Fatalf("%+v", s)
 	}
 }

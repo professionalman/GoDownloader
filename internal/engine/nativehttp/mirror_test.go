@@ -30,7 +30,7 @@ func newMirrorSet(t *testing.T, content []byte, n int) *mirrorSet {
 	ms := &mirrorSet{hits: map[string]int{}, tokens: map[string][]string{}}
 	for i := 0; i < n; i++ {
 		lm := []string{"Mon, 01 Jan 2026 00:00:00 GMT", "Tue, 02 Jan 2026 00:00:00 GMT", "Wed, 03 Jan 2026 00:00:00 GMT"}[i%3]
-		fs := &fileServer{content: content}
+		fs := &fileServer{content: content, slow: true}
 		var m *httptest.Server
 		m = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ms.mu.Lock()

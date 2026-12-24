@@ -1,15 +1,11 @@
-package nativehttp
+package sysproxy
 
 import (
-	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
-
-	"downloader/internal/job"
-	"downloader/internal/networkpolicy"
 )
 
 const testPAC = `function FindProxyForURL(url, host) {
@@ -84,41 +80,31 @@ func TestFirstWinHTTPProxy(t *testing.T) {
 			t.Errorf("firstWinHTTPProxy(%q) = %q, want %q", in, gs, want)
 		}
 	}
+	t.Cleanup(unreachable.Clear)
+	Unreachable("p1:80")
+	Unreachable("p2:3128")
+	for in, want := range map[string]string{
+		"p1; p2:8080":              "http://p2:8080",
+		"https://p2:3128; p3:8080": "http://p3:8080",
+		"p1:80; p2:3128":           "http://p1:80", // none is known to work: the first one again
+	} {
+		if got := firstWinHTTPProxy(in, u); got == nil || got.String() != want {
+			t.Errorf("firstWinHTTPProxy(%q) with dead proxies = %v, want %q", in, got, want)
+		}
+	}
 	if newPACResolver("", false) != nil {
 		t.Fatal("no automatic configuration must mean no resolver")
 	}
 	_, _ = autoProxyConfig() // reads the user's setting read-only
 }
 
-// End to end: with the "system" proxy mode, a download goes through the proxy the PAC script chooses.
-func TestDownloadUsesPACChosenProxy(t *testing.T) {
-	content := []byte("served-through-the-pac-proxy")
-	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("ETag", `"p"`)
-		_, _ = w.Write(content)
-	}))
-	defer origin.Close()
-	ou, _ := url.Parse(origin.URL)
-	var proxied []string
+// End to end: a client that uses Proxy goes through the proxy a PAC script chooses.
+func TestClientUsesPACChosenProxy(t *testing.T) {
+	withoutEnvironment(t)
+	var asked string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		proxied = append(proxied, r.URL.String()) // a forward proxy receives the absolute URL
-		out := r.Clone(r.Context())
-		out.RequestURI = ""
-		if out.URL.Hostname() == "pac-origin.invalid" { // only the proxy knows where this host is
-			out.URL.Host = ou.Host
-			out.Host = ou.Host
-		}
-		resp, err := http.DefaultTransport.RoundTrip(out)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadGateway)
-			return
-		}
-		defer resp.Body.Close()
-		for k, v := range resp.Header {
-			w.Header()[k] = v
-		}
-		w.WriteHeader(resp.StatusCode)
-		_, _ = io.Copy(w, resp.Body)
+		asked = r.URL.String() // a forward proxy receives the absolute address
+		_, _ = w.Write([]byte("through the proxy"))
 	}))
 	defer proxy.Close()
 	pu, _ := url.Parse(proxy.URL)
@@ -126,32 +112,20 @@ func TestDownloadUsesPACChosenProxy(t *testing.T) {
 		_, _ = w.Write([]byte(`function FindProxyForURL(url, host) { if (host == "pac-origin.invalid") return "PROXY ` + pu.Host + `"; return "DIRECT"; }`))
 	}))
 	defer pac.Close()
-
 	resolve := sharedPACResolver(pac.URL+"/e2e.pac", false)
 	if resolve == nil {
 		t.Skip("WinHTTP is not available")
 	}
-	oldAuto, oldManual := automaticProxyFn, readSystemProxyFn
-	automaticProxyFn = func() func(*url.URL) (*url.URL, bool) { return resolve }
-	readSystemProxyFn = func() *systemProxy { return nil }
-	defer func() { automaticProxyFn, readSystemProxyFn = oldAuto, oldManual }()
-	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"} {
-		t.Setenv(k, "")
-	}
+	configured(t, resolve, nil)
 
-	e, _ := testEngine()
-	// A host name that does not resolve: the download can only succeed through the proxy the script names.
-	j := testJob("job_pac", "http://pac-origin.invalid/file.txt")
-	j.NetworkPolicy.Proxy = networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeSystem}
-	if _, err := e.Start(context.Background(), j, t.TempDir()); err != nil {
+	client := &http.Client{Transport: &http.Transport{Proxy: Proxy, DisableKeepAlives: true}}
+	// A host name that does not resolve: the request can only succeed through the proxy the script names.
+	resp, err := client.Get("http://pac-origin.invalid/file.txt")
+	if err != nil {
 		t.Fatal(err)
 	}
-	s := waitStatus(t, e, j, isDone)
-	if s.Status != job.StatusCompleted {
-		t.Fatalf("%+v", s)
-	}
-	assertFile(t, s.OutputPath, content)
-	if len(proxied) == 0 || proxied[0] != "http://pac-origin.invalid/file.txt" {
-		t.Fatalf("download did not go through the PAC proxy: %v", proxied)
+	defer resp.Body.Close()
+	if body, _ := io.ReadAll(resp.Body); string(body) != "through the proxy" || asked != "http://pac-origin.invalid/file.txt" {
+		t.Fatalf("%q, the proxy was asked for %q", body, asked)
 	}
 }

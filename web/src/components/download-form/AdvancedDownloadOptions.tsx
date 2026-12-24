@@ -1,5 +1,6 @@
 import { Loader2 } from 'lucide-react';
 import type { JobCapabilities } from '../../types';
+import { DEFAULT_CONNECTIONS } from './downloadPolicy';
 
 interface AdvancedDownloadOptionsProps {
   capabilities: JobCapabilities | null;
@@ -353,7 +354,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 max="16"
                 value={props.split}
                 onChange={(e) => props.onSplitChange(e.target.value)}
-                placeholder="5"
+                placeholder={String(DEFAULT_CONNECTIONS.split)}
                 disabled={props.disabled}
                 className={controlClass}
               />
@@ -369,7 +370,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 min="1"
                 value={props.maxConnectionsPerServer}
                 onChange={(e) => props.onMaxConnectionsPerServerChange(e.target.value)}
-                placeholder="1"
+                placeholder={String(DEFAULT_CONNECTIONS.maxConnectionsPerServer)}
                 disabled={props.disabled}
                 className={controlClass}
               />
@@ -385,7 +386,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 min="1"
                 value={props.minSplitMiB}
                 onChange={(e) => props.onMinSplitMiBChange(e.target.value)}
-                placeholder="20"
+                placeholder={String(DEFAULT_CONNECTIONS.minSplitMiB)}
                 disabled={props.disabled}
                 className={controlClass}
               />

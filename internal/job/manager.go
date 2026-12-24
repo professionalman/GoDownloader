@@ -797,9 +797,8 @@ func (m *Manager) attachCreationPolicy(ctx context.Context, j *Job, opts CreateO
 			RetryPolicy: networkpolicy.RetryPolicy{}, TimeoutPolicy: networkpolicy.TimeoutPolicy{},
 		}
 		if j.Type == TypeDownload {
-			j.NetworkPolicy.DirectConnections = &networkpolicy.DirectConnectionPolicy{
-				Split: 5, MaxConnectionsPerServer: 1, MinSplitSizeBytes: 20 << 20,
-			}
+			connections := networkpolicy.DefaultDirectConnections()
+			j.NetworkPolicy.DirectConnections = &connections
 		}
 	} else {
 		policy, runtime, err := m.settings.ResolveJobPolicy(ctx, j.ID, j.Type, opts.NetworkPolicy)
@@ -2137,6 +2136,7 @@ func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 	}
 
 	j.Status = StatusPaused
+	j.Error = "" // an active download carries only the reason it was waiting, which ends here
 	j.SpeedBytesPerSecond = 0
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()
@@ -2334,6 +2334,7 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 	m.triggerCancel(id)
 
 	j.Status = StatusCancelled
+	j.Error = "" // what the job was waiting for no longer matters
 	j.SpeedBytesPerSecond = 0
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()
@@ -3151,6 +3152,13 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 	}
 
 	updateTorrentRuntimeStats(j, status)
+
+	// The built-in engine says why an active download is not progressing (for example while the network is gone). The
+	// reason comes and goes with the engine's state, so a change is stored at once; a failure replaces it below.
+	if j.Engine == string(EngineFamilyNativeHTTP) && j.Error != status.Notice {
+		j.Error = status.Notice
+		persistNow = true
+	}
 
 	prevStatus := j.Status
 

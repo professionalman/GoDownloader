@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { AppSettings, DirectEngine, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TrackerSource, UpdateSettingsPayload } from '../types';
 import { createTrackerSource, deleteTrackerSource, getTrackerSources, refreshAllTrackerSources, refreshTrackerSource, updateTrackerSource } from '../api';
+import { DEFAULT_CONNECTIONS } from './download-form/downloadPolicy';
 
 interface Props {
   settings: AppSettings | null;
@@ -81,9 +82,9 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   const [retryWait, setRetryWait] = useState(network?.retryPolicy.retryWaitSeconds ?? 0);
   const [connectTimeout, setConnectTimeout] = useState(network?.timeoutPolicy.connectTimeoutSeconds ?? 0);
   const [requestTimeout, setRequestTimeout] = useState(network?.timeoutPolicy.requestTimeoutSeconds ?? 0);
-  const [split, setSplit] = useState(network?.directConnections.split ?? 5);
-  const [connections, setConnections] = useState(network?.directConnections.maxConnectionsPerServer ?? 1);
-  const [minSplitMiB, setMinSplitMiB] = useState((network?.directConnections.minSplitSizeBytes ?? 20 << 20) / (1 << 20));
+  const [split, setSplit] = useState(network?.directConnections.split ?? DEFAULT_CONNECTIONS.split);
+  const [connections, setConnections] = useState(network?.directConnections.maxConnectionsPerServer ?? DEFAULT_CONNECTIONS.maxConnectionsPerServer);
+  const [minSplitMiB, setMinSplitMiB] = useState((network?.directConnections.minSplitSizeBytes ?? DEFAULT_CONNECTIONS.minSplitMiB << 20) / (1 << 20));
   const [directEngine, setDirectEngine] = useState<DirectEngine>((network?.directEngine ?? '') as DirectEngine);
   const [torrentDownload, setTorrentDownload] = useState(torrent?.downloadLimitBytesPerSecond ?? 0);
   const [torrentUpload, setTorrentUpload] = useState(torrent?.uploadLimitBytesPerSecond ?? 0);

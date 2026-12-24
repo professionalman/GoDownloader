@@ -1,4 +1,4 @@
-package nativehttp
+package sysproxy
 
 import (
 	"net/url"
@@ -170,6 +170,12 @@ func firstWinHTTPProxy(list string, u *url.URL) *url.URL {
 		return nil
 	}
 	addr := entries[0]
+	for _, entry := range entries {
+		if reachable(entry) {
+			addr = entry
+			break
+		}
+	}
 	if !strings.Contains(addr, "://") {
 		addr = "http://" + addr
 	}

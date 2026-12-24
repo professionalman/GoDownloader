@@ -59,6 +59,16 @@ func (e *governorTestEngine) Status(ctx context.Context, j *job.Job) (*job.Engin
 	return &job.EngineStatus{Status: job.StatusDownloading}, nil
 }
 
+// waitForActive waits until n transfers run. A test that expects no more than n still has to look again afterwards.
+func waitForActive(t *testing.T, gov *job.ResourceGovernor, n int) {
+	t.Helper()
+	for start := time.Now(); gov.Snapshot().ActiveTransfers < n; time.Sleep(5 * time.Millisecond) {
+		if time.Since(start) > 10*time.Second {
+			t.Fatalf("%d transfers run, want %d", gov.Snapshot().ActiveTransfers, n)
+		}
+	}
+}
+
 func setupGovernorTestEnv(t *testing.T, cfg job.ResourceGovernorConfig) (
 	*database.DB,
 	*job.Manager,
@@ -167,10 +177,16 @@ func TestSchedulerGovernor_GlobalTransferLimitAdherence(t *testing.T) {
 		t.Fatalf("expected exactly 3 active transfers under global limit 3, got %d", activeTransfers)
 	}
 
-	// Verify remaining 2 jobs remain queued
-	runnable, err := queueRepo.ListRunnable(ctx, t0)
-	if err != nil {
-		t.Fatalf("ListRunnable: %v", err)
+	// Verify remaining 2 jobs remain queued. A started job leaves the queue shortly after it took its slot.
+	var runnable []job.QueuedJob
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		var err error
+		if runnable, err = queueRepo.ListRunnable(ctx, t0); err != nil {
+			t.Fatalf("ListRunnable: %v", err)
+		}
+		if len(runnable) <= 2 || time.Since(start) > 10*time.Second {
+			break
+		}
 	}
 	if len(runnable) != 2 {
 		t.Fatalf("expected 2 jobs to remain queued, got %d", len(runnable))
@@ -208,6 +224,7 @@ func TestSchedulerGovernor_PerEngineLimitAdherence(t *testing.T) {
 	defer sched.Stop()
 	sched.Kick()
 
+	waitForActive(t, gov, 2)
 	time.Sleep(100 * time.Millisecond)
 
 	snap := gov.Snapshot()
@@ -269,6 +286,7 @@ func TestSchedulerGovernor_MultiEngineConcurrentWithinGlobalLimit(t *testing.T) 
 	defer sched.Stop()
 	sched.Kick()
 
+	waitForActive(t, gov, 3)
 	time.Sleep(150 * time.Millisecond)
 
 	snap := gov.Snapshot()
@@ -291,7 +309,7 @@ func TestSchedulerGovernor_HeadOfLineNonBlockingBypass(t *testing.T) {
 			"aria2": 2,
 		},
 	}
-	db, _, jobRepo, queueRepo, sched, _, _, _ := setupGovernorTestEnv(t, cfg)
+	db, _, jobRepo, queueRepo, sched, gov, _, _ := setupGovernorTestEnv(t, cfg)
 	defer db.Close()
 	ctx := context.Background()
 	t0 := time.Now()
@@ -319,6 +337,7 @@ func TestSchedulerGovernor_HeadOfLineNonBlockingBypass(t *testing.T) {
 	sched.Kick()
 
 	// Wait for dispatches
+	waitForActive(t, gov, 3)
 	time.Sleep(150 * time.Millisecond)
 
 	// j-yt-1, j-yt-2, and j-aria-4 should be downloading!
@@ -382,6 +401,7 @@ func TestSchedulerGovernor_RunNowRespectsHardResourceLimit(t *testing.T) {
 	defer sched.Stop()
 	sched.Kick()
 
+	waitForActive(t, gov, 2)
 	time.Sleep(100 * time.Millisecond)
 
 	snap := gov.Snapshot()
@@ -450,6 +470,7 @@ func TestSchedulerGovernor_MediaProcessingRetainsTransferCapacity(t *testing.T) 
 	defer sched.Stop()
 	sched.Kick()
 
+	waitForActive(t, gov, 1)
 	time.Sleep(100 * time.Millisecond)
 
 	// j1 is downloading
@@ -540,6 +561,7 @@ func TestSchedulerGovernor_TorrentSeedingFreesTransferCapacity(t *testing.T) {
 	defer sched.Stop()
 	sched.Kick()
 
+	waitForActive(t, gov, 1)
 	time.Sleep(100 * time.Millisecond)
 
 	// Verify down-2 remains queued because tor-1 holds global transfer limit (1/1)
@@ -623,6 +645,7 @@ func TestSchedulerGovernor_JobCompletionReleasesCapacity(t *testing.T) {
 	defer sched.Stop()
 	sched.Kick()
 
+	waitForActive(t, gov, 1)
 	time.Sleep(100 * time.Millisecond)
 
 	j1Check, _ := jobRepo.GetByID(ctx, j1.ID)
@@ -679,6 +702,7 @@ func TestSchedulerGovernor_PauseAndCancelReleaseCapacity(t *testing.T) {
 	defer sched.Stop()
 	sched.Kick()
 
+	waitForActive(t, gov, 1)
 	time.Sleep(100 * time.Millisecond)
 
 	// Pause j1 -> j2 starts
@@ -734,6 +758,7 @@ func TestSchedulerGovernor_FailedPauseRetainsLease(t *testing.T) {
 			defer sched.Stop()
 			sched.Kick()
 
+			waitForActive(t, gov, 1)
 			time.Sleep(100 * time.Millisecond)
 
 			// j1 must be downloading and hold governor transfer lease

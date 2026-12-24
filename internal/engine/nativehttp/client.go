@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"downloader/internal/networkpolicy"
+	"downloader/internal/sysproxy"
 )
 
 const (
@@ -19,6 +21,9 @@ const (
 	defaultStallTimeout   = 60 * time.Second
 	maxRedirects          = 10
 )
+
+// systemProxy finds the proxy of the "system" mode. Tests replace it.
+var systemProxy = sysproxy.Proxy
 
 // requestSettings is what one transfer needs from the Job's network policy.
 type requestSettings struct {
@@ -44,15 +49,35 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 		stall = time.Duration(p.TimeoutPolicy.RequestTimeoutSeconds) * time.Second
 	}
 
+	// HTTP/1.1 only. Over HTTP/2 all requests share one TCP connection, so several connections to a server would in
+	// fact be one: no gain where speed is limited per connection, and one lost packet stops every range.
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	dialer := &net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second}
 	transport := &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: connect, KeepAlive: 30 * time.Second}).DialContext,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			c, err := dialer.DialContext(ctx, network, address)
+			if err != nil && ctx.Err() == nil {
+				sysproxy.Unreachable(address) // matters only when address is one of several proxies
+			}
+			return c, err
+		},
 		TLSHandshakeTimeout:   connect,
 		ResponseHeaderTimeout: stall,
-		ForceAttemptHTTP2:     true,
-		MaxIdleConnsPerHost:   2,
+		Protocols:             protocols,
+		MaxIdleConnsPerHost:   maxConnections,
 		IdleConnTimeout:       90 * time.Second,
 		// Byte offsets must refer to the file itself, never to a transparently decompressed stream.
 		DisableCompression: true,
+		OnProxyConnectResponse: func(_ context.Context, _ *url.URL, _ *http.Request, res *http.Response) error {
+			switch {
+			case res.StatusCode == http.StatusProxyAuthRequired:
+				return errProxyNeedsSignIn
+			case res.StatusCode != http.StatusOK:
+				return fmt.Errorf("%w (%s)", errProxyRefusedRoute, res.Status)
+			}
+			return nil
+		},
 	}
 	proxy, err := proxyFunc(p.Proxy, runtime)
 	if err != nil {
@@ -85,32 +110,65 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 			if len(via) >= maxRedirects {
 				return errTooManyRedirects
 			}
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+				return errRedirectNotHTTP
+			}
 			// Sensitive custom headers belong to the original host only (net/http already drops Authorization and
 			// Cookie on cross-host redirects, but not arbitrary headers).
-			if !strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname()) {
+			if !sameServer(via[0].URL, req.URL) {
 				for name := range s.sensitive {
 					req.Header.Del(name)
 				}
+				if strings.EqualFold(req.URL.Hostname(), via[0].URL.Hostname()) {
+					req.Header.Del("Authorization") // net/http looks at the host name only
+					req.Header.Del("Cookie")
+				}
+			} else if user := via[0].URL.User; user != nil && req.URL.User == nil && req.Header.Get("Authorization") == "" {
+				password, _ := user.Password()
+				req.SetBasicAuth(user.Username(), password)
 			}
 			return nil
 		},
 	}
+	if s.headers.Get("Cookie") == "" {
+		// Some sites set a cookie on the way to the file and send the visitor in circles without it. The jar lives
+		// only as long as this transfer. A Cookie header the user configured stays exactly as it is.
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			return nil, err
+		}
+		s.client.Jar = jar
+	}
 	return s, nil
 }
 
-var errTooManyRedirects = errors.New("too many redirects")
+// sameServer reports whether what the user entered for a may be sent to b: the same origin, or the same host with
+// encryption instead of without.
+func sameServer(a, b *url.URL) bool {
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		return map[string]string{"http": "80", "https": "443"}[u.Scheme]
+	}
+	if !strings.EqualFold(a.Hostname(), b.Hostname()) {
+		return false
+	}
+	return (a.Scheme == b.Scheme && port(a) == port(b)) || (a.Scheme == "http" && port(a) == "80" && b.Scheme == "https" && port(b) == "443")
+}
 
 // doGet sends one GET for a transfer. A ranged request goes to effective (the post-redirect URL recorded with the
 // checkpoint) when there is one: links like cdimage.debian.org redirect each request to a different mirror, and
 // mirrors can disagree on Last-Modified, which would look like a changed file. When the effective URL no longer
-// works (a signed link expired, a mirror dropped the file, the host is unreachable), the original link is used.
-// Sensitive custom headers are only sent to the original link's host.
+// works (a signed link expired, a mirror dropped the file, the host is unreachable, a web page comes instead of the
+// file), the original link is used. Sensitive custom headers are only sent to the original link's host.
 func (s *requestSettings) doGet(ctx context.Context, source, effective, byteRange, ifRange string) (*http.Response, error) {
 	if byteRange != "" && effective != "" && effective != source {
 		resp, err := s.get(ctx, source, effective, byteRange, ifRange)
 		if err == nil {
-			switch resp.StatusCode {
-			case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+			switch code := resp.StatusCode; {
+			case code >= 400 && code < 500 && code != http.StatusRequestTimeout && code != http.StatusRequestedRangeNotSatisfiable && code != http.StatusTooManyRequests,
+				code == http.StatusOK && isPageType(resp.Header.Get("Content-Type")):
 				resp.Body.Close()
 			default:
 				return resp, nil
@@ -127,12 +185,20 @@ func (s *requestSettings) get(ctx context.Context, source, target, byteRange, if
 	if err != nil {
 		return nil, err
 	}
-	sameHost := strings.EqualFold(req.URL.Hostname(), hostname(source))
+	from, err := url.Parse(source)
+	if err != nil {
+		return nil, err
+	}
+	same := sameServer(from, req.URL)
 	for name, values := range s.headers {
-		if !sameHost && s.sensitive[name] {
+		if !same && (s.sensitive[name] || name == "Authorization" || name == "Cookie") {
 			continue
 		}
 		req.Header[name] = values
+	}
+	if same && from.User != nil && req.URL.User == nil && req.Header.Get("Authorization") == "" {
+		password, _ := from.User.Password()
+		req.SetBasicAuth(from.User.Username(), password)
 	}
 	if s.userAgent != "" {
 		req.Header.Set("User-Agent", s.userAgent)
@@ -147,12 +213,16 @@ func (s *requestSettings) get(ctx context.Context, source, target, byteRange, if
 	return s.client.Do(req)
 }
 
-func hostname(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return ""
+// pcOffline reports whether this PC has no way out to any network. Nothing is sent: connecting a UDP socket only looks
+// up the route (to addresses reserved for documentation).
+func pcOffline() bool {
+	for _, address := range []string{"192.0.2.1:9", "[2001:db8::1]:9"} {
+		if c, err := net.Dial("udp", address); err == nil {
+			_ = c.Close()
+			return false
+		}
 	}
-	return u.Hostname()
+	return true
 }
 
 func proxyFunc(pp networkpolicy.ProxyPolicy, runtime *networkpolicy.RuntimePolicy) (func(*http.Request) (*url.URL, error), error) {
@@ -188,7 +258,7 @@ func proxyFunc(pp networkpolicy.ProxyPolicy, runtime *networkpolicy.RuntimePolic
 			return u, nil
 		}, nil
 	default: // system / unset: HTTP(S)_PROXY when set, else the Windows Internet Options proxy
-		return systemProxyFunc(), nil
+		return systemProxy, nil
 	}
 }
 
