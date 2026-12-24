@@ -208,6 +208,7 @@ func (m *Monitor) recordFailure(ctx context.Context, j *Job, errMsg string) {
 		// snapshot observed, under the job's state lock, so a cancellation committed meanwhile is never overwritten.
 		stateLock := m.manager.jobStateLock(j.ID)
 		stateLock.Lock()
+		m.manager.refreshFromActive(j)
 		observed := j.Status
 		j.Status = StatusFailed
 		j.Error = "Engine lost connection or task disappeared after repeated status check failures."

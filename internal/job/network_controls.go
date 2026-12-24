@@ -2,7 +2,9 @@ package job
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -75,15 +77,22 @@ func (m *Manager) runtimePolicyForJob(ctx context.Context, j *Job) (*networkpoli
 	return runtime, nil
 }
 
-func (m *Manager) effectiveDownloadLimit(ctx context.Context, desired int64) int64 {
+// globalDownloadLimit is the limit for all downloads together, 0 when there is none or Settings cannot be read.
+func (m *Manager) globalDownloadLimit(ctx context.Context) int64 {
 	if m.settings == nil {
-		return desired
+		return 0
 	}
 	st, err := m.settings.GetSettings(ctx)
 	if err != nil {
-		return desired
+		return 0
 	}
-	return networkpolicy.EffectiveLimit(st.Network.GlobalDownloadLimitBytesPerSecond, desired)
+	return st.Network.GlobalDownloadLimitBytesPerSecond
+}
+
+// setEffectiveLimits derives the limits the engine gets from the job's own limits and the global one.
+func setEffectiveLimits(j *Job, globalLimit int64) {
+	j.EffectiveDownloadLimitBytesPerSecond = networkpolicy.EffectiveLimit(globalLimit, j.NetworkPolicy.DownloadLimitBytesPerSecond)
+	j.EffectiveUploadLimitBytesPerSecond = j.NetworkPolicy.UploadLimitBytesPerSecond
 }
 
 func (m *Manager) prepareNetworkDispatch(ctx context.Context, j *Job, engine IEngine) error {
@@ -91,28 +100,35 @@ func (m *Manager) prepareNetworkDispatch(ctx context.Context, j *Job, engine IEn
 	if err != nil {
 		return err
 	}
-	effective := m.effectiveDownloadLimit(ctx, j.NetworkPolicy.DownloadLimitBytesPerSecond)
-	runtime.Policy.DownloadLimitBytesPerSecond = effective
-	j.EffectiveDownloadLimitBytesPerSecond = effective
-	j.EffectiveUploadLimitBytesPerSecond = j.NetworkPolicy.UploadLimitBytesPerSecond
+	setEffectiveLimits(j, m.globalDownloadLimit(ctx))
+	runtime.Policy.DownloadLimitBytesPerSecond = j.EffectiveDownloadLimitBytesPerSecond
 	j.SetRuntimeNetworkPolicy(runtime)
 
-	if controller, ok := engine.(IGlobalDownloadLimitController); ok && m.settings != nil {
-		st, settingsErr := m.settings.GetSettings(ctx)
-		if settingsErr == nil {
-			if err := m.applyCachedLimit("global:"+j.Engine, st.Network.GlobalDownloadLimitBytesPerSecond, func() error {
-				return controller.SetGlobalDownloadLimit(ctx, st.Network.GlobalDownloadLimitBytesPerSecond)
-			}); err != nil {
-				if IsEngineUnavailable(err) {
-					// OBS-1: keep the error chain so the scheduler holds the engine instead of failing the job.
-					return fmt.Errorf("failed to apply global download limit: %w", err)
-				}
-				// Keep the engine's reason (e.g. aria2 unreachable or rejecting the RPC secret); it never carries secrets.
-				return &AppError{Code: ErrNetworkSettingApplicationFailed, Message: fmt.Sprintf("failed to apply global download limit: %v", err)}
-			}
+	if err := m.applyGlobalLimit(ctx, j.Engine, engine); err != nil {
+		if IsEngineUnavailable(err) {
+			// OBS-1: keep the error chain so the scheduler holds the engine instead of failing the job.
+			return fmt.Errorf("failed to apply global download limit: %w", err)
 		}
+		// Keep the engine's reason (e.g. aria2 unreachable or rejecting the RPC secret); it never carries secrets.
+		return &AppError{Code: ErrNetworkSettingApplicationFailed, Message: fmt.Sprintf("failed to apply global download limit: %v", err)}
 	}
 	return nil
+}
+
+// applyGlobalLimit gives an engine that supports it the limit for all of its downloads together.
+func (m *Manager) applyGlobalLimit(ctx context.Context, name string, engine IEngine) error {
+	controller, ok := engine.(IGlobalDownloadLimitController)
+	if !ok || m.settings == nil {
+		return nil
+	}
+	st, err := m.settings.GetSettings(ctx)
+	if err != nil {
+		return nil // unknown for the moment; the reconciler applies it later
+	}
+	limit := st.Network.GlobalDownloadLimitBytesPerSecond
+	return m.applyCachedLimit("global:"+name, limit, func() error {
+		return controller.SetGlobalDownloadLimit(ctx, limit)
+	})
 }
 
 func (m *Manager) applyCachedLimit(key string, value int64, apply func() error) error {
@@ -169,18 +185,13 @@ func (m *Manager) UpdateNetworkLimits(ctx context.Context, id string, update Net
 	if update.DownloadLimitBytesPerSecond == nil && update.UploadLimitBytesPerSecond == nil {
 		return nil, &AppError{Code: ErrInvalidNetworkPolicy, Message: "at least one limit is required"}
 	}
-	old := *j
-	if update.DownloadLimitBytesPerSecond != nil {
-		if err := networkpolicy.ValidateBandwidth(*update.DownloadLimitBytesPerSecond); err != nil {
+	for _, limit := range []*int64{update.DownloadLimitBytesPerSecond, update.UploadLimitBytesPerSecond} {
+		if limit == nil {
+			continue
+		}
+		if err := networkpolicy.ValidateBandwidth(*limit); err != nil {
 			return nil, &AppError{Code: ErrInvalidNetworkPolicy, Message: err.Error()}
 		}
-		j.NetworkPolicy.DownloadLimitBytesPerSecond = *update.DownloadLimitBytesPerSecond
-	}
-	if update.UploadLimitBytesPerSecond != nil {
-		if err := networkpolicy.ValidateBandwidth(*update.UploadLimitBytesPerSecond); err != nil {
-			return nil, &AppError{Code: ErrInvalidNetworkPolicy, Message: err.Error()}
-		}
-		j.NetworkPolicy.UploadLimitBytesPerSecond = *update.UploadLimitBytesPerSecond
 	}
 	engine, ok := m.engines.Get(j.Engine)
 	if !ok {
@@ -193,46 +204,81 @@ func (m *Manager) UpdateNetworkLimits(ctx context.Context, id string, update Net
 	if update.UploadLimitBytesPerSecond != nil && !capabilities.PerJobUploadLimit {
 		return nil, &AppError{Code: ErrCapabilityNotSupported, Message: "per-job upload limits are unsupported"}
 	}
-	active := j.EngineID != "" && (j.Status == StatusDownloading || j.Status == StatusPaused || j.Status == StatusSeeding)
+	active := limitsApplyNow(j)
 	if active && (capabilities.StartupOnly["downloadLimit"] || capabilities.StartupOnly["uploadLimit"]) {
 		return nil, &AppError{Code: ErrCapabilityNotSupported, Message: "this limit is startup-only for the selected job"}
 	}
-	j.EffectiveDownloadLimitBytesPerSecond = m.effectiveDownloadLimit(ctx, j.NetworkPolicy.DownloadLimitBytesPerSecond)
-	j.EffectiveUploadLimitBytesPerSecond = j.NetworkPolicy.UploadLimitBytesPerSecond
 
+	globalLimit := m.globalDownloadLimit(ctx)
+	setLimits := func(j *Job) {
+		if update.DownloadLimitBytesPerSecond != nil {
+			j.NetworkPolicy.DownloadLimitBytesPerSecond = *update.DownloadLimitBytesPerSecond
+		}
+		if update.UploadLimitBytesPerSecond != nil {
+			j.NetworkPolicy.UploadLimitBytesPerSecond = *update.UploadLimitBytesPerSecond
+		}
+		setEffectiveLimits(j, globalLimit)
+	}
+	old := *j
 	if active {
+		setLimits(j)
 		if err := m.applyJobLimits(ctx, j, engine, true); err != nil {
 			return nil, &AppError{Code: ErrNetworkSettingApplicationFailed, Message: "failed to apply network limit"}
 		}
 	}
-	j.NetworkReconcilePending = false
-	j.UpdatedAt = time.Now()
-	if err := m.repo.Update(ctx, j); err != nil {
+	saved, err := m.mutateJob(ctx, id, userActionWait, func(j *Job) (bool, error) {
+		setLimits(j)
+		j.NetworkReconcilePending = false
+		j.UpdatedAt = time.Now()
+		return true, nil
+	})
+	if err != nil {
 		if active {
-			if rollbackErr := m.applyJobLimits(ctx, &old, engine, true); rollbackErr != nil {
+			if rollbackErr := m.applyJobLimits(ctx, &old, engine, true); rollbackErr != nil && !errors.Is(err, errJobBusy) {
 				return nil, &AppError{Code: ErrNetworkSettingStateAmbiguous, Message: "persistence and external rollback both failed"}
 			}
 		}
+		var appErr *AppError
+		if errors.As(err, &appErr) {
+			return nil, appErr
+		}
 		return nil, &AppError{Code: ErrInternalError, Message: "failed to persist network policy"}
 	}
-	m.publishWithData(EventJobNetworkUpdated, j, map[string]any{
-		"jobId": id, "networkPolicy": j.NetworkPolicy,
-		"effectiveDownloadLimitBytesPerSecond": j.EffectiveDownloadLimitBytesPerSecond,
-		"effectiveUploadLimitBytesPerSecond":   j.EffectiveUploadLimitBytesPerSecond,
+	if limitsApplyNow(saved) && !capabilities.StartupOnly["downloadLimit"] && !capabilities.StartupOnly["uploadLimit"] {
+		// Reaches the engine only when the job started running after it was read above.
+		if err := m.applyJobLimits(ctx, saved, engine, false); err != nil {
+			log.Printf("UpdateNetworkLimits: limits of job %s not applied yet: %v", id, err)
+		}
+	}
+	m.publishWithData(EventJobNetworkUpdated, saved, map[string]any{
+		"jobId": id, "networkPolicy": saved.NetworkPolicy,
+		"effectiveDownloadLimitBytesPerSecond": saved.EffectiveDownloadLimitBytesPerSecond,
+		"effectiveUploadLimitBytesPerSecond":   saved.EffectiveUploadLimitBytesPerSecond,
 	})
-	return j, nil
+	return saved, nil
 }
 
+// limitsApplyNow reports whether an engine works on the job, so that a changed limit has to reach it.
+func limitsApplyNow(j *Job) bool {
+	return j.EngineID != "" && hasLiveEngineTask(j.Status)
+}
+
+func hasLiveEngineTask(status JobStatus) bool {
+	return status == StatusDownloading || status == StatusPaused || status == StatusSeeding
+}
+
+// ReconcileNetworkPolicies brings the engines in line with the current limits.
 func (m *Manager) ReconcileNetworkPolicies(ctx context.Context) {
 	m.reconcileManagedTorrentProxy(ctx)
 	jobs, err := m.repo.List(ctx)
 	if err != nil {
 		return
 	}
+	globalLimit := m.globalDownloadLimit(ctx)
 	globalApplied := make(map[string]bool)
 	for i := range jobs {
 		j := &jobs[i]
-		if j.Status != StatusDownloading && j.Status != StatusPaused && j.Status != StatusSeeding {
+		if !hasLiveEngineTask(j.Status) {
 			continue
 		}
 		engine, ok := m.engines.Get(j.Engine)
@@ -240,22 +286,39 @@ func (m *Manager) ReconcileNetworkPolicies(ctx context.Context) {
 			continue
 		}
 		if !globalApplied[j.Engine] {
-			_ = m.prepareNetworkDispatch(ctx, j, engine)
 			globalApplied[j.Engine] = true
-		} else {
-			j.EffectiveDownloadLimitBytesPerSecond = m.effectiveDownloadLimit(ctx, j.NetworkPolicy.DownloadLimitBytesPerSecond)
-			j.EffectiveUploadLimitBytesPerSecond = j.NetworkPolicy.UploadLimitBytesPerSecond
+			_ = m.applyGlobalLimit(ctx, j.Engine, engine) // a failed attempt is repeated in the next round
 		}
 		if engine.Capabilities().StartupOnly["downloadLimit"] {
 			continue
 		}
-		if err := m.applyJobLimits(ctx, j, engine, false); err != nil {
-			j.NetworkReconcilePending = true
-		} else {
-			j.NetworkReconcilePending = false
+		m.reconcileJobLimits(ctx, j, engine, globalLimit)
+	}
+}
+
+// reconcileJobLimits applies the limits of one job and stores the outcome. j was read earlier, so only the limit
+// fields are written, into the current row; a job that is being saved is left to the next round.
+func (m *Manager) reconcileJobLimits(ctx context.Context, j *Job, engine IEngine, globalLimit int64) {
+	for attempt := 0; attempt < 2; attempt++ {
+		setEffectiveLimits(j, globalLimit)
+		pending := m.applyJobLimits(ctx, j, engine, false) != nil
+		stored, err := m.mutateJob(ctx, j.ID, 0, func(stored *Job) (bool, error) {
+			if !hasLiveEngineTask(stored.Status) {
+				return false, nil
+			}
+			before := *stored
+			setEffectiveLimits(stored, globalLimit)
+			stored.NetworkReconcilePending = pending
+			return stored.EffectiveDownloadLimitBytesPerSecond != before.EffectiveDownloadLimitBytesPerSecond ||
+				stored.EffectiveUploadLimitBytesPerSecond != before.EffectiveUploadLimitBytesPerSecond ||
+				stored.NetworkReconcilePending != before.NetworkReconcilePending, nil
+		})
+		if err != nil || !hasLiveEngineTask(stored.Status) ||
+			(stored.EffectiveDownloadLimitBytesPerSecond == j.EffectiveDownloadLimitBytesPerSecond &&
+				stored.EffectiveUploadLimitBytesPerSecond == j.EffectiveUploadLimitBytesPerSecond) {
+			return
 		}
-		j.UpdatedAt = time.Now()
-		_ = m.repo.Update(ctx, j)
+		j = stored // the user changed a limit since j was read: the engine gets the new one
 	}
 }
 

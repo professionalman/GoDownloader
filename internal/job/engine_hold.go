@@ -159,7 +159,7 @@ func (s *Scheduler) keepQueuedForEngineOutage(current *Job, observed JobStatus, 
 	current.SpeedBytesPerSecond = 0
 	current.ETASeconds = 0
 	current.UpdatedAt = time.Now()
-	won, err := s.repo.UpdateIfStatus(s.ctx, current, observed)
+	won, err := s.saveIfStatus(s.ctx, current, observed)
 	if err != nil {
 		log.Printf("scheduler: failed to record engine-wait reason for job %s: %v", current.ID, err)
 		return

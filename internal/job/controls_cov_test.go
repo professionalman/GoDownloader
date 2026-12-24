@@ -509,11 +509,11 @@ func TestCov_ReconcileNetworkPoliciesWithResultsBranches(t *testing.T) {
 func TestCov_EffectiveDownloadLimit(t *testing.T) {
 	m, _, _, cleanup, _ := setupManagerTest(t)
 	defer cleanup()
-	if got := m.effectiveDownloadLimit(context.Background(), 123); got != 123 {
+	if got := networkpolicy.EffectiveLimit(m.globalDownloadLimit(context.Background()), 123); got != 123 {
 		t.Fatalf("without settings got %d", got)
 	}
 	m.SetSettingsService(newSettingsSvc(t, 100))
-	if got := m.effectiveDownloadLimit(context.Background(), 500); got != 100 {
+	if got := networkpolicy.EffectiveLimit(m.globalDownloadLimit(context.Background()), 500); got != 100 {
 		t.Fatalf("global cap must apply, got %d", got)
 	}
 }

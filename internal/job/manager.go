@@ -190,6 +190,7 @@ func (m *Manager) SetScheduler(s *Scheduler) {
 		s.SetPublishFunc(m.publish)
 		s.SetEngineRegistry(m.engines)
 		s.SetAddActiveFunc(m.addActiveIfLive)
+		s.SetSaveFunc(m.saveIfStatus)
 		s.SetPrepareActiveJobFunc(m.prepareJobForActivation)
 		if gov != nil {
 			s.SetResourceGovernor(gov)
@@ -1301,32 +1302,39 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		return
 	}
 
+	// Fetching the metadata can take minutes. A job that was cancelled or removed meanwhile stays as it is: save then
+	// reports false.
+	waiting := j.Status
+	save := func() bool {
+		j.UpdatedAt = time.Now()
+		won, saveErr := m.saveIfStatus(ctx, j, waiting)
+		if saveErr != nil {
+			log.Printf("acquireTorrentMetadata: failed to save job %s: %v", jobID, saveErr)
+		}
+		return won || saveErr != nil
+	}
+	fail := func(reason string) {
+		j.Status = StatusFailed
+		j.Error = reason
+		if save() && ctx.Err() == nil {
+			m.publish(EventJobFailed, j)
+		}
+	}
+
 	eng, ok := m.engines.Get("qbittorrent")
 	if !ok {
-		j.Status = StatusFailed
-		j.Error = "engine not registered: qBittorrent"
-		j.UpdatedAt = time.Now()
-		m.repo.Update(ctx, j)
-		m.publish(EventJobFailed, j)
+		fail("engine not registered: qBittorrent")
 		return
 	}
 
 	torrentEng, ok := eng.(ITorrentEngine)
 	if !ok {
-		j.Status = StatusFailed
-		j.Error = "qBittorrent engine does not support torrent operations"
-		j.UpdatedAt = time.Now()
-		m.repo.Update(ctx, j)
-		m.publish(EventJobFailed, j)
+		fail("qBittorrent engine does not support torrent operations")
 		return
 	}
 
 	if (strings.HasPrefix(source, "torrent://") || filepath.Ext(source) == ".torrent") && torrentFilePath == "" {
-		j.Status = StatusFailed
-		j.Error = "torrent metainfo file path missing; cannot acquire metadata"
-		j.UpdatedAt = time.Now()
-		m.repo.Update(ctx, j)
-		m.publish(EventJobFailed, j)
+		fail("torrent metainfo file path missing; cannot acquire metadata")
 		return
 	}
 
@@ -1429,11 +1437,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		if ownership != nil {
 			reconciled, recErr := reconcileOwnership(ownership)
 			if recErr != nil {
-				j.Status = StatusFailed
-				j.Error = recErr.Error()
-				j.UpdatedAt = time.Now()
-				m.repo.Update(ctx, j)
-				m.publish(EventJobFailed, j)
+				fail(recErr.Error())
 				return
 			}
 			if reconciled {
@@ -1466,11 +1470,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 				if queryErr == nil && postOwnership != nil {
 					reconciled, recErr := reconcileOwnership(postOwnership)
 					if recErr != nil {
-						j.Status = StatusFailed
-						j.Error = recErr.Error()
-						j.UpdatedAt = time.Now()
-						m.repo.Update(ctx, j)
-						m.publish(EventJobFailed, j)
+						fail(recErr.Error())
 						return
 					}
 					if reconciled {
@@ -1481,11 +1481,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 			}
 
 			if addErr != nil {
-				j.Status = StatusFailed
-				j.Error = fmt.Sprintf("Failed to add torrent: %v", addErr)
-				j.UpdatedAt = time.Now()
-				m.repo.Update(ctx, j)
-				m.publish(EventJobFailed, j)
+				fail(fmt.Sprintf("Failed to add torrent: %v", addErr))
 				return
 			}
 		}
@@ -1493,8 +1489,11 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 
 	infoHash = strings.ToLower(infoHash)
 	j.EngineID = infoHash
-	j.UpdatedAt = time.Now()
-	m.repo.Update(ctx, j)
+	if !save() {
+		log.Printf("acquireTorrentMetadata: job %s changed while its torrent was added; removing the torrent", jobID)
+		_ = torrentEng.RemoveTorrent(context.Background(), infoHash, false)
+		return
+	}
 
 	// Authoritative duplicate check: verify if another active job owns this infoHash
 	if m.torrentRepo != nil && infoHash != "" {
@@ -1513,11 +1512,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 				log.Printf("acquireTorrentMetadata: failed to save torrent record for job %s: %v", jobID, createErr)
 				errText = fmt.Sprintf("%s; failed to preserve torrent retry metadata: %v", errText, createErr)
 			}
-			j.Status = StatusFailed
-			j.Error = errText
-			j.UpdatedAt = time.Now()
-			m.repo.Update(ctx, j)
-			m.publish(EventJobFailed, j)
+			fail(errText)
 			return
 		}
 		if rec != nil && rec.JobID != jobID {
@@ -1534,11 +1529,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 				log.Printf("acquireTorrentMetadata: failed to preserve torrent retry metadata for job %s: %v", jobID, createErr)
 				errTxt = fmt.Sprintf("%s (failed to preserve retry metadata: %v)", errTxt, createErr)
 			}
-			j.Status = StatusFailed
-			j.Error = errTxt
-			j.UpdatedAt = time.Now()
-			m.repo.Update(ctx, j)
-			m.publish(EventJobFailed, j)
+			fail(errTxt)
 			return
 		}
 
@@ -1677,11 +1668,7 @@ loop:
 							}
 
 							j.EngineID = infoHash
-							j.Status = StatusFailed
-							j.Error = fmt.Sprintf("failed to verify torrent stopped after metadata acquisition: %v", stopErr)
-							j.UpdatedAt = time.Now()
-							m.repo.Update(ctx, j)
-							m.publish(EventJobFailed, j)
+							fail(fmt.Sprintf("failed to verify torrent stopped after metadata acquisition: %v", stopErr))
 							return
 						}
 
@@ -1722,11 +1709,7 @@ loop:
 		}
 
 		j.EngineID = infoHash
-		j.Status = StatusFailed
-		j.Error = normErr
-		j.UpdatedAt = time.Now()
-		m.repo.Update(ctx, j)
-		m.publish(EventJobFailed, j)
+		fail(normErr)
 
 		if infoHash != "" {
 			_ = torrentEng.RemoveTorrent(ctx, infoHash, false)
@@ -1749,8 +1732,11 @@ loop:
 	j.TorrentInfo = metadata
 	j.TotalBytes = metadata.TotalSize
 	j.Status = StatusAwaitingSelection
-	j.UpdatedAt = time.Now()
-	m.repo.Update(ctx, j)
+	if !save() {
+		log.Printf("acquireTorrentMetadata: job %s changed before completion", jobID)
+		_ = torrentEng.RemoveTorrent(context.Background(), infoHash, false)
+		return
+	}
 
 	// Save torrent job record
 	if m.torrentRepo != nil {
@@ -1920,6 +1906,23 @@ func (m *Manager) StartTorrentWithPolicy(ctx context.Context, id string, selecti
 		}
 	}
 
+	// The engine work above takes a while: go on with the job as it is stored now. The lock keeps a cancellation out
+	// until the selection is saved.
+	stateLock, err := m.lockJobState(ctx, id, userActionWait)
+	if err != nil {
+		return nil, err
+	}
+	unlock := sync.OnceFunc(stateLock.Unlock)
+	defer unlock()
+	stored, err := m.getJobOrError(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if stored.Status != StatusAwaitingSelection {
+		return nil, errJobChanged
+	}
+	copyUserSettings(j, stored)
+
 	// 7. Retrieve torrent job record (stop immediately on real error)
 	var rec *TorrentJobRecord
 	if m.torrentRepo != nil {
@@ -1993,6 +1996,7 @@ func (m *Manager) StartTorrentWithPolicy(ctx context.Context, id string, selecti
 			return nil, fmt.Errorf("update job status: %w", err)
 		}
 	}
+	unlock()
 
 	// Fallback for test doubles created without scheduler
 	if m.scheduler == nil {
@@ -2102,6 +2106,9 @@ func (m *Manager) GetTorrentFiles(ctx context.Context, id string) ([]TorrentFile
 	return torrentEng.GetFiles(ctx, j.EngineID)
 }
 
+// errPauseTooLate answers a pause that arrives when the last bytes are there and the file is being saved.
+var errPauseTooLate = &AppError{Code: ErrInvalidJobState, Message: "The download has finished and its file is being saved. It can no longer be paused."}
+
 // Pause pauses an active or queued download.
 func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 	j, err := m.getJobOrError(ctx, id)
@@ -2113,51 +2120,70 @@ func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 		return nil, &AppError{Code: ErrInvalidJobState, Message: fmt.Sprintf("cannot pause a %s job", j.Status)}
 	}
 
-	// Pausing a QUEUED job
 	if j.Status == StatusQueued {
-		j.Status = StatusPaused
-		j.UpdatedAt = time.Now()
-		if err := m.repo.Update(ctx, j); err != nil {
-			return nil, fmt.Errorf("pause queued job: %w", err)
+		paused, err := m.transitionJob(ctx, id, StatusQueued, func(j *Job) {
+			j.Status = StatusPaused
+			j.Error = "" // the reason it was waiting ends here
+			j.UpdatedAt = time.Now()
+		})
+		if err != nil {
+			return nil, asAppError(err, "failed to save the paused state")
 		}
-		m.publish(EventJobUpdated, j)
-		return j, nil
+		return paused, nil
 	}
 
-	// Pausing an actively downloading job
+	// The engine is paused first and without the lock. The download can finish at the same moment; then nothing is
+	// written here and the progress monitor completes the job.
 	if j.EngineID != "" {
 		eng, ok := m.engines.Get(j.Engine)
 		if !ok {
 			return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine %q not available", j.Engine)}
 		}
-		if err := eng.Pause(ctx, j); err != nil {
-			return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine pause failed: %v", err)}
+		pauseErr := eng.Pause(ctx, j)
+		if m.engineFinished(ctx, eng, j) {
+			return m.finishedInsteadOfPaused(ctx, id)
+		}
+		if pauseErr != nil {
+			return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine pause failed: %v", pauseErr)}
 		}
 	}
 
-	j.Status = StatusPaused
-	j.Error = "" // an active download carries only the reason it was waiting, which ends here
-	j.SpeedBytesPerSecond = 0
-	j.ETASeconds = 0
-	j.UpdatedAt = time.Now()
-
-	var enqueueErr error
-	if m.queueRepo != nil {
-		enqueueErr = m.enqueueJob(ctx, j, QueueActionResume)
+	stateLock, err := m.lockJobState(ctx, id, userActionWait)
+	if errors.Is(err, errJobBusy) {
+		return m.finishedInsteadOfPaused(ctx, id)
 	}
-
-	if err := m.repo.Update(ctx, j); err != nil {
+	if err != nil {
+		return nil, err
+	}
+	defer stateLock.Unlock()
+	j, err = m.mutateJobLocked(ctx, id, func(j *Job) (bool, error) {
+		if j.Status == StatusCompleted || j.Status == StatusPaused {
+			return false, nil // finished, or the monitor already recorded the pause
+		}
+		if ValidateTransition(j.Status, StatusPaused) != nil {
+			return false, errJobChanged
+		}
+		j.Status = StatusPaused
+		j.Error = "" // an active download carries only the reason it was waiting, which ends here
+		j.SpeedBytesPerSecond = 0
+		j.ETASeconds = 0
+		j.UpdatedAt = time.Now()
+		return true, nil
+	})
+	if err != nil {
 		log.Printf("Pause: update job status for %s failed: %v", id, err)
-		if enqueueErr != nil {
-			return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to enqueue resume queue entry and update job status: %v", err)}
+		return nil, asAppError(err, "the download is paused, but this could not be saved")
+	}
+	if j.Status == StatusCompleted {
+		return j, nil
+	}
+
+	if m.queueRepo != nil {
+		if err := m.enqueueJob(ctx, j, QueueActionResume); err != nil {
+			// Resume creates a missing entry itself.
+			log.Printf("Pause: failed to add the queue entry of job %s: %v", id, err)
 		}
-		return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("pause succeeded externally but failed to update job status in DB: %v", err)}
 	}
-
-	if enqueueErr != nil {
-		return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to enqueue resume queue entry: %v", enqueueErr)}
-	}
-
 	m.removeActive(id)
 	m.publish(EventJobUpdated, j)
 
@@ -2166,6 +2192,34 @@ func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 	}
 
 	return j, nil
+}
+
+// engineFinished asks the engine whether the download that was just paused had already finished. A torrent keeps its
+// place in the engine after it finished, so pausing it stays possible.
+func (m *Manager) engineFinished(ctx context.Context, eng IEngine, j *Job) bool {
+	if j.Type == TypeTorrent {
+		return false
+	}
+	paused := *j
+	paused.Status = StatusPaused // the built-in engine starts a DOWNLOADING job it does not know
+	status, err := eng.Status(ctx, &paused)
+	return err == nil && status != nil && status.Status == StatusCompleted
+}
+
+func (m *Manager) finishedInsteadOfPaused(ctx context.Context, id string) (*Job, error) {
+	if j, err := m.repo.GetByID(ctx, id); err == nil && j != nil && j.Status == StatusCompleted {
+		return j, nil
+	}
+	return nil, errPauseTooLate
+}
+
+// asAppError keeps an error that is meant for the user and describes any other one as an internal problem.
+func asAppError(err error, what string) error {
+	var appErr *AppError
+	if errors.As(err, &appErr) {
+		return appErr
+	}
+	return &AppError{Code: ErrInternalError, Message: fmt.Sprintf("%s: %v", what, err)}
 }
 
 // Resume resumes a paused download via the queue scheduler.
@@ -2196,20 +2250,23 @@ func (m *Manager) Resume(ctx context.Context, id string) (*Job, error) {
 				return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to update queue entry: %v", err)}
 			}
 		} else {
-			if err := m.enqueueJob(ctx, j, QueueActionResume); err != nil {
+			if j.EngineID == "" {
+				action = QueueActionStart // paused before it ever started
+			}
+			if err := m.enqueueJob(ctx, j, action); err != nil {
 				return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to enqueue resume queue item: %v", err)}
 			}
 		}
 	}
 
-	j.Status = StatusQueued
-	j.Error = ""
-	j.UpdatedAt = time.Now()
-	if err := m.repo.Update(ctx, j); err != nil {
-		if m.queueRepo != nil {
-			m.queueRepo.Delete(ctx, j.ID)
-		}
-		return nil, fmt.Errorf("update job status: %w", err)
+	j, err = m.transitionJob(ctx, id, j.Status, func(j *Job) {
+		j.Status = StatusQueued
+		j.Error = ""
+		j.UpdatedAt = time.Now()
+	})
+	if err != nil {
+		m.dropUnusedQueueEntry(ctx, id, err)
+		return nil, asAppError(err, "failed to save the queued state")
 	}
 
 	// Fallback for test doubles created without scheduler
@@ -2266,11 +2323,7 @@ func (m *Manager) Resume(ctx context.Context, id string) (*Job, error) {
 		return j, nil
 	}
 
-	m.publish(EventJobUpdated, j)
-
-	if m.scheduler != nil {
-		m.scheduler.Kick()
-	}
+	m.scheduler.Kick()
 
 	return j, nil
 }
@@ -2390,7 +2443,10 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 // cannot be overwritten by SelectFormat. If selection (or another transition) won first, the cancel is
 // re-evaluated from the authoritative state, e.g. as an ordinary QUEUED cancellation that removes the queue entry.
 func (m *Manager) cancelAwaitingSelection(ctx context.Context, j *Job, attempt int) (*Job, error) {
+	stateLock := m.jobStateLock(j.ID)
+	stateLock.Lock()
 	won, err := m.repo.CancelAwaitingSelection(ctx, j.ID)
+	stateLock.Unlock()
 	if err != nil {
 		log.Printf("Cancel: CANCELLED state persistence failed for awaiting-selection job %s: %v", j.ID, err)
 		return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to persist cancel state: %v", err)}
@@ -2780,22 +2836,16 @@ func (m *Manager) Retry(ctx context.Context, id string) (*Job, error) {
 				}
 			}
 		}
-		j.Status = StatusAnalyzing
-		j.Name = "Analyzing..."
-		j.MediaInfo = nil
-		j.Error = ""
-		j.Progress = 0
-		j.CompletedBytes = 0
-		j.SpeedBytesPerSecond = 0
-		j.ETASeconds = 0
-		j.UpdatedAt = time.Now()
-
-		if err := m.repo.Update(ctx, j); err != nil {
-			log.Printf("Retry: failed to persist ANALYZING state for job %s: %v", j.ID, err)
-			return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to persist retry state: %v", err)}
+		j, err = m.transitionJob(ctx, id, j.Status, func(j *Job) {
+			j.Status = StatusAnalyzing
+			j.Name = "Analyzing..."
+			j.MediaInfo = nil
+			resetForRetry(j)
+		})
+		if err != nil {
+			log.Printf("Retry: failed to persist ANALYZING state for job %s: %v", id, err)
+			return nil, asAppError(err, "failed to persist retry state")
 		}
-
-		m.publish(EventJobUpdated, j)
 
 		go m.analyzeMedia(ctx, j.ID, j.Source)
 		return j, nil
@@ -2824,22 +2874,17 @@ func (m *Manager) Retry(ctx context.Context, id string) (*Job, error) {
 		}
 
 		choice := m.captureTorrentChoiceForRetry(ctx, j)
-		j.Status = StatusAnalyzing
-		j.Name = "Fetching metadata..."
-		j.TorrentInfo = nil
-		j.EngineID = ""
-		j.Error = ""
-		j.Progress = 0
-		j.CompletedBytes = 0
-		j.SpeedBytesPerSecond = 0
-		j.ETASeconds = 0
-		j.UpdatedAt = time.Now()
-
-		if err := m.repo.Update(ctx, j); err != nil {
-			log.Printf("Retry: failed to persist ANALYZING state for torrent job %s: %v", j.ID, err)
-			return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to persist retry state: %v", err)}
+		j, err = m.transitionJob(ctx, id, j.Status, func(j *Job) {
+			j.Status = StatusAnalyzing
+			j.Name = "Fetching metadata..."
+			j.TorrentInfo = nil
+			j.EngineID = ""
+			resetForRetry(j)
+		})
+		if err != nil {
+			log.Printf("Retry: failed to persist ANALYZING state for torrent job %s: %v", id, err)
+			return nil, asAppError(err, "failed to persist retry state")
 		}
-		m.publish(EventJobUpdated, j)
 
 		if choice != nil {
 			m.retryChoices.Store(j.ID, choice)
@@ -2867,18 +2912,13 @@ func (m *Manager) Retry(ctx context.Context, id string) (*Job, error) {
 		return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to enqueue retry job: %v", err)}
 	}
 
-	j.Error = ""
-	j.Progress = 0
-	j.CompletedBytes = 0
-	j.SpeedBytesPerSecond = 0
-	j.ETASeconds = 0
-	j.Status = StatusQueued
-	j.UpdatedAt = time.Now()
-	if err := m.repo.Update(ctx, j); err != nil {
-		if m.queueRepo != nil {
-			m.queueRepo.Delete(ctx, j.ID)
-		}
-		return nil, fmt.Errorf("update job status: %w", err)
+	j, err = m.transitionJob(ctx, id, j.Status, func(j *Job) {
+		j.Status = StatusQueued
+		resetForRetry(j)
+	})
+	if err != nil {
+		m.dropUnusedQueueEntry(ctx, id, err)
+		return nil, asAppError(err, "failed to persist retry state")
 	}
 
 	// Fallback for test doubles created without scheduler
@@ -2921,13 +2961,26 @@ func (m *Manager) Retry(ctx context.Context, id string) (*Job, error) {
 		return j, nil
 	}
 
-	m.publish(EventJobUpdated, j)
-
-	if m.scheduler != nil {
-		m.scheduler.Kick()
-	}
+	m.scheduler.Kick()
 
 	return j, nil
+}
+
+// dropUnusedQueueEntry removes the entry of a job that could not be queued. When another request changed the job
+// meanwhile, the entry can be the one that request needs and stays.
+func (m *Manager) dropUnusedQueueEntry(ctx context.Context, id string, cause error) {
+	if m.queueRepo != nil && !errors.Is(cause, errJobChanged) && !errors.Is(cause, errJobBusy) {
+		m.queueRepo.Delete(ctx, id)
+	}
+}
+
+func resetForRetry(j *Job) {
+	j.Error = ""
+	j.Progress = 0
+	j.CompletedBytes = 0
+	j.SpeedBytesPerSecond = 0
+	j.ETASeconds = 0
+	j.UpdatedAt = time.Now()
 }
 
 // ScheduleRetry enqueues a failed, paused, or queued job for retry with a future not_before time.
@@ -2963,14 +3016,14 @@ func (m *Manager) ScheduleRetry(ctx context.Context, id string, delay time.Durat
 		return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to enqueue delayed retry: %v", err)}
 	}
 
-	j.Error = ""
-	j.Status = StatusQueued
-	j.UpdatedAt = time.Now()
-	if err := m.repo.Update(ctx, j); err != nil {
-		return nil, fmt.Errorf("update job status: %w", err)
+	j, err = m.transitionJob(ctx, id, j.Status, func(j *Job) {
+		j.Error = ""
+		j.Status = StatusQueued
+		j.UpdatedAt = time.Now()
+	})
+	if err != nil {
+		return nil, asAppError(err, "failed to save the queued state")
 	}
-
-	m.publish(EventJobUpdated, j)
 
 	if m.scheduler != nil {
 		m.scheduler.Kick()
@@ -3085,7 +3138,11 @@ func (m *Manager) hydrateJob(ctx context.Context, j *Job) {
 	if j.DestinationDir == "" {
 		effDir := m.GetEffectiveDefaultDownloadDir(ctx)
 		j.DestinationDir = effDir
-		_ = m.repo.Update(ctx, j)
+		_, _ = m.mutateJob(ctx, j.ID, 0, func(stored *Job) (bool, error) {
+			missing := stored.DestinationDir == ""
+			stored.DestinationDir = effDir
+			return missing, nil
+		})
 	}
 	_ = m.hydrateTorrentState(ctx, j)
 }
@@ -3119,6 +3176,7 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 	stateLock := m.jobStateLock(j.ID)
 	stateLock.Lock()
 	defer stateLock.Unlock()
+	m.refreshFromActive(j)
 	observed := j.Status
 	persist := func() bool {
 		won, err := m.persistObservedState(ctx, j, observed)
@@ -3566,10 +3624,14 @@ func (m *Manager) SetJobPriority(ctx context.Context, id string, p JobPriority) 
 		return nil, err
 	}
 
-	oldPriority := j.Priority
-	if oldPriority == p {
+	if j.Priority == p {
 		return j, nil
 	}
+	stateLock, err := m.lockJobState(ctx, id, userActionWait)
+	if err != nil {
+		return nil, err
+	}
+	defer stateLock.Unlock()
 
 	// Read queue entry position if present
 	var entry *QueueEntry
@@ -3581,25 +3643,28 @@ func (m *Manager) SetJobPriority(ctx context.Context, id string, p JobPriority) 
 		}
 	}
 
-	if entry != nil && m.queueRepo != nil {
+	if entry != nil {
 		// Job has a queue entry - calculate next position in target lane and update atomically
 		nextPos, posErr := m.queueRepo.NextPosition(ctx, p)
 		if posErr != nil {
 			return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to calculate next position: %v", posErr)}
 		}
-
 		if err := m.repo.UpdateJobPriorityAndQueuePosition(ctx, id, p, nextPos); err != nil {
 			return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("atomic priority update failed: %v", err)}
 		}
-		j.Priority = p
-		j.UpdatedAt = time.Now()
+		if j, err = m.getJobOrError(ctx, id); err != nil {
+			return nil, err
+		}
+		m.copyUserSettingsToActive(j)
 	} else {
 		// Job without queue entry (running or terminal)
-		j.Priority = p
-		j.UpdatedAt = time.Now()
-		if err := m.repo.Update(ctx, j); err != nil {
-			j.Priority = oldPriority
-			return nil, fmt.Errorf("update job priority: %w", err)
+		j, err = m.mutateJobLocked(ctx, id, func(j *Job) (bool, error) {
+			j.Priority = p
+			j.UpdatedAt = time.Now()
+			return true, nil
+		})
+		if err != nil {
+			return nil, asAppError(err, "failed to save the priority")
 		}
 	}
 
@@ -3671,15 +3736,17 @@ func (m *Manager) RunNow(ctx context.Context, id string) (*Job, error) {
 	}
 
 	if j.Status == StatusPaused {
-		j.Status = StatusQueued
-		j.Error = "" // a queued job shows job.error as its waiting reason (OBS-1); drop a stale pause-time error
-		j.UpdatedAt = now
-		if err := m.repo.Update(ctx, j); err != nil {
-			return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to update job status: %v", err)}
+		j, err = m.transitionJob(ctx, id, StatusPaused, func(j *Job) {
+			j.Status = StatusQueued
+			j.Error = "" // a queued job shows job.error as its waiting reason (OBS-1); drop a stale pause-time error
+			j.UpdatedAt = now
+		})
+		if err != nil {
+			return nil, asAppError(err, "failed to update job status")
 		}
+	} else {
+		m.publish(EventJobUpdated, j)
 	}
-
-	m.publish(EventJobUpdated, j)
 
 	if m.scheduler != nil {
 		m.scheduler.Kick()
@@ -3846,7 +3913,7 @@ func (m *Manager) persistDispatchFailure(ctx context.Context, j *Job, qj *Queued
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()
 
-	won, err := m.repo.UpdateIfStatus(ctx, j, expected)
+	won, err := m.saveIfStatus(ctx, j, expected)
 	if err == nil && !won {
 		log.Printf("persistDispatchFailure: job %s changed state during dispatch; %s not persisted", j.ID, targetStatus)
 		return &DispatchHandledError{Err: dispatchErr}
@@ -3927,8 +3994,8 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		}
 		return fmt.Errorf("job %s not found: %v", qj.JobID, err)
 	}
-	if j.Status == StatusCancelled || j.Status == StatusCompleted || j.Status == StatusFailed {
-		// Cancelled (or otherwise finished) after the scheduler selected it: nothing to start.
+	if j.Status != StatusQueued {
+		// Paused, cancelled or finished after the scheduler selected it: nothing to start.
 		return &DispatchHandledError{Err: fmt.Errorf("job %s is %s; dispatch skipped", j.ID, j.Status)}
 	}
 	// Linearization point: every state write below is conditional on the job still being in this observed state.
@@ -3962,7 +4029,7 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 	if qj.Action == QueueActionStart && j.Type == TypeDownload && j.Engine == "aria2" && j.WorkDir == "" && m.storageService != nil {
 		if res, resErr := m.resolveJobStorage(ctx, "", targetDir, j.ConflictPolicy, j.ID, true); resErr == nil && res.WorkDir != "" {
 			j.WorkDir = res.WorkDir
-			won, updErr := m.repo.UpdateIfStatus(ctx, j, observed)
+			won, updErr := m.saveIfStatus(ctx, j, observed)
 			if updErr != nil {
 				return m.persistDispatchFailure(ctx, j, qj, StatusFailed, fmt.Errorf("failed to persist staging directory: %w", updErr))
 			}
@@ -3997,7 +4064,7 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		}
 		if j.TotalBytes != selBytes {
 			j.TotalBytes = selBytes
-			if won, err := m.repo.UpdateIfStatus(ctx, j, observed); err == nil && !won {
+			if won, err := m.saveIfStatus(ctx, j, observed); err == nil && !won {
 				return &DispatchHandledError{Err: fmt.Errorf("job %s changed state during dispatch", j.ID)}
 			} else if err != nil {
 				log.Printf("dispatchQueuedJob: failed to persist repaired TotalBytes for job %s: %v", j.ID, err)
@@ -4102,10 +4169,18 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		}
 	}
 
+	globalLimit := m.globalDownloadLimit(ctx)
+	stateLock := m.jobStateLock(j.ID)
+	stateLock.Lock()
+	if stored, getErr := m.repo.GetByID(ctx, j.ID); getErr == nil && stored != nil {
+		copyUserSettings(j, stored) // the user may have changed them while the engine started
+	}
+	setEffectiveLimits(j, globalLimit)
 	j.Status = StatusDownloading
 	j.Error = ""
 	j.UpdatedAt = time.Now()
 	won, err := m.repo.UpdateIfStatus(ctx, j, observed)
+	stateLock.Unlock()
 	if err != nil {
 		log.Printf("dispatchQueuedJob: update job %s status to DOWNLOADING failed: %v", j.ID, err)
 		return &DispatchPersistenceError{
@@ -4151,16 +4226,25 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		}
 	}
 
-	// Register and announce the running job under the state lock: a cancellation that committed after the
-	// DOWNLOADING write (and handed its lease release to endDispatch) is fully visible here, so a cancelled job is
-	// never re-inserted into the active set or announced as DOWNLOADING after its cancellation.
-	stateLock := m.jobStateLock(j.ID)
+	// Register and announce the running job under the state lock, from the stored row: a cancellation, pause or change
+	// of a limit that committed after the DOWNLOADING write is visible here. A job that no longer runs is never put
+	// into the active set or announced as DOWNLOADING.
 	stateLock.Lock()
-	if !m.dispatchCancelled(j.ID) {
-		m.addActive(j)
+	stored, getErr := m.repo.GetByID(ctx, j.ID)
+	running := getErr == nil && stored != nil && engineObservable(stored.Status) && !m.dispatchCancelled(j.ID)
+	if running {
+		copyUserSettings(j, stored)
+		active := *j
+		m.addActive(&active)
 		m.publish(EventJobUpdated, j)
 	}
 	stateLock.Unlock()
+	if running {
+		// Only a limit changed while the engine started is sent again; the reconciler repeats a failed attempt.
+		if err := m.applyJobLimits(ctx, j, eng, false); err != nil {
+			log.Printf("dispatchQueuedJob: limits of job %s not applied yet: %v", j.ID, err)
+		}
+	}
 	return nil
 }
 
@@ -4439,7 +4523,9 @@ func (m *Manager) addActiveIfLive(j *Job) {
 	stateLock.Lock()
 	defer stateLock.Unlock()
 	if latest, err := m.repo.GetByID(context.Background(), j.ID); err == nil && latest != nil && engineObservable(latest.Status) {
-		m.addActive(j)
+		active := *j
+		copyUserSettings(&active, latest)
+		m.addActive(&active)
 	}
 }
 
@@ -4523,9 +4609,11 @@ func (m *Manager) releaseCancelledJob(jobID string, observed JobStatus) {
 func (m *Manager) updateActiveJobFinalization(jobID, finalPath, name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if active, ok := m.activeJobs[jobID]; ok && active != nil {
-		active.FinalPath = finalPath
-		active.Name = name
+	if active := m.activeJobs[jobID]; active != nil {
+		updated := *active
+		updated.FinalPath = finalPath
+		updated.Name = name
+		m.activeJobs[jobID] = &updated
 	}
 }
 
@@ -4533,7 +4621,9 @@ func (m *Manager) updateActiveJobSeedingState(jobID string, record *TorrentJobRe
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if active := m.activeJobs[jobID]; active != nil {
-		synchronizeJobSeedingState(active, record)
+		updated := *active
+		synchronizeJobSeedingState(&updated, record)
+		m.activeJobs[jobID] = &updated
 	}
 }
 
@@ -4571,11 +4661,14 @@ func (m *Manager) finalizeCompletedTorrentWithReason(ctx context.Context, j *Job
 }
 
 func (m *Manager) finalizeCompletedTorrentWithReasonLocked(ctx context.Context, j *Job, stopReason string) error {
-	if current, err := m.repo.GetByID(ctx, j.ID); err == nil && current != nil && current.Status == StatusCompleted && !current.EngineCleanupPending {
-		*j = *current
-		return nil
-	}
 	candidate := *j
+	if current, err := m.repo.GetByID(ctx, j.ID); err == nil && current != nil {
+		if (current.Status == StatusCompleted && !current.EngineCleanupPending) || current.Status == StatusCancelled || current.Status == StatusFailed {
+			*j = *current
+			return nil
+		}
+		copyUserSettings(&candidate, current)
+	}
 	candidate.FinalPath = candidate.DestinationDir
 	candidate.Status = StatusCompleted
 	candidate.Progress = 100

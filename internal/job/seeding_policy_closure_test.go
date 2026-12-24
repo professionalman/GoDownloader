@@ -557,7 +557,10 @@ func TestPausedTorrentPolicyUpdateIsHydratedOnResumeDispatch(t *testing.T) {
 		t.Fatalf("UpdateSeedingPolicy failed: %v", err)
 	}
 
-	// Dispatch queued resume
+	// The user resumes the job: only a queued job is dispatched.
+	if _, err := manager.transitionJob(context.Background(), j.ID, StatusPaused, func(j *Job) { j.Status = StatusQueued }); err != nil {
+		t.Fatal(err)
+	}
 	if err := manager.DispatchQueuedJob(context.Background(), &QueuedJob{JobID: j.ID, Action: QueueActionResume}); err != nil {
 		t.Fatalf("DispatchQueuedJob failed: %v", err)
 	}
@@ -586,6 +589,10 @@ func TestPausedTorrentRatioPolicySurvivesResume(t *testing.T) {
 		t.Fatalf("UpdateSeedingPolicy failed: %v", err)
 	}
 
+	// The user resumes the job: only a queued job is dispatched.
+	if _, err := manager.transitionJob(context.Background(), j.ID, StatusPaused, func(j *Job) { j.Status = StatusQueued }); err != nil {
+		t.Fatal(err)
+	}
 	if err := manager.DispatchQueuedJob(context.Background(), &QueuedJob{JobID: j.ID, Action: QueueActionResume}); err != nil {
 		t.Fatalf("DispatchQueuedJob failed: %v", err)
 	}

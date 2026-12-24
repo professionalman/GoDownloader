@@ -207,7 +207,7 @@ func TestSchedulerReconciliation_HydratesTorrentAfterResumePersistenceFailure(t 
 		Mode:       networkpolicy.SeedingModeRatio,
 		RatioLimit: &ratioVal,
 	}
-	mgr, sched, failRepo, _, _, j := setupReconciliationTestEnv(t, StatusPaused, policy)
+	mgr, sched, failRepo, _, _, j := setupReconciliationTestEnv(t, StatusQueued, policy)
 	ctx := context.Background()
 
 	failRepo.failUpdateCount = 1
