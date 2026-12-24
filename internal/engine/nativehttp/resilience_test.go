@@ -330,6 +330,24 @@ func TestUnusableAnswersToFurtherConnections(t *testing.T) {
 	}
 }
 
+// stuck sends the first bytes of an answer and then nothing until the client goes away.
+type stuck struct {
+	http.ResponseWriter
+	left int64
+	done <-chan struct{}
+}
+
+func (s *stuck) Write(b []byte) (int, error) {
+	n := int(min(int64(len(b)), s.left))
+	s.left -= int64(n)
+	if _, err := s.ResponseWriter.Write(b[:n]); err != nil || n == len(b) {
+		return n, err
+	}
+	s.ResponseWriter.(http.Flusher).Flush()
+	<-s.done
+	return n, io.ErrShortWrite
+}
+
 // A server without ETag that ignores If-Range: only the date tells that the file was replaced by one of the same size.
 func TestFileReplacedBySameSizeIsNoticedByItsDate(t *testing.T) {
 	for _, connections := range []int{1, 4} {
@@ -346,7 +364,11 @@ func TestFileReplacedBySameSizeIsNoticedByItsDate(t *testing.T) {
 				w.Header().Set("Accept-Ranges", "bytes")
 				w.Header().Set("Content-Type", "application/octet-stream")
 				r.Header.Del("If-Range")
-				http.ServeContent(&paced{ResponseWriter: w, perSecond: 3 << 20, done: r.Context().Done(), began: time.Now()}, r, "", time.Time{}, bytes.NewReader(content))
+				if !replaced.Load() {
+					// No answer is complete before the file is replaced, however slow this machine is.
+					w = &stuck{ResponseWriter: w, left: (3 << 20) / 2 / int64(connections), done: r.Context().Done()}
+				}
+				http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(content))
 			}))
 			defer srv.Close()
 			e, st := testEngine()
@@ -355,7 +377,7 @@ func TestFileReplacedBySameSizeIsNoticedByItsDate(t *testing.T) {
 			if _, err := e.Start(context.Background(), j, j.WorkDir); err != nil {
 				t.Fatal(err)
 			}
-			waitStatus(t, e, j, func(*job.EngineStatus) bool { return st.get(j.ID).VerifiedBytes > 1<<20 })
+			waitStatus(t, e, j, func(*job.EngineStatus) bool { return st.get(j.ID).VerifiedBytes > 512<<10 })
 			_ = e.Pause(context.Background(), j)
 			replaced.Store(true)
 			if err := e.Resume(context.Background(), j); err != nil {
