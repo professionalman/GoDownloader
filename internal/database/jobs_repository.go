@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"downloader/internal/job"
@@ -366,12 +368,28 @@ func (r *SQLiteJobRepository) GetByID(ctx context.Context, id string) (*job.Job,
 	return &j, nil
 }
 
-// List retrieves all jobs ordered by creation time (newest first).
-func (r *SQLiteJobRepository) List(ctx context.Context) ([]job.Job, error) {
-	query := fmt.Sprintf(`SELECT %s FROM jobs ORDER BY created_at DESC`, jobColumns)
-	rows, err := r.db.conn.QueryContext(ctx, query)
+// GetByIDs retrieves the jobs with the given IDs in no particular order. IDs without a job are left out.
+func (r *SQLiteJobRepository) GetByIDs(ctx context.Context, ids []string) ([]job.Job, error) {
+	jobs := make([]job.Job, 0, len(ids))
+	for chunk := range slices.Chunk(ids, 500) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		query := fmt.Sprintf(`SELECT %s FROM jobs WHERE id IN (?%s)`, jobColumns, strings.Repeat(", ?", len(chunk)-1))
+		found, err := r.queryJobs(ctx, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("get jobs: %w", err)
+		}
+		jobs = append(jobs, found...)
+	}
+	return jobs, nil
+}
+
+func (r *SQLiteJobRepository) queryJobs(ctx context.Context, query string, args ...any) ([]job.Job, error) {
+	rows, err := r.db.conn.QueryContext(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list jobs: %w", err)
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -386,25 +404,25 @@ func (r *SQLiteJobRepository) List(ctx context.Context) ([]job.Job, error) {
 	return jobs, rows.Err()
 }
 
+// List retrieves all jobs ordered by creation time (newest first).
+func (r *SQLiteJobRepository) List(ctx context.Context) ([]job.Job, error) {
+	query := fmt.Sprintf(`SELECT %s FROM jobs ORDER BY created_at DESC`, jobColumns)
+	jobs, err := r.queryJobs(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list jobs: %w", err)
+	}
+	return jobs, nil
+}
+
 // ListRecoverable returns all jobs that should be recovered on startup.
 // These are jobs with non-terminal, non-failed statuses.
 func (r *SQLiteJobRepository) ListRecoverable(ctx context.Context) ([]job.Job, error) {
 	query := fmt.Sprintf(`SELECT %s FROM jobs WHERE status IN ('queued', 'downloading', 'paused', 'analyzing', 'processing', 'awaiting_selection', 'seeding') ORDER BY created_at ASC`, jobColumns)
-	rows, err := r.db.conn.QueryContext(ctx, query)
+	jobs, err := r.queryJobs(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list recoverable jobs: %w", err)
 	}
-	defer rows.Close()
-
-	var jobs []job.Job
-	for rows.Next() {
-		j, err := scanJob(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan job: %w", err)
-		}
-		jobs = append(jobs, j)
-	}
-	return jobs, rows.Err()
+	return jobs, nil
 }
 
 // CountDownloading returns the total number of jobs with status = 'downloading'.
@@ -420,21 +438,11 @@ func (r *SQLiteJobRepository) CountDownloading(ctx context.Context) (int, error)
 // ListPendingEngineCleanups returns all completed torrent jobs requiring engine cleanup.
 func (r *SQLiteJobRepository) ListPendingEngineCleanups(ctx context.Context) ([]job.Job, error) {
 	query := fmt.Sprintf(`SELECT %s FROM jobs WHERE status = 'completed' AND type = 'torrent' AND engine_cleanup_pending = 1 ORDER BY created_at ASC`, jobColumns)
-	rows, err := r.db.conn.QueryContext(ctx, query)
+	jobs, err := r.queryJobs(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("list pending engine cleanups: %w", err)
 	}
-	defer rows.Close()
-
-	var jobs []job.Job
-	for rows.Next() {
-		j, err := scanJob(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan job: %w", err)
-		}
-		jobs = append(jobs, j)
-	}
-	return jobs, rows.Err()
+	return jobs, nil
 }
 
 // DeleteJobCascade removes a job and all associated child records across all tables in a single SQLite transaction.

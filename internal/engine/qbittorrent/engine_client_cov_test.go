@@ -137,7 +137,7 @@ func TestCov_UnavailableErrorAccessors(t *testing.T) {
 	}
 	inner := errors.New("refused")
 	wrapped := &UnavailableError{Msg: "down", Err: inner}
-	if wrapped.Error() != "down: refused" || wrapped.Summary() != "down" || !errors.Is(wrapped, inner) {
+	if wrapped.Error() != "down (refused)" || wrapped.Summary() != "down" || !errors.Is(wrapped, inner) {
 		t.Fatalf("wrapped error accessors wrong: %q", wrapped.Error())
 	}
 }

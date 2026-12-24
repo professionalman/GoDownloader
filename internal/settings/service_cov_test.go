@@ -896,7 +896,6 @@ func TestCov_ResolveJobPolicyOverrides(t *testing.T) {
 
 func TestCov_ResolveJobPolicyErrors(t *testing.T) {
 	ctx := context.Background()
-	httpsProxy := &networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeCustom, Protocol: networkpolicy.ProxyProtocolSOCKS5, Host: "h", Port: 1}
 	cases := []struct {
 		name    string
 		jobType string
@@ -912,11 +911,6 @@ func TestCov_ResolveJobPolicyErrors(t *testing.T) {
 		{"torrent rejects UA", "torrent", &networkpolicy.JobNetworkPolicyOverride{UserAgent: ptr("x")}, nil, "not supported for torrent jobs", nil},
 		{"non-torrent upload", "media", &networkpolicy.JobNetworkPolicyOverride{UploadLimitBytesPerSecond: ptr(int64(1))}, nil, "upload limits are supported only for torrent", nil},
 		{"media split", "media", &networkpolicy.JobNetworkPolicyOverride{DirectConnections: &networkpolicy.DirectConnectionPolicy{Split: 1, MaxConnectionsPerServer: 1, MinSplitSizeBytes: 1 << 20}}, nil, "unsupported for media jobs", nil},
-		{"download socks proxy", "download", &networkpolicy.JobNetworkPolicyOverride{Proxy: httpsProxy}, nil, "only custom HTTP proxies", nil},
-		{"global proxy password read fails", "media", nil, func(e *covEnv) {
-			e.secrets.data[k3("settings", "global", "proxy_password")] = []byte("x")
-			e.secrets.fail("get", "settings", "global", "proxy_password", errBoom)
-		}, "", errBoom},
 		{"override password without usable store", "media", &networkpolicy.JobNetworkPolicyOverride{ProxyPassword: ptr("p")},
 			func(e *covEnv) { e.useUnavailableStore() }, "", securestore.ErrUnavailable},
 		{"override password put fails", "media", &networkpolicy.JobNetworkPolicyOverride{ProxyPassword: ptr("p")},
@@ -977,30 +971,27 @@ func TestCov_ResolveJobPolicyEnvironmentProxyPassword(t *testing.T) {
 	}
 }
 
-func TestCov_RuntimePolicyForJobErrors(t *testing.T) {
+// A secret that cannot be read does not stop the job: it starts without it.
+func TestCov_RuntimePolicyForJobWithoutReadableSecrets(t *testing.T) {
 	ctx := context.Background()
-	sensitive := networkpolicy.JobNetworkPolicy{HTTPHeaders: []networkpolicy.HTTPHeader{{Name: "Cookie", Sensitive: true}}}
-
-	e := newCovEnv(t, false)
-	if _, err := e.svc.RuntimePolicyForJob(ctx, "j", sensitive); !errors.Is(err, securestore.ErrUnavailable) {
-		t.Errorf("no store err = %v", err)
+	policy := networkpolicy.JobNetworkPolicy{
+		HTTPHeaders: []networkpolicy.HTTPHeader{{Name: "Cookie", Sensitive: true}},
+		Proxy:       networkpolicy.ProxyPolicy{HasPassword: true, SecretSource: "encrypted"},
 	}
-	// Without a store, an encrypted proxy password simply cannot be loaded.
-	rt, err := e.svc.RuntimePolicyForJob(ctx, "j", networkpolicy.JobNetworkPolicy{Proxy: networkpolicy.ProxyPolicy{HasPassword: true, SecretSource: "encrypted"}})
-	if err != nil || rt.ProxyPassword != "" {
-		t.Errorf("no store proxy = %+v %v", rt, err)
+	failing := newCovEnv(t, true)
+	for _, field := range []string{"header:cookie", "proxy_password"} {
+		failing.secrets.data[k3("job", "j", field)] = []byte("x")
+		failing.secrets.fail("get", "job", "j", field, errBoom)
 	}
-
-	e = newCovEnv(t, true)
-	e.secrets.data[k3("job", "j", "header:cookie")] = []byte("x")
-	e.secrets.fail("get", "job", "j", "header:cookie", errBoom)
-	if _, err := e.svc.RuntimePolicyForJob(ctx, "j", sensitive); !errors.Is(err, errBoom) {
-		t.Errorf("header get err = %v", err)
+	for name, e := range map[string]*covEnv{"no storage": newCovEnv(t, false), "read error": failing, "nothing stored": newCovEnv(t, true)} {
+		rt, err := e.svc.RuntimePolicyForJob(ctx, "j", policy)
+		if err != nil || rt.ProxyPassword != "" || len(rt.HeaderValues) != 0 {
+			t.Errorf("%s: %+v, %v", name, rt, err)
+		}
 	}
-	e.secrets.data[k3("job", "j", "proxy_password")] = []byte("x")
-	e.secrets.fail("get", "job", "j", "proxy_password", errBoom)
-	if _, err := e.svc.RuntimePolicyForJob(ctx, "j", networkpolicy.JobNetworkPolicy{Proxy: networkpolicy.ProxyPolicy{HasPassword: true}}); !errors.Is(err, errBoom) {
-		t.Errorf("proxy get err = %v", err)
+	failing.secrets.fail("has", SecretScopeSettings, SecretOwnerGlobal, SecretFieldQBitPass, errBoom)
+	if _, err := failing.svc.RuntimePolicyForJob(ctx, "j", policy); !errors.Is(err, errBoom) {
+		t.Errorf("unreadable settings: %v", err)
 	}
 }
 

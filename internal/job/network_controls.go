@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,18 +20,22 @@ type NetworkLimitUpdate struct {
 
 func (m *Manager) CapabilityProfiles() map[string]networkpolicy.JobCapabilities {
 	result := make(map[string]networkpolicy.JobCapabilities, 3)
-	direct := "aria2"
-	if namer, ok := m.engines.(directEngineNamer); ok {
-		direct = namer.DirectEngineName()
-	}
 	for kind, engineName := range map[string]string{
-		TypeDownload: direct, TypeMedia: "ytdlp", TypeTorrent: "qbittorrent",
+		TypeDownload: m.directEngineName(), TypeMedia: "ytdlp", TypeTorrent: "qbittorrent",
 	} {
 		if engine, ok := m.engines.Get(engineName); ok {
 			result[kind] = networkpolicy.ProjectCapabilities(engine.Capabilities(), true)
 		}
 	}
 	return result
+}
+
+// directEngineName is the engine new plain HTTP(S) downloads use.
+func (m *Manager) directEngineName() string {
+	if namer, ok := m.engines.(directEngineNamer); ok {
+		return namer.DirectEngineName()
+	}
+	return "aria2"
 }
 
 func (m *Manager) ResolveCapabilities(sources []string) networkpolicy.JobCapabilities {
@@ -61,20 +66,31 @@ func (m *Manager) JobCapabilities(ctx context.Context, id string) (networkpolicy
 	return result, nil
 }
 
+// runtimePolicyForJob is the policy a job starts or continues with, taken from the job and the current Settings.
 func (m *Manager) runtimePolicyForJob(ctx context.Context, j *Job) (*networkpolicy.RuntimePolicy, error) {
-	if runtime := j.RuntimeNetworkPolicy(); runtime != nil {
-		copyRuntime := *runtime
-		copyRuntime.Policy = j.NetworkPolicy
-		return &copyRuntime, nil
-	}
 	if m.settings == nil {
-		return &networkpolicy.RuntimePolicy{Policy: j.NetworkPolicy, HeaderValues: map[string]string{}}, nil
+		runtime := networkpolicy.RuntimePolicy{HeaderValues: map[string]string{}}
+		if known := j.RuntimeNetworkPolicy(); known != nil {
+			runtime = *known
+		}
+		runtime.Policy = j.NetworkPolicy
+		return &runtime, nil
 	}
 	runtime, err := m.settings.RuntimePolicyForJob(ctx, j.ID, j.NetworkPolicy)
 	if err != nil {
-		return nil, &AppError{Code: ErrSecretStorageUnavailable, Message: err.Error()}
+		return nil, &AppError{Code: ErrInternalError, Message: "the network settings could not be read: " + err.Error()}
 	}
 	return runtime, nil
+}
+
+// checkProxySupport refuses a proxy type the engine of a job cannot use.
+func checkProxySupport(engineName string, engine IEngine, proxy networkpolicy.ProxyPolicy) error {
+	supported := engine.Capabilities().ProxyProtocols
+	if proxy.Mode != networkpolicy.ProxyModeCustom || len(supported) == 0 || slices.Contains(supported, proxy.Protocol) {
+		return nil
+	}
+	return &AppError{Code: ErrInvalidProxyConfiguration, Message: engineDisplayName(engineName) +
+		" supports only HTTP proxies. Choose the built-in engine in Settings > Direct Downloads, or use an HTTP proxy."}
 }
 
 // globalDownloadLimit is the limit for all downloads together, 0 when there is none or Settings cannot be read.
@@ -98,6 +114,9 @@ func setEffectiveLimits(j *Job, globalLimit int64) {
 func (m *Manager) prepareNetworkDispatch(ctx context.Context, j *Job, engine IEngine) error {
 	runtime, err := m.runtimePolicyForJob(ctx, j)
 	if err != nil {
+		return err
+	}
+	if err := checkProxySupport(j.Engine, engine, runtime.Policy.Proxy); err != nil {
 		return err
 	}
 	setEffectiveLimits(j, m.globalDownloadLimit(ctx))
@@ -350,8 +369,7 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 		)
 	}
 
-	current, settingsErr := m.settings.GetSettings(ctx)
-	if settingsErr != nil {
+	if _, err := m.settings.GetSettings(ctx); err != nil {
 		return append(results,
 			appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: "desired state is awaiting reconciliation"},
 			appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: "desired state is awaiting reconciliation"},
@@ -359,24 +377,36 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 		)
 	}
 
-	if engine, ok := m.engines.Get("aria2"); !ok {
-		results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "aria2 is unavailable; desired state remains pending"})
-	} else if controller, supported := engine.(IGlobalDownloadLimitController); !supported || !engine.Capabilities().GlobalDownloadLimit {
-		results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unsupported", Message: "aria2 global download limits are unsupported"})
-	} else if err := m.applyCachedLimit("global:aria2", current.Network.GlobalDownloadLimitBytesPerSecond, func() error {
-		return controller.SetGlobalDownloadLimit(ctx, current.Network.GlobalDownloadLimitBytesPerSecond)
-	}); err != nil {
-		results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: "aria2 is unavailable; desired state remains pending"})
-	} else {
-		results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "applied", Message: "applied to the aria2 daemon aggregate"})
+	jobs, listErr := m.repo.List(ctx)
+	if engine, ok := m.engines.Get(string(EngineFamilyNativeHTTP)); ok {
+		result := appsettings.ApplicationResult{Target: "Built-in engine", Status: "applied", Message: "Applied to running and new downloads."}
+		if err := m.applyGlobalLimit(ctx, string(EngineFamilyNativeHTTP), engine); err != nil {
+			result.Status, result.Message = "pending", "Not applied yet. GoDownloader tries again automatically."
+		}
+		results = append(results, result)
+	}
+	// aria2 matters only to someone who uses it.
+	if m.directEngineName() == "aria2" || slices.ContainsFunc(jobs, func(j Job) bool { return j.Engine == "aria2" && !isTerminalStatus(j.Status) }) {
+		if engine, ok := m.engines.Get("aria2"); !ok {
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "aria2 is unavailable; desired state remains pending"})
+		} else if _, supported := engine.(IGlobalDownloadLimitController); !supported || !engine.Capabilities().GlobalDownloadLimit {
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unsupported", Message: "aria2 global download limits are unsupported"})
+		} else if err := m.applyGlobalLimit(ctx, "aria2", engine); err != nil {
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: "aria2 is unavailable; desired state remains pending"})
+		} else {
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "applied", Message: "applied to the aria2 daemon aggregate"})
+		}
 	}
 
 	m.ReconcileNetworkPolicies(ctx)
+	if listErr == nil {
+		jobs, listErr = m.repo.List(ctx) // with the outcome of the reconciliation
+	}
 	if engine, ok := m.engines.Get("qbittorrent"); !ok {
 		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unavailable", Message: "qBittorrent is unavailable; desired state remains pending"})
 	} else if !engine.Capabilities().PerJobDownloadLimit {
 		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unsupported", Message: "owned-torrent limits are unsupported"})
-	} else if jobs, err := m.repo.List(ctx); err != nil {
+	} else if listErr != nil {
 		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: "owned-torrent reconciliation is pending"})
 	} else {
 		owned := 0

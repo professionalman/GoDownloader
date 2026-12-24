@@ -404,10 +404,6 @@ func TestCov_PrepareNetworkDispatch(t *testing.T) {
 	}
 
 	m.SetSettingsService(newSettingsSvc(t, 4096))
-	// Sensitive header without a secret store: secret storage unavailable.
-	bad := &Job{ID: "b", Engine: "aria2", NetworkPolicy: networkpolicy.JobNetworkPolicy{HTTPHeaders: []networkpolicy.HTTPHeader{{Name: "Authorization", Sensitive: true}}}}
-	requireAppCode(t, m.prepareNetworkDispatch(ctx, bad, eng), ErrSecretStorageUnavailable)
-
 	eng.globalErr = errors.New("unreachable")
 	requireAppCode(t, m.prepareNetworkDispatch(ctx, &Job{ID: "c", Engine: "aria2"}, eng), ErrNetworkSettingApplicationFailed)
 
@@ -419,6 +415,12 @@ func TestCov_PrepareNetworkDispatch(t *testing.T) {
 	eng.globalErr = nil
 	if err := m.prepareNetworkDispatch(ctx, &Job{ID: "e", Engine: "aria2"}, eng); err != nil || eng.global[len(eng.global)-1] != 4096 {
 		t.Fatalf("global limit must be applied: %v %v", err, eng.global)
+	}
+
+	// Sensitive header without a secret store: the job starts without it.
+	noSecret := &Job{ID: "b", Engine: "aria2", NetworkPolicy: networkpolicy.JobNetworkPolicy{HTTPHeaders: []networkpolicy.HTTPHeader{{Name: "Authorization", Sensitive: true}}}}
+	if err := m.prepareNetworkDispatch(ctx, noSecret, eng); err != nil || len(noSecret.RuntimeNetworkPolicy().HeaderValues) != 0 {
+		t.Fatalf("missing secret: %v %+v", err, noSecret.RuntimeNetworkPolicy())
 	}
 }
 

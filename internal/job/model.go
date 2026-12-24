@@ -309,7 +309,7 @@ type CreateBatchResponse struct {
 // BulkActionRequest represents the POST /jobs/bulk body.
 type BulkActionRequest struct {
 	JobIDs []string `json:"jobIds"`
-	Action string   `json:"action"` // pause, resume, cancel, retry
+	Action string   `json:"action"` // pause, resume, cancel, retry, run_now, delete
 }
 
 // BulkItemResult represents the result for a single job in a bulk operation.

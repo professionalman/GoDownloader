@@ -527,14 +527,38 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	// Validate URL
 	u, err := url.ParseRequestURI(source)
 	if err != nil {
-		return nil, &AppError{Code: ErrInvalidURL, Message: "invalid URL: " + err.Error()}
+		// The reason would repeat the link, which can contain a password.
+		return nil, &AppError{Code: ErrInvalidURL, Message: "The link is not valid. Check it and try again."}
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return nil, &AppError{Code: ErrInvalidURL, Message: "only HTTP and HTTPS URLs are supported"}
 	}
+	if isTorrentFileLink(source, u) {
+		return nil, &AppError{Code: ErrInvalidURL, Message: "This link points to a .torrent file. Download the file in your browser, then add it with the paperclip button next to the link box."}
+	}
 
 	// Detect engine
 	engineName := m.engines.Detect(source)
+	linkHasPassword := false
+	if u.User != nil && engineName == string(EngineFamilyNativeHTTP) {
+		// From here on only the link without name and password exists: in the job, its events, the log and the
+		// resume data. The built-in engine sends them as a header.
+		source = withoutLinkCredentials(source)
+		var settingsHeaders []networkpolicy.HTTPHeader
+		if m.settings != nil {
+			current, settingsErr := m.settings.GetSettings(ctx)
+			if settingsErr != nil {
+				return nil, &AppError{Code: ErrInternalError, Message: "the network settings could not be read: " + settingsErr.Error()}
+			}
+			settingsHeaders = current.Network.HTTPHeaders
+		}
+		extended := withLinkCredentials(opts.NetworkPolicy, u.User, settingsHeaders)
+		linkHasPassword = extended != opts.NetworkPolicy
+		opts.NetworkPolicy = extended
+		if linkHasPassword && m.settings == nil {
+			return nil, &AppError{Code: ErrSecretStorageUnavailable, Message: linkPasswordNotStorable}
+		}
+	}
 
 	jobID := "job_" + uuid.New().String()[:8]
 	// Media and direct aria2 Jobs stage engine output in a Job-owned work directory (D-6): aria2 resumes from any
@@ -607,9 +631,13 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 		return j, nil
 	}
 
-	// Standard download flow (aria2)
+	// Standard download flow
 	j.Type = TypeDownload
 	if err := m.attachCreationPolicy(ctx, j, opts); err != nil {
+		var appErr *AppError
+		if linkHasPassword && errors.As(err, &appErr) && appErr.Code == ErrSecretStorageUnavailable {
+			return nil, &AppError{Code: ErrSecretStorageUnavailable, Message: linkPasswordNotStorable}
+		}
 		return nil, err
 	}
 
@@ -802,6 +830,18 @@ func (m *Manager) attachCreationPolicy(ctx context.Context, j *Job, opts CreateO
 			j.NetworkPolicy.DirectConnections = &connections
 		}
 	} else {
+		if eng, ok := m.engines.Get(j.Engine); ok && j.Type != TypeTorrent {
+			// Before any secret of the job is stored.
+			proxy := networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeDisabled}
+			if opts.NetworkPolicy != nil && opts.NetworkPolicy.Proxy != nil {
+				proxy = *opts.NetworkPolicy.Proxy
+			} else if current, err := m.settings.GetSettings(ctx); err == nil {
+				proxy = current.Network.Proxy
+			}
+			if err := checkProxySupport(j.Engine, eng, proxy); err != nil {
+				return err
+			}
+		}
 		policy, runtime, err := m.settings.ResolveJobPolicy(ctx, j.ID, j.Type, opts.NetworkPolicy)
 		if err != nil {
 			code := ErrInvalidNetworkPolicy
@@ -1481,7 +1521,11 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 			}
 
 			if addErr != nil {
-				fail(fmt.Sprintf("Failed to add torrent: %v", addErr))
+				reason := addErr.Error()
+				if IsEngineUnavailable(addErr) {
+					reason = engineUnavailableReason(addErr) + "." // without the network error behind it
+				}
+				fail("Failed to add torrent: " + reason)
 				return
 			}
 		}
@@ -3517,16 +3561,20 @@ func (m *Manager) GetQueueSnapshot(ctx context.Context) (*QueueSnapshot, error) 
 		}
 	}
 
+	jobs, err := m.jobsOfQueue(ctx, queuedItems)
+	if err != nil {
+		return nil, err
+	}
 	queuedCount := 0
 	pausedCount := 0
 	items := make([]QueuedJob, 0, len(queuedItems))
 
 	for _, item := range queuedItems {
-		j, err := m.repo.GetByID(ctx, item.JobID)
-		if err != nil || j == nil {
+		j, ok := jobs[item.JobID]
+		if !ok {
 			continue
 		}
-		item.Job = *j
+		item.Job = j
 		if j.Status == StatusQueued {
 			queuedCount++
 			item.WaitingReason = "waiting_for_slot"
@@ -3549,6 +3597,33 @@ func (m *Manager) GetQueueSnapshot(ctx context.Context) (*QueueSnapshot, error) 
 		PausedDownloads:        pausedCount,
 		Items:                  items,
 	}, nil
+}
+
+// jobsOfQueue reads the jobs of all queue entries, in one go when the repository can.
+func (m *Manager) jobsOfQueue(ctx context.Context, entries []QueuedJob) (map[string]Job, error) {
+	jobs := make(map[string]Job, len(entries))
+	if repo, ok := m.repo.(interface {
+		GetByIDs(ctx context.Context, ids []string) ([]Job, error)
+	}); ok {
+		ids := make([]string, len(entries))
+		for i := range entries {
+			ids[i] = entries[i].JobID
+		}
+		found, err := repo.GetByIDs(ctx, ids)
+		if err != nil {
+			return nil, fmt.Errorf("read the queued jobs: %w", err)
+		}
+		for _, j := range found {
+			jobs[j.ID] = j
+		}
+		return jobs, nil
+	}
+	for _, entry := range entries {
+		if j, err := m.repo.GetByID(ctx, entry.JobID); err == nil && j != nil {
+			jobs[entry.JobID] = *j
+		}
+	}
+	return jobs, nil
 }
 
 // ReorderQueue updates position ordering for all jobs within a priority lane.
@@ -3755,10 +3830,11 @@ func (m *Manager) RunNow(ctx context.Context, id string) (*Job, error) {
 	return j, nil
 }
 
-// BulkAction performs a lifecycle operation (pause, resume, cancel, retry, run_now) best-effort on up to 100 job IDs.
+// BulkAction performs an operation (pause, resume, cancel, retry, run_now, delete) best-effort on up to 100 job IDs.
+// "delete" removes finished, failed and cancelled downloads from the list; their files stay.
 func (m *Manager) BulkAction(ctx context.Context, req BulkActionRequest) (*BulkActionResponse, error) {
 	action := strings.ToLower(strings.TrimSpace(req.Action))
-	if action != "pause" && action != "resume" && action != "cancel" && action != "retry" && action != "run_now" && action != "run-now" {
+	if action != "pause" && action != "resume" && action != "cancel" && action != "retry" && action != "run_now" && action != "run-now" && action != "delete" {
 		return nil, &AppError{Code: ErrUnsupportedAction, Message: fmt.Sprintf("unsupported bulk action: %s", req.Action)}
 	}
 	if len(req.JobIDs) == 0 {
@@ -3797,6 +3873,8 @@ func (m *Manager) BulkAction(ctx context.Context, req BulkActionRequest) (*BulkA
 			updatedJ, err = m.Retry(ctx, id)
 		case "run_now", "run-now":
 			updatedJ, err = m.RunNow(ctx, id)
+		case "delete":
+			err = m.removeFromList(ctx, id)
 		}
 
 		if err != nil {
@@ -3821,6 +3899,17 @@ func (m *Manager) BulkAction(ctx context.Context, req BulkActionRequest) (*BulkA
 	}
 
 	return resp, nil
+}
+
+func (m *Manager) removeFromList(ctx context.Context, id string) error {
+	j, err := m.getJobOrError(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !isTerminalStatus(j.Status) {
+		return &AppError{Code: ErrInvalidJobState, Message: "Only finished, failed or cancelled downloads can be removed."}
+	}
+	return m.Delete(ctx, id, DeleteJobOptions{})
 }
 
 // GetScheduler returns the wired Scheduler instance.

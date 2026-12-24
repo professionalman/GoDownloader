@@ -216,3 +216,47 @@ func TestNetworkSettingsApplicationResultsKeepUnavailableEnginesPending(t *testi
 		t.Fatalf("unexpected unavailable results: %+v", results)
 	}
 }
+
+// The aria2 line of the result only appears for someone who uses aria2.
+func TestNetworkSettingsApplicationResultsNameTheEnginesInUse(t *testing.T) {
+	ctx := context.Background()
+	manager, _, _, cleanup, _ := setupManagerTest(t)
+	defer cleanup()
+	manager.SetSettingsService(newSettingsSvc(t, 2048))
+	builtIn := &applicationResultAriaEngine{fakeEngine: &fakeEngine{}}
+	registry := &directRegistry{fakeEngineRegistry: manager.engines.(*fakeEngineRegistry), direct: string(EngineFamilyNativeHTTP)}
+	registry.engines[string(EngineFamilyNativeHTTP)] = builtIn
+	registry.engines["aria2"] = &applicationResultAriaEngine{fakeEngine: &fakeEngine{}}
+	manager.engines = registry
+	messages := func() map[string]string {
+		out := map[string]string{}
+		for _, r := range manager.ReconcileNetworkPoliciesWithResults(ctx) {
+			out[r.Target] = r.Status + ": " + r.Message
+		}
+		return out
+	}
+
+	got := messages()
+	if got["Built-in engine"] != "applied: Applied to running and new downloads." || builtIn.applied != 2048 {
+		t.Fatalf("built-in engine: %v, limit %d", got, builtIn.applied)
+	}
+	if line, ok := got["aria2"]; ok {
+		t.Fatalf("aria2 is not used: %s", line)
+	}
+	_ = manager.repo.Create(ctx, &Job{ID: "old", Type: TypeDownload, Engine: "aria2", Status: StatusPaused})
+	if got = messages(); got["aria2"] == "" {
+		t.Fatalf("an unfinished aria2 download exists: %v", got)
+	}
+	_ = manager.repo.Update(ctx, &Job{ID: "old", Type: TypeDownload, Engine: "aria2", Status: StatusCompleted})
+	registry.direct = "aria2"
+	if got = messages(); got["aria2"] == "" {
+		t.Fatalf("aria2 is chosen: %v", got)
+	}
+}
+
+type directRegistry struct {
+	*fakeEngineRegistry
+	direct string
+}
+
+func (r *directRegistry) DirectEngineName() string { return r.direct }

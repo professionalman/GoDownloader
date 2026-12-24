@@ -33,7 +33,7 @@ type UnavailableError struct {
 
 func (e *UnavailableError) Error() string {
 	if e.Err != nil {
-		return e.Msg + ": " + e.Err.Error()
+		return e.Msg + " (" + e.Err.Error() + ")"
 	}
 	return e.Msg
 }
@@ -55,12 +55,14 @@ func (c *Client) transportError(err error) error {
 	if errors.As(err, &netErr) && netErr.Timeout() {
 		return &UnavailableError{Msg: fmt.Sprintf("qBittorrent did not respond at %s in time", c.baseURL), Err: err}
 	}
-	return &UnavailableError{Msg: fmt.Sprintf("qBittorrent is not reachable at %s (is qBittorrent running with its Web UI enabled?)", c.baseURL), Err: err}
+	return &UnavailableError{Msg: fmt.Sprintf("qBittorrent is not reachable at %s. "+
+		"Torrents need the separate free program qBittorrent with its Web UI turned on. qBittorrent uses port 8080 by default; "+
+		"GoDownloader looks at 8081 until you change the address in Settings > Torrents. Restart GoDownloader after changing it.", c.baseURL), Err: err}
 }
 
 // ErrInvalidCredentials is returned when qBittorrent rejects GoDownloader's Web UI username or password.
-var ErrInvalidCredentials = errors.New("login failed: invalid credentials (qBittorrent rejected GoDownloader's Web UI username or " +
-	"password; check QBIT_USERNAME and QBIT_PASSWORD. Repeated failures can make qBittorrent ban this computer's IP)")
+var ErrInvalidCredentials = errors.New("qBittorrent refused the user name or password. Check them in Settings > Torrents, " +
+	"then restart GoDownloader. After several wrong logins qBittorrent blocks this PC for a while.")
 
 // credentialRejectionHold is how long a credential rejection is remembered. qBittorrent bans the client's IP after a
 // few failed logins (5 by default), and one user action makes several Web API calls; without this, each call made its
@@ -121,8 +123,7 @@ func (c *Client) Login(ctx context.Context) error {
 		now = c.now
 	}
 	if !c.credRejectedAt.IsZero() && now().Sub(c.credRejectedAt) < credentialRejectionHold {
-		return fmt.Errorf("%w; not retried for %s to avoid a qBittorrent IP ban", ErrInvalidCredentials,
-			(credentialRejectionHold - now().Sub(c.credRejectedAt)).Round(time.Second))
+		return ErrInvalidCredentials
 	}
 	rejected := func() error {
 		c.credRejectedAt = now()

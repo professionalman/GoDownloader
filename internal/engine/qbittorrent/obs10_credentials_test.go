@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -42,9 +41,6 @@ func TestOBS10_CredentialRejectionIsNotRetriedWithinHold(t *testing.T) {
 		_, err := c.GetVersion(ctx)
 		if !errors.Is(err, ErrInvalidCredentials) {
 			t.Fatalf("call %d: expected ErrInvalidCredentials, got %v", i, err)
-		}
-		if i > 0 && !strings.Contains(err.Error(), "not retried") {
-			t.Fatalf("call %d: held rejection must say it was not retried: %v", i, err)
 		}
 	}
 	if n := logins.Load(); n != 1 {
