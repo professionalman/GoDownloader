@@ -49,6 +49,7 @@ type networkEnv struct {
 	manager  *job.Manager
 	jobs     *database.SQLiteJobRepository
 	secrets  *database.SQLiteSecretRepository
+	history  *database.SQLiteExecutionRepository
 	settings *settings.SettingsService
 	registry *engine.Registry
 	aria2    *startRecorder
@@ -75,7 +76,7 @@ func newNetworkEnv(t *testing.T, withSecrets bool) *networkEnv {
 	}
 	downloads := filepath.Join(dir, "downloads")
 	e.settings = settings.NewSettingsService(database.NewSQLiteSettingsRepository(db), downloads, dir, store)
-	execRepo := database.NewSQLiteExecutionRepository(db)
+	e.history = database.NewSQLiteExecutionRepository(db)
 	queue := database.NewSQLiteQueueRepository(db)
 
 	httpOnly := []networkpolicy.ProxyProtocol{networkpolicy.ProxyProtocolHTTP}
@@ -84,12 +85,12 @@ func newNetworkEnv(t *testing.T, withSecrets bool) *networkEnv {
 	e.registry = engine.NewRegistry()
 	e.registry.Register("aria2", e.aria2)
 	e.registry.Register("ytdlp", e.media)
-	e.registry.Register(nativehttp.EngineName, nativehttp.New(execRepo))
+	e.registry.Register(nativehttp.EngineName, nativehttp.New(e.history))
 	e.registry.SetDefaultDirectEngine(nativehttp.EngineName)
 
 	e.manager = job.NewManager(e.jobs, e.registry, events.NewInMemoryBus(), downloads, nil, dir)
 	e.manager.SetQueueRepository(queue)
-	e.manager.SetExecutionRepository(execRepo)
+	e.manager.SetExecutionRepository(e.history)
 	e.manager.SetSettingsService(e.settings)
 	e.manager.SetStorageService(storage.NewStorageService(nil, e.settings, nil, downloads, dir))
 	e.manager.SetScheduler(job.NewScheduler(e.jobs, queue, e.settings.EffectiveMaxConcurrentDownloads, e.manager.DispatchQueuedJob))

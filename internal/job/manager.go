@@ -227,6 +227,7 @@ func (m *Manager) GetRecoverySummary() RecoverySummary {
 // Call this after creating the Manager.
 func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 	// 1. Run recovery first
+	m.completeSavedDownloads(ctx)
 	m.recover(ctx)
 	if gov := m.GetResourceGovernor(); gov != nil {
 		m.mu.RLock()
