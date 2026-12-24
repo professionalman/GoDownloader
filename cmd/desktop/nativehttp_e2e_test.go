@@ -166,8 +166,14 @@ func TestNativeHTTP_E2E_DownloadSurvivesRestartAndIsPublished(t *testing.T) {
 	if len(ranges) < 2 || ranges[0] != "" || !strings.HasPrefix(ranges[len(ranges)-1], "bytes=") || ranges[len(ranges)-1] == "bytes=0-" {
 		t.Fatalf("requests' Range headers %q: expected a fresh request, then a resume from the checkpoint", ranges)
 	}
-	if _, err := os.Stat(created.WorkDir); !os.IsNotExist(err) {
-		t.Fatalf("work directory not cleaned up: %v", err)
+	// The clean-up follows after the job was reported as completed.
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(created.WorkDir); os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("work directory not cleaned up")
+		}
 	}
 }
 
@@ -464,6 +470,7 @@ func TestNativeHTTP_E2E_MultiConnectionSurvivesRestart(t *testing.T) {
 	if err := core.Shutdown(5 * time.Second); err != nil {
 		t.Fatal(err)
 	}
+	before := len(files.rangeHeaders())
 	files.release()
 	core2, err := startDesktopCore(cfg, dbPath)
 	if err != nil {
@@ -478,14 +485,16 @@ func TestNativeHTTP_E2E_MultiConnectionSurvivesRestart(t *testing.T) {
 	if err != nil || !bytes.Equal(got, content) {
 		t.Fatalf("published file differs (%d bytes, %v)", len(got), err)
 	}
-	bounded := 0
-	for _, r := range files.rangeHeaders() {
-		if strings.HasPrefix(r, "bytes=") && !strings.HasSuffix(r, "-") {
-			bounded++
-		}
+	// Several connections before the restart, and only missing parts after it. How many requests that takes depends on
+	// the speed of this machine: a connection that is early reads on into the next range.
+	ranges := files.rangeHeaders()
+	if before < 2 || len(ranges) == before {
+		t.Fatalf("%d requests before the restart, all: %q", before, ranges)
 	}
-	if bounded < 3+2 { // 3 ranges at the start, then at least the 2 unfinished upper ranges after the restart
-		t.Fatalf("range requests %q", files.rangeHeaders())
+	for i, r := range ranges {
+		if i > 0 && (!strings.HasPrefix(r, "bytes=") || strings.HasPrefix(r, "bytes=0-")) {
+			t.Fatalf("request %d asks for the beginning again: %q", i+1, ranges)
+		}
 	}
 }
 
