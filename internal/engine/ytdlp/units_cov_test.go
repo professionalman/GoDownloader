@@ -125,9 +125,9 @@ func TestNormalizeFormats_SkipsStoryboardsAndLabelsQuality(t *testing.T) {
 func TestCleanErrorLine_Variants(t *testing.T) {
 	cases := map[string]string{
 		"WARNING: x\nERROR: [generic] Unsupported URL: https://e.x\n": "[generic] Unsupported URL: https://e.x",
-		"WARNING: x\nERROR something odd without a colon":              "ERROR something odd without a colon",
-		"first line\nlast line\n":                                      "last line",
-		"ERROR: first\nERROR: second":                                  "second",
+		"WARNING: x\nERROR something odd without a colon":             "ERROR something odd without a colon",
+		"first line\nlast line\n":                                     "last line",
+		"ERROR: first\nERROR: second":                                 "second",
 	}
 	for in, want := range cases {
 		if got := cleanErrorLine(in); got != want {
@@ -545,10 +545,10 @@ func TestValidateFinalPath_Branches(t *testing.T) {
 	}
 
 	ok := map[string]string{
-		media:             media,
-		`"` + media + `"`: media,
-		"'" + media + "'": media,
-		"  media.mp4  ":   media, // relative to the work dir
+		media:              media,
+		`"` + media + `"`:  media,
+		"'" + media + "'":  media,
+		"  media.mp4  ":    media, // relative to the work dir
 		"sub/../media.mp4": media,
 	}
 	for in, want := range ok {
@@ -559,15 +559,15 @@ func TestValidateFinalPath_Branches(t *testing.T) {
 	}
 
 	bad := map[string]string{
-		"":                     "empty path",
-		"   ":                  "empty path",
-		"../outside.mp4":       "escapes work directory",
-		"missing.mp4":          "file does not exist",
-		"sub":                  "is not a regular file",
-		"video.mp4.part":       "temporary or partial file",
-		"frag.YTDL":            "temporary or partial file",
-		"x.tmp":                "temporary or partial file",
-		"x.Temp":               "temporary or partial file",
+		"":                      "empty path",
+		"   ":                   "empty path",
+		"../outside.mp4":        "escapes work directory",
+		"missing.mp4":           "file does not exist",
+		"sub":                   "is not a regular file",
+		"video.mp4.part":        "temporary or partial file",
+		"frag.YTDL":             "temporary or partial file",
+		"x.tmp":                 "temporary or partial file",
+		"x.Temp":                "temporary or partial file",
 		".godownloader-workdir": "temporary or partial file",
 	}
 	for in, want := range bad {

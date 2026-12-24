@@ -26,9 +26,9 @@ func (covEngine) Capabilities() networkpolicy.EngineCapabilities {
 	return networkpolicy.EngineCapabilities{}
 }
 func (covEngine) Start(context.Context, *job.Job, string) (string, error) { return "e1", nil }
-func (covEngine) Pause(context.Context, *job.Job) error                  { return nil }
-func (covEngine) Resume(context.Context, *job.Job) error                 { return nil }
-func (covEngine) Cancel(context.Context, *job.Job) error                 { return nil }
+func (covEngine) Pause(context.Context, *job.Job) error                   { return nil }
+func (covEngine) Resume(context.Context, *job.Job) error                  { return nil }
+func (covEngine) Cancel(context.Context, *job.Job) error                  { return nil }
 func (covEngine) Status(context.Context, *job.Job) (*job.EngineStatus, error) {
 	return &job.EngineStatus{}, nil
 }

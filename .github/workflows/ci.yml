@@ -21,10 +21,35 @@ permissions:
   contents: read
 
 jobs:
+  # Formatting is its own job on purpose. It used to be the first step of the backend job, so five unformatted files
+  # stopped vet, every Go test and the race detector from running on dev for weeks.
+  format:
+    name: Go Formatting
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Verify gofmt formatting
+        run: |
+          files=$(gofmt -l ./cmd ./internal ./tools ./build)
+          if [ -n "$files" ]; then
+            echo "The following files require gofmt formatting:"
+            echo "$files"
+            gofmt -d ./cmd ./internal ./tools ./build
+            exit 1
+          fi
+
   backend:
     # The product is a Windows desktop application: the desktop host links Wails' Windows webview backend, and the
-    # Job Object process-tree tests are Windows-only. The Windows runner also provides the C toolchain that the
-    # Go race detector (cgo) requires.
+    # Job Object process-tree tests are Windows-only.
     name: Go Backend Verification (Windows)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -32,7 +57,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Keep repository line endings (LF) for gofmt
+      - name: Keep repository line endings (LF)
         run: git config --global core.autocrlf false
 
       - name: Checkout repository
@@ -43,15 +68,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-
-      - name: Verify gofmt formatting
-        run: |
-          files=$(gofmt -l ./cmd ./internal)
-          if [ -n "$files" ]; then
-            echo "The following files require gofmt formatting:"
-            echo "$files"
-            exit 1
-          fi
 
       - name: Run go vet
         run: go vet ./...
@@ -126,6 +142,29 @@ jobs:
 
       - name: Run unit tests
         run: go test -count=1 ./...
+
+  # Runs beside the backend job, so a failing unit test does not hide race results (and the other way round).
+  race:
+    # The Windows runner provides the C toolchain that the Go race detector (cgo) requires.
+    name: Go Race Detector (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # Byte-exact test fixtures (for example the signed yt-dlp checksum list) must not be converted to CRLF.
+      - name: Keep repository line endings (LF)
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
       - name: Show C toolchain used by the race detector
         run: |

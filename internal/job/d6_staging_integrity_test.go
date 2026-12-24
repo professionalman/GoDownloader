@@ -34,6 +34,7 @@ import (
 //   - an existing "<name>" without a control file is auto-renamed to "<name>.N.<ext>", and the rename loop also
 //     accepts a candidate that has a control file (Stage A OBS-2 landed in q1.3.bin);
 //   - cancellation (aria2.forceRemove) leaves the partial file and the control file in place.
+//
 // The real-daemon behaviour itself is evidenced by the Sandbox logs; this model lets the invariant be tested
 // deterministically without running a third-party daemon on the host.
 type aria2Model struct {
@@ -387,9 +388,13 @@ func runCrossJobCollision(t *testing.T, sizeA, sizeB int) {
 	}
 }
 
-func TestD6_T01_EqualSizeCrossJobNoCorruption(t *testing.T) { runCrossJobCollision(t, 256<<10, 256<<10) }
+func TestD6_T01_EqualSizeCrossJobNoCorruption(t *testing.T) {
+	runCrossJobCollision(t, 256<<10, 256<<10)
+}
 
-func TestD6_T02_DifferentSizeCrossJobNoCollision(t *testing.T) { runCrossJobCollision(t, 256<<10, 384<<10) }
+func TestD6_T02_DifferentSizeCrossJobNoCollision(t *testing.T) {
+	runCrossJobCollision(t, 256<<10, 384<<10)
+}
 
 // The pre-fix layout is what made the corruption possible: both Jobs writing into the shared destination folder.
 // This guards the test model itself - with a shared directory it must reproduce the Sandbox corruption.

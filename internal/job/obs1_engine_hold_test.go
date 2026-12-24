@@ -15,7 +15,7 @@ import (
 
 type testUnavailableErr struct{ msg string }
 
-func (e *testUnavailableErr) Error() string          { return e.msg }
+func (e *testUnavailableErr) Error() string           { return e.msg }
 func (e *testUnavailableErr) EngineUnavailable() bool { return true }
 
 // outageEngine fails Start with an engine-unavailable error while down, like the aria2 client when the daemon is
