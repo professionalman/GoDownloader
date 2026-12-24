@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -193,7 +194,8 @@ func TestFollowups_E2E_LogFileRedacted(t *testing.T) {
 	log.Printf("probe secret=e2e-disposable-secret-42 rpc params [\"token:e2e-disposable-secret-42\"]")
 	log.Printf("source https://cdn.example.com/f.zip?signature=TOPSECRETSIG done")
 	log.Printf("writing %s", filepath.Join(home, "AppData", "Roaming", "GoDownloader", "data"))
-	log.SetOutput(&stderrCapture) // stop writing to the file, then close it so the temp folder can be removed
+	log.SetOutput(&stderrCapture) // stop writing to the files, then close them so the temp folder can be removed
+	_ = debug.SetCrashOutput(nil, debug.CrashOptions{})
 	if desktopLogFile != nil {
 		_ = desktopLogFile.Close()
 		desktopLogFile = nil

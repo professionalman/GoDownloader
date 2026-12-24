@@ -16,6 +16,7 @@ import (
 	"downloader/internal/app"
 	"downloader/internal/buildinfo"
 	"downloader/internal/config"
+	"downloader/internal/database"
 	"downloader/internal/events"
 )
 
@@ -59,6 +60,9 @@ func run() error {
 	if err != nil {
 		if errors.Is(err, app.ErrRuntimeAlreadyOwned) {
 			return fmt.Errorf("GoDownloader runtime is already using this data store")
+		}
+		if errors.Is(err, database.ErrNewerSchema) {
+			return database.ErrNewerSchema
 		}
 		return fmt.Errorf("failed to initialize application runtime: %w", err)
 	}

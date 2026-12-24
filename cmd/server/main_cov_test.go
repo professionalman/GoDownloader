@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"downloader/internal/database"
 	"downloader/internal/runtimeguard"
 )
 
@@ -53,6 +54,23 @@ func TestCovRunFailureModes(t *testing.T) {
 		withArgs(t, "--db", dbDir)
 		err := run()
 		if err == nil || !strings.Contains(err.Error(), "failed to initialize application runtime") {
+			t.Fatalf("err = %v", err)
+		}
+	})
+
+	t.Run("data of a newer version", func(t *testing.T) {
+		root, _ := isolateServerEnv(t)
+		dbPath := filepath.Join(root, "newer.db")
+		db, err := database.New(dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Conn().Exec("PRAGMA user_version = 99"); err != nil {
+			t.Fatal(err)
+		}
+		_ = db.Close()
+		withArgs(t, "--db", dbPath)
+		if err := run(); err == nil || err.Error() != database.ErrNewerSchema.Error() {
 			t.Fatalf("err = %v", err)
 		}
 	})

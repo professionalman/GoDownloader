@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,7 @@ func restoreStdLog(t *testing.T) {
 		log.SetOutput(out)
 		log.SetFlags(flags)
 		log.SetPrefix(prefix)
+		_ = debug.SetCrashOutput(nil, debug.CrashOptions{}) // releases the file in the temporary folder
 		if desktopLogFile != nil {
 			_ = desktopLogFile.Close()
 			desktopLogFile = nil
@@ -88,8 +90,8 @@ func restoreStdLog(t *testing.T) {
 
 func TestCovSetupDesktopLog(t *testing.T) {
 	t.Run("writes redacted log under APPDATA", func(t *testing.T) {
-		restoreStdLog(t)
 		appData := t.TempDir()
+		restoreStdLog(t) // after TempDir: the log files are closed before the folder is removed
 		t.Setenv("APPDATA", appData)
 		t.Setenv(applog.DisableEnv, "")
 		t.Setenv("QBIT_PASSWORD", "cov-secret-pw")

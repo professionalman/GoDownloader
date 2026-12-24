@@ -234,7 +234,7 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 			"app_settings":         "appSettings",
 			"job_queue":            "jobQueue",
 			"job_executions":       "jobExecutions",
-			"finalization_journal": "finalizationRecords",
+			"finalization_records": "finalizationRecords",
 		}
 		for dbTable, fieldName := range knownTables {
 			var exists int

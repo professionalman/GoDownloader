@@ -53,6 +53,12 @@ func TestSupportSnapshotProvider_AdapterPrivacy(t *testing.T) {
 		t.Fatalf("provider.Snapshot failed: %v", err)
 	}
 
+	for table, present := range snap.DatabaseSummary.TablesPresent {
+		if !present {
+			t.Errorf("table %s reported as missing in a complete database", table)
+		}
+	}
+
 	// Verify that job details (URL, name, path, error, ID) do NOT leak into the snapshot
 	if snap.DatabaseSummary.JobCountsByStatus["downloading"] != 1 {
 		t.Errorf("expected 1 downloading job, got %d", snap.DatabaseSummary.JobCountsByStatus["downloading"])

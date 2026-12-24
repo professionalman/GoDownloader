@@ -36,6 +36,17 @@ func New(dbPath string) (*DB, error) {
 		}
 	}
 
+	// Checked before the file is opened for work: opening it already switches its journal mode.
+	if hadExistingFile {
+		info, err := Inspect(dbPath)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read database: %w", err)
+		}
+		if info.UserVersion > SchemaLevel {
+			return nil, ErrNewerSchema
+		}
+	}
+
 	// FULL: what was stored survives a power cut. Downloads and finished files rely on the order of what is stored here
 	// and what is written to their files.
 	conn, err := sql.Open("sqlite3", dbPath+"?_journal_mode=WAL&_busy_timeout=5000&_synchronous=FULL")
@@ -111,6 +122,9 @@ func (db *DB) migrate() error {
 	}
 	if err := db.migrateToV091ManagedTools(); err != nil {
 		return fmt.Errorf("migrate to V0.9.1 managed tool ledger: %w", err)
+	}
+	if err := db.storeSchemaLevel(); err != nil {
+		return fmt.Errorf("store schema level: %w", err)
 	}
 
 	return nil

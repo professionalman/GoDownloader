@@ -22,15 +22,17 @@ func TestRegisterSecretIgnoresShortAndDuplicatesCov(t *testing.T) {
 	}
 }
 
-func TestReplaceFoldCov(t *testing.T) {
-	cases := []struct{ text, old, repl, want string }{
-		{"abc", "", "X", "abc"},
-		{"abc", "zz", "X", "abc"},
-		{`C:\Users\Bob\a and c:\users\bob\b`, `C:\USERS\BOB`, "%P%", `%P%\a and %P%\b`},
+func TestRedactProfilePathCov(t *testing.T) {
+	cases := []struct{ text, profile, want string }{
+		{"abc", "", "abc"},
+		{"abc", `C:\Users\Bob`, "abc"},
+		{`C:\Users\Bob\a and c:\users\bob\b`, `C:\USERS\BOB\`, `%USERPROFILE%\a and %USERPROFILE%\b`},
+		{`"C:\\Users\\Bob\\Videos\\x.mp4"`, `C:\Users\bob`, `"%USERPROFILE%\\Videos\\x.mp4"`},
+		{`C:\Users\B+b (x)\a`, `C:\Users\B+b (x)`, `%USERPROFILE%\a`},
 	}
 	for _, tc := range cases {
-		if got := replaceFold(tc.text, tc.old, tc.repl); got != tc.want {
-			t.Errorf("replaceFold(%q,%q) = %q want %q", tc.text, tc.old, got, tc.want)
+		if got := NewRedactor(tc.profile).Redact(tc.text); got != tc.want {
+			t.Errorf("Redact(%q) with profile %q = %q want %q", tc.text, tc.profile, got, tc.want)
 		}
 	}
 }

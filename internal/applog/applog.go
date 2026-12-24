@@ -10,6 +10,7 @@
 //   - registered secret values (aria2 RPC secret, qBittorrent password, …) → <redacted>
 //   - URL credentials (scheme://user:pass@host) → scheme://<redacted>@host
 //   - URL query strings (often carry tokens or signed parameters) → ?<redacted>
+//   - magnet links (their tracker addresses often carry a personal pass key) → magnet:?<redacted>
 //   - the user's profile path → %USERPROFILE%
 package applog
 
@@ -38,7 +39,7 @@ const (
 type Redactor struct {
 	mu      sync.RWMutex
 	secrets []string
-	profile string
+	profile *regexp.Regexp // nil when the profile path is unknown
 }
 
 var (
@@ -47,11 +48,22 @@ var (
 	// it so the query string behind it is still redacted.
 	urlQuery   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://(?:[^\s?"'<>]|<redacted>)*)\?[^\s"'<>]*`)
 	tokenParam = regexp.MustCompile(`token:[^\s"',\]]+`)
+	// A magnet link ends at the first space or quote, but a name inside it may contain both: go on to the last tracker.
+	magnetLink = regexp.MustCompile(`(?i)magnet:\?[^\s"<>]*(?:[^\r\n]*(?:&|\\u0026)tr(?:\.\d+)?=[^\s"<>]*)?`)
 )
 
 // NewRedactor returns a redactor that replaces the given user profile path (may be empty).
 func NewRedactor(userProfile string) *Redactor {
-	return &Redactor{profile: strings.TrimRight(userProfile, `\/`)}
+	r := &Redactor{}
+	if userProfile = strings.TrimRight(userProfile, `\/`); userProfile != "" {
+		// Quoted and JSON text doubles the backslashes of a path, so any run of separators matches.
+		parts := strings.FieldsFunc(userProfile, func(c rune) bool { return c == '\\' || c == '/' })
+		for i := range parts {
+			parts[i] = regexp.QuoteMeta(parts[i])
+		}
+		r.profile = regexp.MustCompile(`(?i)` + strings.Join(parts, `[\\/]+`))
+	}
+	return r
 }
 
 // RegisterSecret adds a secret value to redact. Very short values are ignored: replacing them would mangle
@@ -77,42 +89,19 @@ func (r *Redactor) RegisterSecret(secret string) {
 func (r *Redactor) Redact(text string) string {
 	r.mu.RLock()
 	secrets := r.secrets
-	profile := r.profile
 	r.mu.RUnlock()
 
+	text = magnetLink.ReplaceAllString(text, "magnet:?<redacted>")
 	for _, s := range secrets {
 		text = strings.ReplaceAll(text, s, "<redacted>")
 	}
 	text = tokenParam.ReplaceAllString(text, "token:<redacted>")
 	text = urlUserinfo.ReplaceAllString(text, "${1}<redacted>@")
 	text = urlQuery.ReplaceAllString(text, "${1}?<redacted>")
-	if profile != "" {
-		text = replaceFold(text, profile, "%USERPROFILE%")
-		text = replaceFold(text, strings.ReplaceAll(profile, `\`, `/`), "%USERPROFILE%")
+	if r.profile != nil {
+		text = r.profile.ReplaceAllString(text, "%USERPROFILE%")
 	}
 	return text
-}
-
-// replaceFold replaces every case-insensitive occurrence of old (Windows paths are case-insensitive).
-func replaceFold(text, old, repl string) string {
-	if old == "" {
-		return text
-	}
-	lowerText, lowerOld := strings.ToLower(text), strings.ToLower(old)
-	if !strings.Contains(lowerText, lowerOld) {
-		return text
-	}
-	var b strings.Builder
-	for {
-		i := strings.Index(lowerText, lowerOld)
-		if i < 0 {
-			b.WriteString(text)
-			return b.String()
-		}
-		b.WriteString(text[:i])
-		b.WriteString(repl)
-		text, lowerText = text[i+len(old):], lowerText[i+len(old):]
-	}
 }
 
 // RotatingFile is an io.Writer that redacts each write and appends it to a size-capped file, rotating
@@ -146,6 +135,11 @@ func OpenRotatingFile(dir string, maxBytes int64, keep int, redactor *Redactor) 
 		return nil, err
 	}
 	return r, nil
+}
+
+// Path returns the location of the active log file.
+func (r *RotatingFile) Path() string {
+	return r.path(0)
 }
 
 func (r *RotatingFile) path(n int) string {

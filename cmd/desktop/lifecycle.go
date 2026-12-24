@@ -24,6 +24,7 @@ type DesktopLifecycle struct {
 	wailsApp       *application.App
 	mainWindow     *application.WebviewWindow
 	shutdownCount  int32
+	trayHint       func() // shown the first time the window hides to the tray; nil when there is nothing to tell
 }
 
 // NewDesktopLifecycle creates a new lifecycle coordinator.
@@ -101,6 +102,18 @@ func (l *DesktopLifecycle) ShouldHideOnClose() bool {
 	return !l.quitting.Load() && l.trayConfigured.Load() && l.closeToTray.Load()
 }
 
+// SetTrayHint sets what tells the user, the first time the window hides to the tray, that GoDownloader keeps running.
+func (l *DesktopLifecycle) SetTrayHint(show func()) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.trayHint = show
+}
+
+// markQuitting makes closing windows really close, for an end that did not begin with RequestQuit.
+func (l *DesktopLifecycle) markQuitting() {
+	l.quitting.Store(true)
+}
+
 // HandleWindowClosing handles the Wails WindowClosing event.
 func (l *DesktopLifecycle) HandleWindowClosing(e *application.WindowEvent, win *application.WebviewWindow) {
 	if l.ShouldHideOnClose() {
@@ -110,12 +123,19 @@ func (l *DesktopLifecycle) HandleWindowClosing(e *application.WindowEvent, win *
 		if win != nil {
 			win.Hide()
 		}
+		l.mu.Lock()
+		hint := l.trayHint
+		l.trayHint = nil
+		l.mu.Unlock()
+		if hint != nil {
+			go hint()
+		}
 		return
 	}
 	// Otherwise allow close to proceed normally
 }
 
-// ShowMainWindow restores and focuses the main application window.
+// ShowMainWindow shows and focuses the main application window.
 func (l *DesktopLifecycle) ShowMainWindow() {
 	l.mu.Lock()
 	win := l.mainWindow
@@ -124,13 +144,25 @@ func (l *DesktopLifecycle) ShowMainWindow() {
 	showMainWindow(win)
 }
 
-// showMainWindow is a standalone helper that restores and brings a window to front.
+// showMainWindow brings a window to front. A maximised window stays maximised, which Restore would undo.
 func showMainWindow(win *application.WebviewWindow) {
 	if win != nil {
 		win.Show()
-		win.Restore()
+		win.UnMinimise() // does nothing unless the window is minimised
 		win.Focus()
 	}
+}
+
+// saveAndStop stops the core within the given time, for an end that Wails does not lead.
+func (l *DesktopLifecycle) saveAndStop(ctx context.Context) error {
+	l.markQuitting()
+	l.mu.Lock()
+	appInst := l.app
+	l.mu.Unlock()
+	if appInst == nil {
+		return nil
+	}
+	return appInst.Shutdown(ctx)
 }
 
 // RequestQuit initiates orderly application shutdown exactly once.
