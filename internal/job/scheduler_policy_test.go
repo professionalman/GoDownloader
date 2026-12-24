@@ -407,7 +407,7 @@ func TestSchedulerPolicy_J_RunNowDoesNotExceedConcurrencyCapacity(t *testing.T) 
 
 	// Kick scheduler
 	customSched.Kick()
-	time.Sleep(100 * time.Millisecond)
+	waitUntil(func() bool { return atomic.LoadInt32(&dispatchedCount) >= 1 })
 
 	// Now it must be dispatched!
 	if count := atomic.LoadInt32(&dispatchedCount); count != 1 {
@@ -578,6 +578,7 @@ func TestSchedulerPolicy_N_ConcurrentSchedulingCannotDispatchSameJobTwice(t *tes
 	wg.Wait()
 
 	// Wait briefly for scheduler loop
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusDownloading))
 	time.Sleep(100 * time.Millisecond)
 
 	if count := atomic.LoadInt32(&dispatchCount); count != 1 {
@@ -653,7 +654,11 @@ func TestSchedulerPolicy_P_ExistingSchedulerBehaviorCompatible(t *testing.T) {
 	defer schedTest.Stop()
 
 	schedTest.Kick()
-	time.Sleep(100 * time.Millisecond)
+	waitUntil(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return dispatchedID != ""
+	})
 
 	mu.Lock()
 	got := dispatchedID
@@ -863,7 +868,8 @@ func TestSchedulerPolicy_T_PausedRunNowActuallyDispatches(t *testing.T) {
 		}
 	}
 
-	// Wait briefly for scheduler dispatch
+	// Wait for the scheduler to dispatch it, and a moment longer for a second one
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusDownloading))
 	time.Sleep(100 * time.Millisecond)
 
 	if count := atomic.LoadInt32(&dispatchedCount); count != 1 {

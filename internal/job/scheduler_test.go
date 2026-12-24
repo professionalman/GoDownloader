@@ -29,6 +29,26 @@ func setupSchedulerTestDB(t *testing.T) (*database.DB, *database.SQLiteJobReposi
 	return db, jobRepo, queueRepo
 }
 
+// waitUntil waits for something the scheduler does in the background. It gives
+// up quietly after ten seconds: the checks that follow say what is missing.
+func waitUntil(done func() bool) {
+	for start := time.Now(); !done() && time.Since(start) < 10*time.Second; {
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// dequeuedAs reports whether a job has reached a status and left the queue.
+func dequeuedAs(ctx context.Context, jobs job.IJobRepository, queue job.IQueueRepository, id string, status job.JobStatus) func() bool {
+	return func() bool {
+		j, err := jobs.GetByID(ctx, id)
+		if err != nil || j == nil || j.Status != status {
+			return false
+		}
+		entry, err := queue.Get(ctx, id)
+		return err == nil && entry == nil
+	}
+}
+
 func TestScheduler_ConcurrencyStressLimit(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -560,6 +580,7 @@ func TestScheduler_StartPersistenceFailure_DoesNotRedispatch(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
+	waitUntil(func() bool { return atomic.LoadInt32(&dispatchCount) >= 1 })
 	time.Sleep(300 * time.Millisecond)
 
 	// Only the first job should have been dispatched; the loop must stop
@@ -628,7 +649,7 @@ func TestScheduler_StartFailure_QueueNotDeletedBeforePersistence(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
-	time.Sleep(300 * time.Millisecond)
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusFailed))
 
 	// Job should be marked FAILED
 	updated, _ := jobRepo.GetByID(ctx, j.ID)
@@ -706,6 +727,11 @@ func TestScheduler_ReservedHeadDoesNotSpin(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
+	waitUntil(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(dispatched) >= 1
+	})
 	time.Sleep(100 * time.Millisecond)
 
 	mu.Lock()
@@ -787,7 +813,7 @@ func TestScheduler_PersistenceFailure_ReconcilesRunningJob(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
-	time.Sleep(300 * time.Millisecond)
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusDownloading))
 
 	if atomic.LoadInt32(&startCount) != 1 {
 		t.Fatalf("expected engine start to be called exactly once, got %d", atomic.LoadInt32(&startCount))
@@ -862,6 +888,7 @@ func TestScheduler_ReconciliationFailure_RemainsReserved(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
+	waitUntil(func() bool { return atomic.LoadInt32(&startCount) >= 1 })
 	time.Sleep(200 * time.Millisecond)
 
 	for i := 0; i < 5; i++ {
@@ -931,6 +958,7 @@ func TestScheduler_StartFailurePersistence_ReconcilesFailedState(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
+	waitUntil(func() bool { return atomic.LoadInt32(&startCount) >= 1 })
 	time.Sleep(200 * time.Millisecond)
 
 	if atomic.LoadInt32(&startCount) != 1 {
@@ -940,6 +968,7 @@ func TestScheduler_StartFailurePersistence_ReconcilesFailedState(t *testing.T) {
 	toggleWrapper.setFail(false)
 
 	sched.Kick()
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusFailed))
 	time.Sleep(200 * time.Millisecond)
 
 	if atomic.LoadInt32(&startCount) != 1 {
@@ -1039,6 +1068,11 @@ func TestScheduler_StartFailurePersistence_RemainsReserved(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
+	waitUntil(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(dispatched) >= 1
+	})
 	time.Sleep(200 * time.Millisecond)
 
 	for i := 0; i < 5; i++ {
@@ -1055,7 +1089,11 @@ func TestScheduler_StartFailurePersistence_RemainsReserved(t *testing.T) {
 
 	toggleWrapper.setFail(false)
 	sched.Kick()
-	time.Sleep(200 * time.Millisecond)
+	waitUntil(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(dispatched) >= 2
+	})
 
 	mu.Lock()
 	finalDispatched := append([]string(nil), dispatched...)
@@ -1119,6 +1157,7 @@ func TestScheduler_ResumeFailurePersistence_ReconcilesPausedState(t *testing.T) 
 	defer sched.Stop()
 
 	sched.Kick()
+	waitUntil(func() bool { return atomic.LoadInt32(&resumeCount) >= 1 })
 	time.Sleep(200 * time.Millisecond)
 
 	if atomic.LoadInt32(&resumeCount) != 1 {
@@ -1127,6 +1166,10 @@ func TestScheduler_ResumeFailurePersistence_ReconcilesPausedState(t *testing.T) 
 
 	toggleWrapper.setFail(false)
 	sched.Kick()
+	waitUntil(func() bool {
+		paused, err := jobRepo.GetByID(ctx, j.ID)
+		return err == nil && paused != nil && paused.Status == job.StatusPaused
+	})
 	time.Sleep(200 * time.Millisecond)
 
 	if atomic.LoadInt32(&resumeCount) != 1 {
@@ -1193,7 +1236,7 @@ func TestScheduler_ExternalReconciliation_PreservesProcessing(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
-	time.Sleep(200 * time.Millisecond)
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusProcessing))
 
 	updated, _ := jobRepo.GetByID(ctx, j.ID)
 	if updated.Status != job.StatusProcessing {
@@ -1255,7 +1298,7 @@ func TestScheduler_ExternalReconciliation_PreservesSeeding(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
-	time.Sleep(200 * time.Millisecond)
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusSeeding))
 
 	updated, _ := jobRepo.GetByID(ctx, j.ID)
 	if updated.Status != job.StatusSeeding {
@@ -1319,7 +1362,7 @@ func TestScheduler_ExternalReconciliation_PreservesCompleted(t *testing.T) {
 	defer sched.Stop()
 
 	sched.Kick()
-	time.Sleep(200 * time.Millisecond)
+	waitUntil(dequeuedAs(ctx, jobRepo, queueRepo, j.ID, job.StatusDownloading))
 
 	updated, _ := jobRepo.GetByID(ctx, j.ID)
 	if updated.Status != job.StatusDownloading {
