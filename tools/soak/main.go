@@ -94,12 +94,9 @@ func run(duration time.Duration, seed uint64) (bool, error) {
 		}
 	}()
 
-	// The key of the saved passwords gets a name of its own, so the one of an installed GoDownloader stays untouched.
-	target := fmt.Sprintf("GoDownloader/Soak/%d-%d", os.Getpid(), time.Now().UnixNano())
-	if err := os.Setenv("GODOWNLOADER_KEY_TARGET", target); err != nil {
+	if err := isolate(); err != nil {
 		return false, err
 	}
-	defer func() { _ = securestore.NewDefaultKeyProvider().DeleteKey(target) }()
 
 	logFile, err := os.Create(filepath.Join(root, "soak.log"))
 	if err != nil {
@@ -175,7 +172,33 @@ func run(duration time.Duration, seed uint64) (bool, error) {
 	return true, nil
 }
 
+// isolate makes the core ignore variables that are set for a real GoDownloader on this PC: with their folders, the test
+// would download there and delete unfinished files.
+func isolate() error {
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		for _, own := range []string{"DEFAULT_", "QBIT_", "ARIA2_", "GODOWNLOADER_", "V0.7_", "TRACKER_", "MANAGE_QBIT_", "MAX_CONCURRENT_",
+			"MIN_FREE_SPACE_", "DOWNLOAD_DIR", "TEMP_DIR", "DATA_DIR", "DIRECT_ENGINE", "YTDLP_PATH", "FFMPEG_PATH", "GLOBAL_", "TORRENT_"} {
+			if strings.HasPrefix(strings.ToUpper(name), own) {
+				if err := os.Unsetenv(name); err != nil {
+					return err
+				}
+				break
+			}
+		}
+	}
+	// The usual reserve of 1 GB is not needed here.
+	return os.Setenv("MIN_FREE_SPACE_BYTES", "1048576")
+}
+
 func (s *soak) start() error {
+	// The key of the saved passwords gets a name of its own, so the one of an installed GoDownloader stays untouched. The
+	// core reads it only here, and the test saves no passwords. So it can go at once, and an interrupted test leaves none.
+	target := fmt.Sprintf("GoDownloader/Soak/%d-%d", os.Getpid(), time.Now().UnixNano())
+	if err := os.Setenv("GODOWNLOADER_KEY_TARGET", target); err != nil {
+		return err
+	}
+	defer func() { _ = securestore.NewDefaultKeyProvider().DeleteKey(target) }()
 	core, err := app.New(context.Background(), s.cfg, app.WithDBPath(filepath.Join(s.root, "downloader.db")))
 	if err != nil {
 		return err

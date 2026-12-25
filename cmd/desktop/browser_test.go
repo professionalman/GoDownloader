@@ -13,7 +13,6 @@ import (
 
 	"downloader/internal/browserhost"
 	"downloader/internal/job"
-	"downloader/internal/networkpolicy"
 	"downloader/internal/settings"
 	"downloader/internal/updater"
 )
@@ -83,23 +82,42 @@ func TestBrowser_DownloadsLikeAnEnteredLink(t *testing.T) {
 	}
 }
 
-// A download with headers of its own does not follow the settings any more, so a corrected sign-in would not reach it.
+// The page is sent in addition to the headers of the settings, also to those that are added or corrected later. A Referer the
+// user has set there wins.
 func TestBrowser_KeepsFollowingTheHeadersOfTheSettings(t *testing.T) {
 	root := t.TempDir()
 	service := NewDesktopService(startCoreForTest(t, root).App(), root)
-	var change settings.UpdateSettingsRequest
-	if err := json.Unmarshal([]byte(`{"network":{"httpHeaders":[{"name":"X-Token","value":"old"}]}}`), &change); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := service.app.Settings().UpdatePowerSettings(t.Context(), &change); err != nil {
-		t.Fatal(err)
-	}
-	j, err := service.addFromBrowser(addRequest(browserhost.KindLink, "http://127.0.0.1:1/a.bin", "http://127.0.0.1:1/"), string(job.EngineFamilyNativeHTTP))
+	page := "http://127.0.0.1:1/list"
+	j, err := service.addFromBrowser(addRequest(browserhost.KindLink, "http://127.0.0.1:1/a.bin", page), string(job.EngineFamilyNativeHTTP))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !j.NetworkPolicy.Inherits(networkpolicy.PartHTTPHeaders) {
-		t.Fatalf("own headers: %+v", j.NetworkPolicy.HTTPHeaders)
+	stored, err := service.app.Repo().GetByID(t.Context(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text, _ := json.Marshal(stored); strings.Contains(string(text), page) {
+		t.Errorf("the page is stored readable: %s", text)
+	}
+	for _, step := range []struct{ headers, token, referer string }{
+		{`[]`, "", page},
+		{`[{"name":"X-Token","value":"new"}]`, "new", page},
+		{`[{"name":"referer","value":"https://own.example/"}]`, "", "https://own.example/"},
+	} {
+		var change settings.UpdateSettingsRequest
+		if err := json.Unmarshal([]byte(`{"network":{"httpHeaders":`+step.headers+`}}`), &change); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.app.Settings().UpdatePowerSettings(t.Context(), &change); err != nil {
+			t.Fatal(err)
+		}
+		runtime, err := service.app.Settings().RuntimePolicyForJob(t.Context(), j.ID, stored.NetworkPolicy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := runtime.HeaderValues; got["x-token"] != step.token || got["referer"] != step.referer {
+			t.Errorf("settings %s: %v", step.headers, got)
+		}
 	}
 }
 
@@ -126,6 +144,7 @@ func TestReferrerFor(t *testing.T) {
 		{"http://example.com/list", "https://example.com/a.zip", "http://example.com/"},
 		{"https://example.com/list", "http://example.com/a.zip", ""},
 		{"https://example.com/list", "https://me:secret@example.com/a.zip", "https://example.com/list"},
+		{"https://example.com/" + strings.Repeat("a", 5000), "https://example.com/a.zip", "https://example.com/"},
 		{"https://example.com/list", "magnet:?xt=urn:btih:abc", ""},
 		{"", "https://example.com/a.zip", ""},
 	} {

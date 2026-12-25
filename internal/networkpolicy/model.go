@@ -80,6 +80,9 @@ type JobNetworkPolicy struct {
 	// the values above are those at the time the job was added. It is empty when the user chose every part, and nil only
 	// for a job added before 0.9.3; omitzero keeps the two apart in the stored JSON.
 	Inherited []string `json:"inherited,omitzero"`
+	// HasReferrer says that the address of the page the download was started from is stored with the secrets of the job. It
+	// is sent as Referer in addition to the headers above, unless they contain one.
+	HasReferrer bool `json:"hasReferrer,omitempty"`
 }
 
 // Parts of a job's network policy that can come from Settings, as named in JobNetworkPolicy.Inherited.
@@ -121,6 +124,7 @@ type JobNetworkPolicyOverride struct {
 	RetryPolicy                 *RetryPolicy            `json:"retryPolicy,omitempty"`
 	TimeoutPolicy               *TimeoutPolicy          `json:"timeoutPolicy,omitempty"`
 	DirectConnections           *DirectConnectionPolicy `json:"directConnections,omitempty"`
+	Referrer                    string                  `json:"-"` // page the download was started from (browser extension)
 }
 
 type SeedingMode string

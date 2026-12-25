@@ -58,6 +58,12 @@ export interface JobNetworkPolicy {
      * for a job added before 0.9.3; omitzero keeps the two apart in the stored JSON.
      */
     "inherited"?: string[] | null;
+
+    /**
+     * HasReferrer says that the address of the page the download was started from is stored with the secrets of the job. It
+     * is sent as Referer in addition to the headers above, unless they contain one.
+     */
+    "hasReferrer"?: boolean;
 }
 
 export interface NetworkSettings {

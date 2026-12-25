@@ -963,6 +963,14 @@ func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType s
 			h.Value = ""
 		}
 	}
+	// Most downloads work without it, so a problem with storing it does not stop the download.
+	if override.Referrer != "" && s.secrets != nil && s.secrets.Available() {
+		if err := s.secrets.Put(ctx, "job", jobID, "referrer", override.Referrer); err != nil {
+			log.Printf("settings: the page of job %s is not stored: %v", jobID, err)
+		} else {
+			p.HasReferrer = true
+		}
+	}
 	runtime, err := s.RuntimePolicyForJob(ctx, jobID, p)
 	if err != nil {
 		return p, nil, err
@@ -999,6 +1007,13 @@ func (s *SettingsService) RuntimePolicyForJob(ctx context.Context, jobID string,
 		}
 		if value != "" {
 			runtime.HeaderValues[strings.ToLower(h.Name)] = value
+		}
+	}
+	isReferer := func(h networkpolicy.HTTPHeader) bool { return strings.EqualFold(h.Name, "Referer") }
+	if p.HasReferrer && !slices.ContainsFunc(p.HTTPHeaders, isReferer) {
+		if value := s.readSecret(ctx, "job", jobID, "referrer"); value != "" {
+			p.HTTPHeaders = append(slices.Clone(p.HTTPHeaders), networkpolicy.HTTPHeader{Name: "Referer", Sensitive: true, HasValue: true})
+			runtime.HeaderValues["referer"] = value
 		}
 	}
 	if p.Inherits(networkpolicy.PartRetryPolicy) {

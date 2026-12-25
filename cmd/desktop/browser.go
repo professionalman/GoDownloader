@@ -80,22 +80,16 @@ func (s *DesktopService) answerBrowser(req browserhost.Request) browserhost.Resp
 
 // addFromBrowser creates a download like a link entered in the window with all options left as they are.
 func (s *DesktopService) addFromBrowser(req browserhost.Request, engine string) (*job.Job, error) {
-	ctx, manager := context.Background(), s.app.Manager()
-	// Only the built-in engine keeps a header away from other servers after a redirect. Headers from the settings are
-	// more important than this one: a download with a header of its own would no longer follow changes of them, so a
-	// corrected sign-in would not reach it.
+	options := job.CreateOptions{}
+	// Only the built-in engine keeps a header away from other servers after a redirect.
 	if referrer := referrerFor(req.Referrer, req.URL); referrer != "" && engine == string(job.EngineFamilyNativeHTTP) {
-		if st, err := s.app.Settings().GetSettings(ctx); err == nil && len(st.Network.HTTPHeaders) == 0 {
-			headers := []networkpolicy.HTTPHeader{{Name: "Referer", Value: referrer, Sensitive: true}}
-			j, err := manager.CreateWithOptions(ctx, req.URL, job.CreateOptions{NetworkPolicy: &networkpolicy.JobNetworkPolicyOverride{HTTPHeaders: &headers}})
-			if err == nil {
-				return j, nil
-			}
-			// The header may be what failed, for example without secure storage. Most downloads work without it.
-		}
+		options.NetworkPolicy = &networkpolicy.JobNetworkPolicyOverride{Referrer: referrer}
 	}
-	return manager.CreateWithOptions(ctx, req.URL, job.CreateOptions{})
+	return s.app.Manager().CreateWithOptions(context.Background(), req.URL, options)
 }
+
+// maxReferrer is the length up to which browsers send a whole address as Referer.
+const maxReferrer = 4096
 
 // referrerFor returns what a browser tells the server of target about the page: the whole address on the same server,
 // otherwise only the name of the site, and nothing when the page was encrypted and the target is not
@@ -109,7 +103,7 @@ func referrerFor(page, target string) string {
 	if err != nil || (from.Scheme == "https" && to.Scheme != "https") {
 		return ""
 	}
-	if from.Scheme == to.Scheme && strings.EqualFold(from.Host, to.Host) {
+	if from.Scheme == to.Scheme && strings.EqualFold(from.Host, to.Host) && len(page) <= maxReferrer {
 		return page
 	}
 	return from.Scheme + "://" + from.Host + "/"
