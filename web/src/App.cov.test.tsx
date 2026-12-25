@@ -854,9 +854,15 @@ describe('App: cancelling', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('offers no pause for a video that is being downloaded', async () => {
-    m.cancelJob.mockResolvedValue(job('v', 'cancelled'));
+  it('offers a pause for a video that is being downloaded', async () => {
     await open([withData('v', 'downloading', 1024, 'media')]);
+    await cancel('v');
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('To keep it, choose Pause instead.');
+  });
+
+  it('offers no pause for a live stream', async () => {
+    m.cancelJob.mockResolvedValue(job('v', 'cancelled'));
+    await open([{ ...withData('v', 'downloading', 1024, 'media'), mediaInfo: { title: '', duration: 0, thumbnail: '', url: '', formats: [], isLive: true } }]);
     await cancel('v');
     expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
     expect(screen.getByRole('alertdialog')).not.toHaveTextContent('Pause');
