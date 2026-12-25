@@ -17,7 +17,7 @@ Roadmap markers:
 | Product form | Windows desktop application (Go core, Wails v3 window, React UI, NSIS installer); the web version remains as a fallback |
 | Published | V0.9.6 as a public **BETA** (pre-release of 2026-12-26), unsigned; before it V0.9.3 (2026-12-25) and V0.9.2 (2026-12-12) |
 | In V0.9.6 | Browser extension and open V1.0 requirements ([V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md)); pause and continue for videos ([V0.9.5](docs/implementation/V0.9.5_ACCEPTANCE.md)); share links of Google Drive ([V0.9.6](docs/implementation/V0.9.6_ACCEPTANCE.md)) |
-| In work | V0.9.7 on the branch `track/v0.9.7`: shared folders of Google Drive. [What is new](docs/implementation/V0.9.7_RELEASE_NOTES.md) |
+| Finished, not published | V0.9.7 on the branch `track/v0.9.7`: shared folders of Google Drive. [Acceptance](docs/implementation/V0.9.7_ACCEPTANCE.md) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
