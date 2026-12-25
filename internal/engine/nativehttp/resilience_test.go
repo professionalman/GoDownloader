@@ -1193,3 +1193,28 @@ func TestLimitOfAJobWithoutATransfer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Until the server has answered, a started download reports the part that is already there: the user is asked before a
+// cancel deletes it.
+func TestKeptPartIsKnownUntilTheServerAnswers(t *testing.T) {
+	t.Parallel()
+	content := randomBytes(t, 1000)
+	answer := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-answer
+		serve(w, r, content, 0)
+	}))
+	defer srv.Close()
+	e, _ := testEngine()
+	j := multiJob("job_kept", srv.URL+"/f.bin", 1)
+	j.CompletedBytes, j.TotalBytes = 400, 1000
+	if _, err := e.Start(context.Background(), j, t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	st, err := e.Status(context.Background(), j)
+	if err != nil || st.CompletedBytes != 400 || st.TotalBytes != 1000 || st.Progress != 40 {
+		t.Errorf("status %+v, %v", st, err)
+	}
+	close(answer)
+	mustComplete(t, waitStatus(t, e, j, isDone), content)
+}

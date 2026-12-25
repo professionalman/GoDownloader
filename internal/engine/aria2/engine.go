@@ -199,6 +199,10 @@ func (e *Aria2Engine) Status(ctx context.Context, j *job.Job) (*engine.EngineSta
 	totalBytes := ParseInt64(info.TotalLength)
 	completedBytes := ParseInt64(info.CompletedLength)
 	speed := ParseInt64(info.DownloadSpeed)
+	if status != job.StatusCompleted && totalBytes == 0 && completedBytes == 0 {
+		// A task that the server has not answered yet does not know the part that an earlier task left on the disk.
+		totalBytes, completedBytes = j.TotalBytes, j.CompletedBytes
+	}
 
 	var progress float64
 	if totalBytes > 0 {

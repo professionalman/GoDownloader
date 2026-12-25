@@ -3046,10 +3046,14 @@ func (m *Manager) dropUnusedQueueEntry(ctx context.Context, id string, cause err
 	}
 }
 
+// resetForRetry prepares j for a new start. The part of a file that is already downloaded stays known: the engine continues
+// after it, and until then the user must be asked before Cancel deletes it.
 func resetForRetry(j *Job) {
 	j.Error = ""
-	j.Progress = 0
-	j.CompletedBytes = 0
+	if j.Type != TypeDownload {
+		j.Progress = 0
+		j.CompletedBytes = 0
+	}
 	j.SpeedBytesPerSecond = 0
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()

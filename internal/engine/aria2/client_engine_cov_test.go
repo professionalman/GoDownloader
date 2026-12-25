@@ -729,6 +729,18 @@ func TestEngine_StatusMapping(t *testing.T) {
 	}
 }
 
+// After Retry, aria2 works on a new task that knows nothing of the kept part before the server has answered.
+func TestEngine_StatusOfANewTaskKeepsTheKnownPart(t *testing.T) {
+	j := &job.Job{ID: "j", EngineID: "g", TotalBytes: 400, CompletedBytes: 100}
+	for status, want := range map[string]int64{"active": 100, "error": 100, "complete": 0} {
+		f := newFakeAria2(t, map[string]string{"aria2.tellStatus": result(`{"gid":"g","status":"` + status + `","totalLength":"0","completedLength":"0"}`)})
+		got, err := NewEngine(f.url, "").Status(context.Background(), j)
+		if err != nil || got.CompletedBytes != want {
+			t.Fatalf("%s: %+v, %v", status, got, err)
+		}
+	}
+}
+
 func TestEngine_StatusErrors(t *testing.T) {
 	if _, err := NewEngine("http://127.0.0.1:1/jsonrpc", "").Status(context.Background(), &job.Job{ID: "nogid"}); err == nil ||
 		err.Error() != "no engine ID for job nogid" {
