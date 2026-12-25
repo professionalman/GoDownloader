@@ -405,6 +405,12 @@ func TestHelperDoesNothingWhileAppRuns(t *testing.T) {
 	if res.Outcome != OutcomeFailed || ran {
 		t.Fatalf("%+v installer ran=%v", res, ran)
 	}
+	noProgram := newHelperEnv(t, 0, true)
+	_ = os.Remove(noProgram.target)
+	res = noProgram.h.Run()
+	if res.Outcome != OutcomeFailed || strings.Contains(res.Reason, noProgram.target) || strings.HasSuffix(res.Reason, ".") {
+		t.Fatalf("%+v", res) // the page shows the reason inside a sentence
+	}
 	e2 := newHelperEnv(t, 0, true)
 	e2.h.WaitExit = func(int, time.Duration) error { return errors.New("still running") }
 	if res := e2.h.Run(); res.Outcome != OutcomeFailed {

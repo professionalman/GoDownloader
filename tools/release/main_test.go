@@ -22,7 +22,7 @@ func buildManifest(sha string) map[string]any {
 		"releaseCandidate": true,
 		"source": map[string]any{
 			"repositoryHead":    head,
-			"embeddedBuildInfo": map[string]any{"version": "1.2.0", "channel": "stable"},
+			"embeddedBuildInfo": map[string]any{"version": "1.2.0", "channel": "stable", "releaseUpdates": true},
 		},
 		"artifacts": []any{
 			map[string]any{"fileName": "GoDownloader.exe", "sha256": strings.Repeat("0", 64)},
@@ -55,6 +55,7 @@ func TestOnlyTheCleanBuildOfTheCurrentCommitIsSigned(t *testing.T) {
 		"other commit":      {func(m map[string]any) { source(m)["repositoryHead"] = strings.Repeat("f", 40) }, "built from commit ffff"},
 		"program version":   {func(m map[string]any) { embedded(m)["version"] = "(devel)" }, "says that it is version (devel)"},
 		"program channel":   {func(m map[string]any) { delete(embedded(m), "channel") }, `channel is "", not "stable"`},
+		"test updates":      {func(m map[string]any) { embedded(m)["releaseUpdates"] = false }, "test build"},
 		"installer differs": {func(m map[string]any) { m["artifacts"].([]any)[1].(map[string]any)["sha256"] = strings.Repeat("a", 64) }, "SHA-256 differs"},
 		"installer missing": {func(m map[string]any) { m["artifacts"] = m["artifacts"].([]any)[:1] }, "does not mention"},
 	} {

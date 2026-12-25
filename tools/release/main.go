@@ -277,8 +277,9 @@ func checkBuild(installer, manifestPath string, release releasever.Release, head
 		Source           struct {
 			RepositoryHead    string `json:"repositoryHead"`
 			EmbeddedBuildInfo struct {
-				Version string `json:"version"`
-				Channel string `json:"channel"`
+				Version        string `json:"version"`
+				Channel        string `json:"channel"`
+				ReleaseUpdates bool   `json:"releaseUpdates"`
 			} `json:"embeddedBuildInfo"`
 		} `json:"source"`
 		Artifacts []struct {
@@ -303,6 +304,8 @@ func checkBuild(installer, manifestPath string, release releasever.Release, head
 		return fmt.Errorf("the program says that it is version %s, not %s", embedded.Version, release.Version)
 	case embedded.Channel != release.Channel:
 		return fmt.Errorf("the program says that its channel is %q, not %q", embedded.Channel, release.Channel)
+	case !embedded.ReleaseUpdates:
+		return errors.New("the program is a test build with its own update key or release server; build it again without them")
 	}
 	for _, a := range m.Artifacts {
 		if a.FileName != filepath.Base(installer) {

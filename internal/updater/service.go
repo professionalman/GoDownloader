@@ -121,9 +121,6 @@ func (s *Service) MarkUnsupported(reason string) {
 	s.set(func(st *Status) { st.State, st.Reason = StateUnsupported, reason })
 }
 
-// StateDir is <data root>/updates.
-func (s *Service) StateDir() string { return s.stateDir }
-
 // Status returns the current status. The result of the last update is read each time: the helper writes it after the
 // new version has started.
 func (s *Service) Status() Status {
@@ -183,6 +180,10 @@ func (s *Service) Check(ctx context.Context) Status {
 			st.State, st.AvailableVersion, st.Notes = StateAvailable, av.Manifest.Version, av.Manifest.Notes
 			st.Downloaded, st.Total = 0, av.Manifest.Installer.Size
 		case s.available != nil:
+			if av != nil && av.Manifest.Version == s.available.Manifest.Version {
+				// The same installer, but its files may have been uploaded again under new addresses.
+				s.available, st.Notes = av, av.Manifest.Notes
+			}
 		case err != nil:
 			st.State = StateError
 		default:
@@ -231,7 +232,7 @@ func (s *Service) Download(ctx context.Context) Status {
 }
 
 // Install hands the verified installer to the update helper and closes the application. The helper waits for the
-// application to exit, installs, and restarts GoDownloader (rolling back on failure).
+// application to exit, installs, and restarts GoDownloader (rolling back on failure). An error is a text for the user.
 func (s *Service) Install() error {
 	s.mu.Lock()
 	if s.status.State != StateReady || s.installer == "" || s.available == nil {
@@ -243,8 +244,10 @@ func (s *Service) Install() error {
 	s.mu.Unlock()
 
 	fail := func(err error) error {
-		s.set(func(st *Status) { st.State, st.Error = StateReady, "The update could not be started: "+err.Error()+"." })
-		return err
+		log.Printf("update installation: %v", err)
+		text := userText("The update could not be started", err, "Try again.")
+		s.set(func(st *Status) { st.State, st.Error = StateReady, text })
+		return errors.New(text)
 	}
 	self, err := s.SelfExe()
 	if err != nil {
@@ -278,8 +281,9 @@ func (s *Service) Install() error {
 }
 
 // finishInterrupted removes the plan of an update whose helper was interrupted, for example by a power cut, and records
-// how it ended: the installer replaces the program in one step, so the running version tells.
-func (s *Service) finishInterrupted() {
+// how it ended: the installer replaces the program in one step, so the running version tells. starting is true while the
+// application starts.
+func (s *Service) finishInterrupted(starting bool) {
 	path := filepath.Join(s.stateDir, planFile)
 	info, err := os.Stat(path)
 	if err != nil {
@@ -300,6 +304,8 @@ func (s *Service) finishInterrupted() {
 		log.Printf("update: an unreadable plan was removed: %v", err)
 	case last != nil && last.To == p.ToVersion && !last.At.Before(p.CreatedAt):
 		// The helper finished; only the removal of the plan was interrupted.
+	case starting && p.ToVersion == s.currentRaw:
+		return // when the PC slept during the update, a helper still waits for the health report, which needs the plan
 	default:
 		res := Result{From: p.FromVersion, To: p.ToVersion, Outcome: OutcomeUpdated, At: time.Now()}
 		if p.ToVersion != s.currentRaw {
@@ -321,7 +327,7 @@ func (s *Service) Run(ctx context.Context, initialDelay, interval time.Duration)
 	if s.Status().State == StateUnsupported {
 		return
 	}
-	s.finishInterrupted()
+	s.finishInterrupted(true)
 	interrupted := time.NewTimer(s.planMaxAge)
 	defer interrupted.Stop()
 	timer := time.NewTimer(initialDelay)
@@ -332,7 +338,7 @@ func (s *Service) Run(ctx context.Context, initialDelay, interval time.Duration)
 		case <-ctx.Done():
 			return
 		case <-interrupted.C:
-			s.finishInterrupted()
+			s.finishInterrupted(false)
 		case <-timer.C:
 			c, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			failed := s.Check(c).Error != ""

@@ -82,12 +82,37 @@ func TestPageReportsHealthToAWaitingUpdate(t *testing.T) {
 	}
 	s := &DesktopService{dataRoot: root}
 	s.updates = newUpdateService(root, filepath.Join(root, "d.db"), func() {})
-	if v := updater.ReadHealth(s.updates.StateDir()); v != "" {
+	if v := updater.ReadHealth(filepath.Dir(plan)); v != "" {
 		t.Fatalf("health %q was reported before the page was shown", v)
 	}
 	s.RecordStateSyncCompleted(0) // an empty list has cursor 0
-	if v := updater.ReadHealth(s.updates.StateDir()); v != "0.9.9" {
+	if v := updater.ReadHealth(filepath.Dir(plan)); v != "0.9.9" {
 		t.Fatalf("health %q after the page has connected", v)
+	}
+}
+
+// The signing step reads these fields of --print-build-info.
+func TestPrintedBuildInfo(t *testing.T) {
+	out, err := os.Create(filepath.Join(t.TempDir(), "info.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	stdout := os.Stdout
+	os.Stdout = out
+	code, handled := runInformationCommand([]string{"--print-build-info"})
+	os.Stdout = stdout
+	data, err := os.ReadFile(out.Name())
+	if code != 0 || !handled || err != nil {
+		t.Fatalf("code %d handled %v: %v", code, handled, err)
+	}
+	var info struct {
+		Version        string `json:"version"`
+		Commit         string `json:"commit"`
+		ReleaseUpdates bool   `json:"releaseUpdates"`
+	}
+	if err := json.Unmarshal(data, &info); err != nil || info.Version != buildinfo.Current().Version || info.Commit == "" || !info.ReleaseUpdates {
+		t.Fatalf("%s: %v", data, err)
 	}
 }
 

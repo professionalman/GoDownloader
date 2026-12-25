@@ -6,7 +6,7 @@ offer it in **Settings → About**, and install it only when the user clicks.
 ## One-time setup
 
 - **Update-signing key.** It was created with `go run ./tools/release genkey -out <folder outside the repository>`.
-  - The public key is built into the app (`publicKeyBase64` in `internal/updater/key.go`).
+  - The public key is built into the app (`releaseKeyBase64` in `internal/updater/key.go`).
   - Keep `update-signing.key` secret, with an offline backup.
   - Anyone holding it can publish updates that installed copies accept.
 - **Second key (recommended, does not exist yet).** If the only key is lost, installed copies can never be updated again and every user has to install by hand. A second key prevents that, but only in copies that already know it:
@@ -27,10 +27,11 @@ offer it in **Settings → About**, and install it only when the user clicks.
 
    For a change between beta and stable, edit `channel` in `build/config.yml` first (see "Channels").
 
-2. **Regenerate the licence notices** if dependencies changed, then run the tests:
+2. **Regenerate the licence notices** if dependencies changed, and the bindings between the window and the Go code. Then run the tests:
 
    ```powershell
    go run ./tools/notices
+   wails3 generate bindings -d web/src/bindings -ts -i ./cmd/desktop
    go test ./...
    cd web; npx vitest run; cd ..
    ```
@@ -45,6 +46,8 @@ offer it in **Settings → About**, and install it only when the user clicks.
 
    `bin\` then holds the program, the installer `GoDownloader-<version>-beta-windows-amd64-setup.exe` (without `-beta` for a stable release) and a build manifest `…-build-manifest.json` with the commit and the checksums. The step stops when the program contains the user folder of the build PC, and with it the Windows account name. The usual cause is a wrong C compiler on PATH.
 
+   The build generates the bindings again and updates the dependency lists. If `git status` shows changed files afterwards, commit them and build again.
+
 5. **Try the installer in Windows Sandbox**, never on a PC with real data: a new installation, and the update from the version that is published now.
 
 6. **Sign the update files,** without a commit since step 4:
@@ -54,7 +57,7 @@ offer it in **Settings → About**, and install it only when the user clicks.
        -key <key folder>\update-signing.key -notes "What changed, in a sentence or two" -out release-<version>
    ```
 
-   `release-<version>\` then holds the installer, `update-manifest.json` and `update-manifest.json.sig`. Nothing is signed unless the build manifest next to the installer says that it is a clean build of the current commit, with the right version and channel, and the checksum of the installer matches. The signature must also verify with a key built into the app.
+   `release-<version>\` then holds the installer, `update-manifest.json` and `update-manifest.json.sig`. Nothing is signed unless the build manifest next to the installer says that it is a clean build of the current commit, with the right version and channel, and the checksum of the installer matches. A test build (see "Setup") is refused too. The signature must also verify with a key built into the app.
 
 7. **Publish** a GitHub release of `professionalman/GoDownloader` and attach the three files. The tag must be exactly `v<version>`: installed copies skip a release whose tag is not higher than their own version. Draft releases are ignored by the app, so you can prepare one as a draft and publish it when ready.
 
@@ -86,7 +89,7 @@ offer it in **Settings → About**, and install it only when the user clicks.
 
 `/S` installs without a window. Setup refuses to replace a newer version: without a window it ends with exit code 3, otherwise it asks. `/ALLOWDOWNGRADE` allows it. Only versions after 0.9.2 have this protection, because it is part of the setup that is started. The exit codes are listed in the [README](../README.md#for-administrators-and-scripts).
 
-Test builds can use their own key and release server, so that an update can be tried without publishing: see the variables in `internal/updater/key.go` and `internal/updater/client.go`.
+Test builds can use their own key and release server, so that an update can be tried without publishing: see the variables in `internal/updater/key.go` and `internal/updater/client.go`. Never publish such a build: a copy of it cannot be updated by a real release. `--print-build-info` shows `"releaseUpdates": false` for it.
 
 ## Checks on GitHub
 

@@ -3,12 +3,15 @@ package updater
 import (
 	"context"
 	"crypto/ed25519"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -251,6 +254,97 @@ func TestKnownUpdateSurvivesLaterChecks(t *testing.T) {
 	}
 }
 
+// The files of a release can be uploaded again, for example to correct the notes. GitHub then gives them new addresses.
+func TestKnownUpdateFollowsFilesThatWereUploadedAgain(t *testing.T) {
+	pub, priv := testKey(t)
+	g := newFakeGitHub(t)
+	ctx := context.Background()
+	m := manifestFor("0.9.4", []byte("four"))
+	upload := func(notes string) {
+		m.Notes = notes
+		data, sig := signed(t, m, priv)
+		g.set(func() { g.releases, g.assets = nil, map[int64][]byte{} })
+		g.addRelease("v0.9.4", false, map[string][]byte{ManifestAsset: data, SignatureAsset: sig, m.Installer.Name: []byte("four")})
+	}
+	upload("first")
+	s := newService(t, g, pub, "0.9.3")
+	s.Check(ctx)
+
+	upload("second")
+	if st := s.Download(ctx); st.State != StateAvailable || st.Error == "" {
+		t.Fatalf("the old address still works: %+v", st)
+	}
+	if st := s.Check(ctx); st.State != StateAvailable || st.Notes != "second" {
+		t.Fatalf("%+v", st)
+	}
+	if st := s.Download(ctx); st.State != StateReady {
+		t.Fatalf("the update cannot be downloaded any more: %+v", st)
+	}
+
+	upload("third")
+	if st := s.Check(ctx); st.State != StateReady || st.Notes != "third" || s.installer == "" {
+		t.Fatalf("the downloaded installer was given up: %+v", st)
+	}
+}
+
+// Problems of this PC are told without paths, with what to do next.
+func TestLocalProblemsAreToldInPlainWords(t *testing.T) {
+	pub, priv := testKey(t)
+	g := newFakeGitHub(t)
+	g.addRelease("v0.9.4", false, release(t, priv, "0.9.4", []byte("four")))
+	s := newService(t, g, pub, "0.9.3")
+	plain := func(text, start string) {
+		t.Helper()
+		if !strings.HasPrefix(text, start+": ") || !strings.HasSuffix(text, ". Try again.") ||
+			strings.Contains(text, "..") || strings.Contains(text, filepath.Dir(s.stateDir)) {
+			t.Fatalf("text %q", text)
+		}
+	}
+	s.Check(context.Background())
+	if err := os.WriteFile(s.stateDir, nil, 0o644); err != nil { // a file where the folder has to be
+		t.Fatal(err)
+	}
+	plain(s.Download(context.Background()).Error, "The update could not be downloaded")
+	if err := os.Remove(s.stateDir); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.Download(context.Background()); st.State != StateReady {
+		t.Fatalf("%+v", st)
+	}
+	s.SelfExe = func() (string, error) { return filepath.Join(s.stateDir, "missing.exe"), nil }
+	err := s.Install()
+	if err == nil {
+		t.Fatal("a missing program was accepted")
+	}
+	plain(err.Error(), "The update could not be started")
+	if st := s.Status(); st.State != StateReady || st.Error != err.Error() {
+		t.Fatalf("%+v", st)
+	}
+
+	if runtime.GOOS == "windows" {
+		full := &fs.PathError{Op: "write", Path: `C:\folder\setup.exe.partial`, Err: syscall.Errno(112)}
+		want := "The update could not be downloaded: There is not enough space on the disk. Free some space and try again."
+		if got := userText("The update could not be downloaded", full, "Try again."); got != want {
+			t.Fatalf("full drive: %q", got)
+		}
+	}
+}
+
+// A test build can never be updated by a release, so the signing step must be able to recognise it.
+func TestBuildsWithTestUpdatesAreRecognised(t *testing.T) {
+	if !ReleaseUpdates() {
+		t.Fatal("a normal build counts as a test build")
+	}
+	for name, setting := range map[string]*string{"key": &publicKeyBase64, "server": &testReleaseAPI} {
+		old := *setting
+		*setting = "http://127.0.0.1:1"
+		if ReleaseUpdates() {
+			t.Errorf("a build with a test %s counts as a release", name)
+		}
+		*setting = old
+	}
+}
+
 // A check that is still running does not disturb the update that the user has started meanwhile.
 func TestCheckDuringDownloadKeepsTheDownload(t *testing.T) {
 	pub, priv := testKey(t)
@@ -283,7 +377,7 @@ func TestDownloadedInstallerIsFoundAgainAfterARestart(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 
-	second := NewService(Options{CurrentVersion: "0.9.3", DataDir: filepath.Dir(first.StateDir()), Client: g.client(pub)})
+	second := NewService(Options{CurrentVersion: "0.9.3", DataDir: filepath.Dir(first.stateDir), Client: g.client(pub)})
 	second.Check(context.Background())
 	before := g.requestCount()
 	if st := second.Download(context.Background()); st.State != StateReady || second.installer != first.installer {

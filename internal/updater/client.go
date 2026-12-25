@@ -15,7 +15,10 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
+	"strings"
+	"syscall"
 	"time"
 
 	"downloader/internal/buildinfo"
@@ -355,7 +358,10 @@ func unreachable(err error) error {
 func userText(what string, err error, next string) string {
 	var request *requestError
 	if !errors.As(err, &request) {
-		return what + ": " + err.Error() + "."
+		if isDiskFull(err) {
+			next = "Free some space and try again."
+		}
+		return what + ": " + cause(err) + ". " + next
 	}
 	if !request.limited {
 		return what + ": " + request.reason + ". " + next
@@ -364,6 +370,21 @@ func userText(what string, err error, next string) string {
 		return "GitHub limits update checks per network. Try again later."
 	}
 	return "GitHub limits update checks per network. Try again after " + request.retryAt + "."
+}
+
+// cause returns why a local operation failed, without the path that system errors carry and without a full stop.
+func cause(err error) string {
+	var system syscall.Errno
+	if errors.As(err, &system) {
+		err = system
+	}
+	return strings.TrimSuffix(err.Error(), ".")
+}
+
+func isDiskFull(err error) bool {
+	const errorHandleDiskFull, errorDiskFull = 39, 112
+	var system syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &system) && (system == errorHandleDiskFull || system == errorDiskFull)
 }
 
 // isRateLimited recognises GitHub's hourly limit (no requests remaining) and its short-term limit (Retry-After).

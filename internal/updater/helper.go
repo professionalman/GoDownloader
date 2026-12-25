@@ -148,7 +148,7 @@ func (h *Helper) Run() Result {
 	backup := filepath.Join(p.StateDir, "rollback", filepath.Base(p.TargetExe))
 	if err := copyFile(p.TargetExe, backup); err != nil {
 		_, _, _ = h.StartApp(p.TargetExe)
-		return finish(OutcomeFailed, "could not back up the installed program: "+err.Error())
+		return finish(OutcomeFailed, "could not back up the installed program: "+cause(err))
 	}
 	restore := func(reason string) Result {
 		_ = os.Remove(p.TargetExe + ".new") // the installer leaves it behind when it is interrupted or the drive is full
@@ -163,7 +163,7 @@ func (h *Helper) Run() Result {
 		}, h.FileTimeout)
 		_, _, _ = h.StartApp(p.TargetExe)
 		if err != nil {
-			return finish(OutcomeFailed, reason+"; restoring the previous version also failed: "+err.Error())
+			return finish(OutcomeFailed, reason+"; restoring the previous version also failed: "+cause(err))
 		}
 		return finish(OutcomeRolledBack, reason)
 	}
@@ -172,7 +172,7 @@ func (h *Helper) Run() Result {
 	_ = os.Remove(filepath.Join(p.StateDir, healthFile))
 	code, err := h.RunInstaller(p.Installer)
 	if err != nil {
-		return restore("the installer could not be started: " + err.Error())
+		return restore("the installer could not be started: " + cause(err))
 	}
 	if code != 0 {
 		return restore(fmt.Sprintf("the installer failed (exit code %d)", code))
@@ -181,7 +181,7 @@ func (h *Helper) Run() Result {
 	// 4. The new version must report a healthy start; otherwise the previous version comes back.
 	pid, exited, err := h.StartApp(p.TargetExe)
 	if err != nil {
-		return restore("the new version could not be started: " + err.Error())
+		return restore("the new version could not be started: " + cause(err))
 	}
 	// A start error shows a message and keeps the process until somebody closes it, so the time limit counts also while
 	// the process runs. Once it has ended with an error there is nothing to wait for. Exit code 0 is not an error: the
@@ -307,8 +307,8 @@ func sameContent(a, b string) bool {
 	return err == nil && bytes.Equal(left, right)
 }
 
-// replaceFile writes dst so that it holds either the old or the complete new content at every moment, also after a
-// power cut: the data is on the disk before the rename, and the rename replaces an existing file in one step.
+// replaceFile writes dst so that a power cut leaves either the old or the complete new content: the data is on the disk
+// before the rename, and the rename replaces an existing file in one step. Never remove dst first.
 func replaceFile(dst string, content io.Reader) error {
 	tmp := dst + ".tmp"
 	out, err := os.Create(tmp)

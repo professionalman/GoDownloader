@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -46,13 +47,13 @@ func TestInterruptedUpdateIsFinishedAtTheNextStart(t *testing.T) {
 			plan := Plan{FromVersion: "0.9.3", ToVersion: "0.9.4"}
 
 			path := planned(t, s, plan, time.Minute)
-			s.finishInterrupted()
+			s.finishInterrupted(false)
 			if _, err := os.Stat(path); err != nil || s.Status().LastResult != nil {
 				t.Fatal("the plan of a helper that may still be at work was removed")
 			}
 
 			planned(t, s, plan, 16*time.Minute)
-			s.finishInterrupted()
+			s.finishInterrupted(false)
 			if _, err := os.Stat(path); !os.IsNotExist(err) {
 				t.Fatal("the old plan is still there")
 			}
@@ -74,7 +75,7 @@ func TestInterruptedPlanWithoutAnswer(t *testing.T) {
 	if err := writeJSON(filepath.Join(s.stateDir, resultFile), told); err != nil {
 		t.Fatal(err)
 	}
-	s.finishInterrupted()
+	s.finishInterrupted(false)
 	if r := s.Status().LastResult; r == nil || r.Outcome != OutcomeRolledBack || r.Reason != told.Reason {
 		t.Fatalf("the result of the helper was replaced: %+v", r)
 	}
@@ -89,7 +90,7 @@ func TestInterruptedPlanWithoutAnswer(t *testing.T) {
 	}
 	old := time.Now().Add(-time.Hour)
 	_ = os.Chtimes(path, old, old)
-	s.finishInterrupted()
+	s.finishInterrupted(false)
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Fatal("an unreadable plan stays for ever")
 	}
@@ -125,34 +126,58 @@ func TestHealthIsReportedOnlyWhenAsked(t *testing.T) {
 	pub, _ := testKey(t)
 	s := newService(t, newFakeGitHub(t), pub, "0.9.4")
 	planned(t, s, Plan{FromVersion: "0.9.3", ToVersion: "0.9.4"}, 0)
-	if v := ReadHealth(s.StateDir()); v != "" {
+	if v := ReadHealth(s.stateDir); v != "" {
 		t.Fatalf("creating the service already reported %q", v)
 	}
 	s.ReportHealthy()
 	s.ReportHealthy()
-	if v := ReadHealth(s.StateDir()); v != "0.9.4" {
+	if v := ReadHealth(s.stateDir); v != "0.9.4" {
 		t.Fatalf("health %q", v)
 	}
 }
 
-// replaceFile must never pass through a state without the old or the new content: a failed replacement keeps the old.
-func TestFailedReplacementKeepsTheOldFile(t *testing.T) {
+// The PC slept during the update, so the plan looks old although the helper still waits for the health report.
+func TestUpdateSurvivesSleepOfThePC(t *testing.T) {
+	pub, _ := testKey(t)
+	e := newHelperEnv(t, 0, false)
+	e.h.HealthTimeout = 30 * time.Second
+	s := newService(t, newFakeGitHub(t), pub, "0.9.2")
+	s.stateDir = e.state
+	planned(t, s, e.h.Plan, 20*time.Minute)
+	e.h.StartApp = func(string) (int, <-chan int, error) {
+		s.finishInterrupted(true) // the new version starts, and its page loads later
+		s.ReportHealthy()
+		return 1, nil, nil
+	}
+	if res := e.h.Run(); res.Outcome != OutcomeUpdated {
+		t.Fatalf("%+v", res)
+	}
+}
+
+// A replacement that does not finish keeps the old file. The new one is held open, as a virus scanner does: this stops
+// replaceFile right before its last step, like a power cut there.
+func TestUnfinishedReplacementKeepsTheOldFile(t *testing.T) {
 	dir := t.TempDir()
 	src, dst := filepath.Join(dir, "new.exe"), filepath.Join(dir, "GoDownloader.exe")
-	_ = os.WriteFile(src, []byte("new"), 0o755)
-	_ = os.WriteFile(dst, []byte("old"), 0o755)
-	open, err := os.Open(dst) // Windows does not replace a file that is open
-	if err != nil {
-		t.Fatal(err)
+	for path, content := range map[string]string{src: "new", dst: "old", dst + ".tmp": ""} {
+		if err := os.WriteFile(path, []byte(content), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	copyErr := copyFile(src, dst)
-	open.Close()
-	b, err := os.ReadFile(dst)
-	if err != nil {
-		t.Fatalf("no program left: %v", err)
-	}
-	if copyErr != nil && string(b) != "old" || copyErr == nil && string(b) != "new" {
-		t.Fatalf("content %q after %v", b, copyErr)
+	for _, held := range []string{dst + ".tmp", dst} {
+		open, err := os.Open(held)
+		if err != nil {
+			t.Fatal(err)
+		}
+		copyErr := copyFile(src, dst)
+		open.Close()
+		b, err := os.ReadFile(dst)
+		if err != nil {
+			t.Fatalf("no program left: %v", err)
+		}
+		if runtime.GOOS == "windows" && (copyErr == nil || string(b) != "old") { // other systems replace open files
+			t.Fatalf("content %q after %v", b, copyErr)
+		}
 	}
 	if err := copyFile(src, dst); err != nil {
 		t.Fatal(err)
