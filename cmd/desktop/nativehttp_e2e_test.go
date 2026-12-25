@@ -66,6 +66,9 @@ func (g *gatedFileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		half = len(body)
 	}
 	_, _ = w.Write(body[:half])
+	if half == len(body) {
+		return // the client may use the connection again, and only a returned handler lets the server read from it
+	}
 	w.(http.Flusher).Flush()
 	<-r.Context().Done()
 }
