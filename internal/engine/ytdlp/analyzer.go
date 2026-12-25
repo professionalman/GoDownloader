@@ -29,6 +29,7 @@ type ytdlpJSON struct {
 	Subtitles         map[string][]ytdlpSubtitleEntry `json:"subtitles"`
 	AutomaticCaptions map[string][]ytdlpSubtitleEntry `json:"automatic_captions"`
 	Language          string                          `json:"language"`
+	IsLive            bool                            `json:"is_live"`
 }
 
 type ytdlpSubtitleEntry struct {
@@ -120,6 +121,7 @@ func (e *Engine) AnalyzeWithPolicy(ctx context.Context, url string, policy *netw
 		Formats:         formats,
 		BestAudioFormat: bestAudio,
 		Subtitles:       subtitles,
+		IsLive:          raw.IsLive,
 	}, nil
 }
 

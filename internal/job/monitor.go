@@ -180,6 +180,9 @@ func (m *Monitor) tick(ctx context.Context) {
 		}
 
 		status, err := eng.Status(ctx, j)
+		if m.manager.stopping.Load() {
+			return // the download was stopped because GoDownloader ends; it goes on with the next start
+		}
 		if err != nil {
 			if IsEngineUnavailable(err) {
 				// OBS-9: the engine itself is unreachable; its task is not known to be gone. Hold the job and reconnect

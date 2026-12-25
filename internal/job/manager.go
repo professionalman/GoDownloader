@@ -353,6 +353,13 @@ func (m *Manager) SignalStop() {
 // It signals every worker first (SignalStop) and then waits for the scheduler and monitor loops to exit.
 func (m *Manager) Stop() {
 	m.SignalStop()
+	// Securing the unfinished files of videos can take a while, and there is little time when Windows shuts down. The second
+	// call below ends a video that the scheduler started meanwhile.
+	videosStopped := make(chan struct{})
+	go func() {
+		defer close(videosStopped)
+		m.shutdownEngine("ytdlp")
+	}()
 	if m.scheduler != nil {
 		m.scheduler.Stop()
 	}
@@ -363,11 +370,15 @@ func (m *Manager) Stop() {
 
 	// In-process engines own running transfers: stop them so their files are closed and (built-in HTTP engine) their
 	// checkpoints saved before the database closes. Their Jobs stay active and are re-attached by the next start.
-	for _, name := range []string{"ytdlp", string(EngineFamilyNativeHTTP)} {
-		if eng, ok := m.engines.Get(name); ok {
-			if sEng, ok := eng.(IShutdownableEngine); ok {
-				sEng.Shutdown()
-			}
+	m.shutdownEngine(string(EngineFamilyNativeHTTP))
+	<-videosStopped
+	m.shutdownEngine("ytdlp")
+}
+
+func (m *Manager) shutdownEngine(name string) {
+	if eng, ok := m.engines.Get(name); ok {
+		if sEng, ok := eng.(IShutdownableEngine); ok {
+			sEng.Shutdown()
 		}
 	}
 }
@@ -3569,6 +3580,9 @@ func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineS
 	case StatusPaused:
 		if prevStatus != StatusPaused {
 			j.Status = StatusPaused
+			if status.Error != "" { // it could not go on
+				j.Error = status.Error
+			}
 			j.SpeedBytesPerSecond = 0
 			j.ETASeconds = 0
 			j.UpdatedAt = time.Now()
@@ -4068,7 +4082,7 @@ func (m *Manager) persistDispatchFailure(ctx context.Context, j *Job, qj *Queued
 	reconcileNeeded := false
 	if j.EngineID != "" {
 		if eng, ok := m.engines.Get(j.Engine); ok {
-			if pauseErr := eng.Pause(ctx, j); pauseErr != nil {
+			if pauseErr := pauseOrCancel(ctx, eng, j); pauseErr != nil {
 				log.Printf("persistDispatchFailure: Pause returned error for job %s: %v", j.ID, pauseErr)
 				reconcileNeeded = true
 			}
@@ -4140,6 +4154,16 @@ func (m *Manager) persistDispatchFailure(ctx context.Context, j *Job, qj *Queued
 	return &DispatchHandledError{Err: dispatchErr}
 }
 
+// pauseOrCancel stops the work of eng for j, also when it cannot be paused.
+func pauseOrCancel(ctx context.Context, eng IEngine, j *Job) error {
+	err := eng.Pause(ctx, j)
+	var refused *AppError
+	if errors.As(err, &refused) && refused.Code == ErrInvalidJobState {
+		return eng.Cancel(ctx, j)
+	}
+	return err
+}
+
 // abandonLostDispatch stops the engine work a dispatch started after another transition won the job. A cancelled
 // or deleted job is cancelled in the engine; a job moved to another live state (e.g. PAUSED) is paused, keeping its
 // partial data. Failures are logged and flagged for network reconciliation; they never resurrect the job.
@@ -4150,7 +4174,7 @@ func (m *Manager) abandonLostDispatch(ctx context.Context, started *Job, eng IEn
 		if latest == nil || latest.Status == StatusCancelled || latest.Status == StatusFailed {
 			stopErr = eng.Cancel(ctx, started)
 		} else {
-			stopErr = eng.Pause(ctx, started)
+			stopErr = pauseOrCancel(ctx, eng, started)
 		}
 		if stopErr != nil {
 			log.Printf("dispatchQueuedJob: stopping engine for job %s after lost transition failed: %v", started.ID, stopErr)

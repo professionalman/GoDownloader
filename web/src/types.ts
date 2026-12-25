@@ -179,6 +179,7 @@ export interface MediaInfo {
   bestAudioFormat?: MediaFormat;
   subtitles?: SubtitleCapabilities;
   subtitleOptions?: SubtitleOptions;
+  isLive?: boolean;
 }
 
 export type TorrentFilePriority = 'skip' | 'normal' | 'high' | 'maximum';

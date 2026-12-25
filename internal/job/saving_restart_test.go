@@ -323,6 +323,34 @@ func TestVideoContinuesAfterClosing(t *testing.T) {
 	}
 }
 
+// offlineVideo cannot continue its download, as without a network.
+type offlineVideo struct{ resumableVideo }
+
+func (*offlineVideo) Status(context.Context, *job.Job) (*job.EngineStatus, error) {
+	return &job.EngineStatus{Status: job.StatusPaused, Error: "no network", Progress: 40, CompletedBytes: 40, TotalBytes: 100}, nil
+}
+
+func TestVideoThatCannotContinueIsPaused(t *testing.T) {
+	ctx := context.Background()
+	e := newNetworkEnv(t, false)
+	e.registry.Register("ytdlp", &offlineVideo{})
+	j := e.interruptedVideo(t, "video-1", job.StatusDownloading, 1)
+	if err := storage.SealWorkDir(j.WorkDir, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t)
+	got := e.waitStatus(t, j.ID, job.StatusPaused)
+	if got.Error != "no network" || got.Progress != 40 || got.CompletedBytes != 40 {
+		t.Errorf("%+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(j.WorkDir, "video.f137.mp4.part")); err != nil {
+		t.Error(err)
+	}
+	if caps, err := e.manager.JobCapabilities(ctx, j.ID); err != nil || !caps.Resume.MutableNow {
+		t.Errorf("%+v, %v", caps, err)
+	}
+}
+
 // wholeFileEngine finishes a download at once in the folder it is given.
 type wholeFileEngine struct{ fakeEngine }
 

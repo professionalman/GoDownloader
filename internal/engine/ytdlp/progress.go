@@ -31,6 +31,7 @@ type progressInfo struct {
 	DownloadedBytes int64
 	Speed           int64
 	ETASeconds      int64
+	Fragment        bool // of a file that is put together from fragments
 }
 
 // Regex patterns for yt-dlp download progress lines.
@@ -105,6 +106,7 @@ func parseProgressLine(line string) *progressInfo {
 					DownloadedBytes: dlBytes,
 					Speed:           speed,
 					ETASeconds:      eta,
+					Fragment:        len(parts) >= 7 && isNumber(parts[6]),
 				}
 			}
 
@@ -216,6 +218,11 @@ func parseProgressLine(line string) *progressInfo {
 	}
 
 	return nil
+}
+
+func isNumber(s string) bool {
+	_, err := strconv.Atoi(strings.TrimSpace(s))
+	return err == nil
 }
 
 func parseNumberOrNA(s string) int64 {

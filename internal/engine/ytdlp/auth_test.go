@@ -77,8 +77,11 @@ func main() {
 		_ = os.WriteFile(recordPath, []byte(strings.Join(os.Args, "\n")), 0600)
 	}
 
-	if os.Getenv("FAKE_YTDLP_FAIL") == "1" {
-		fmt.Fprintln(os.Stderr, "ERROR: simulated yt-dlp failure")
+	if reason := os.Getenv("FAKE_YTDLP_FAIL"); reason != "" {
+		if reason == "1" {
+			reason = "simulated yt-dlp failure"
+		}
+		fmt.Fprintln(os.Stderr, "ERROR: "+reason)
 		os.Exit(1)
 	}
 

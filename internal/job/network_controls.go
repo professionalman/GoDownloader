@@ -61,6 +61,9 @@ func (m *Manager) JobCapabilities(ctx context.Context, id string) (networkpolicy
 	mutable := j.Status == StatusQueued || j.Status == StatusDownloading || j.Status == StatusPaused || j.Status == StatusSeeding || j.Status == StatusAwaitingSelection
 	result := networkpolicy.ProjectCapabilities(engine.Capabilities(), mutable)
 	result.Pause.MutableNow = j.Status == StatusDownloading || j.Status == StatusSeeding
+	if j.MediaInfo != nil && j.MediaInfo.IsLive {
+		result.Pause = networkpolicy.CapabilityState{Reason: "a live stream cannot be continued where it stopped"}
+	}
 	result.Resume.MutableNow = j.Status == StatusPaused
 	result.Retry.MutableNow = j.Status == StatusFailed
 	return result, nil

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -25,14 +24,6 @@ func SealWorkDir(workDir, jobID string) error {
 		return err
 	}
 	for _, entry := range entries {
-		if err := dropUncountedFragment(workDir, entry.Name()); err != nil {
-			return err
-		}
-	}
-	if entries, err = os.ReadDir(workDir); err != nil {
-		return err
-	}
-	for _, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
 		}
@@ -49,34 +40,6 @@ func SealWorkDir(workDir, jobID string) error {
 		return err
 	}
 	return nil
-}
-
-// dropUncountedFragment removes the partial file name.part when yt-dlp was stopped after it had added a fragment to it and
-// before it had counted that fragment in name.ytdl. Continuing would add the fragment a second time.
-func dropUncountedFragment(dir, name string) error {
-	stem, isPart := strings.CutSuffix(name, ".part")
-	if !isPart {
-		return nil
-	}
-	part, count := filepath.Join(dir, name), filepath.Join(dir, stem+".ytdl")
-	counted, err := os.Stat(count)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil // not a file of fragments
-	}
-	if err != nil {
-		return err
-	}
-	written, err := os.Stat(part)
-	if err != nil {
-		return err
-	}
-	if !written.ModTime().After(counted.ModTime()) {
-		return nil
-	}
-	if err := os.Remove(part); err != nil {
-		return err
-	}
-	return os.Remove(count)
 }
 
 // flushFile writes what Windows still holds in memory to the disk. Another program, such as a virus scanner, can keep the

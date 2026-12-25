@@ -90,8 +90,9 @@ export function canCancel(job: Job): boolean {
   return CANCELLABLE.includes(job.status);
 }
 
+/** A live stream cannot be continued where it stopped. */
 export function canPause(job: Job): boolean {
-  return job.status === 'queued' || job.status === 'downloading';
+  return job.status === 'queued' || (job.status === 'downloading' && !job.mediaInfo?.isLive);
 }
 
 export function isEnded(job: Job): boolean {

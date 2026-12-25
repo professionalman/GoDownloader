@@ -5,7 +5,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 )
 
 func partialDir(t *testing.T, files ...string) string {
@@ -76,32 +75,5 @@ func TestFolderWithoutMarkerIsLeftAlone(t *testing.T) {
 	}
 	if continues, err := OpenWorkDir(filepath.Join(dir, "missing"), "job"); err != nil || continues {
 		t.Errorf("a folder that does not exist yet: %v, %v", continues, err)
-	}
-}
-
-// yt-dlp adds a fragment to the file and then counts it. Stopped in between, it would add the fragment again.
-func TestFragmentThatWasNotCounted(t *testing.T) {
-	now := time.Now()
-	for _, c := range []struct {
-		name  string
-		added time.Time // when the last fragment was added; it was counted at now
-		want  []string
-	}{
-		{"counted", now.Add(-time.Millisecond), []string{".godownloader-sealed", "a.mp4.part", "a.mp4.ytdl", "b.mp4", "c.m4a.part"}},
-		{"at the same moment", now, []string{".godownloader-sealed", "a.mp4.part", "a.mp4.ytdl", "b.mp4", "c.m4a.part"}},
-		{"not counted", now.Add(time.Second), []string{".godownloader-sealed", "b.mp4", "c.m4a.part"}},
-	} {
-		dir := partialDir(t, "a.mp4.part", "a.mp4.ytdl", "b.mp4", "c.m4a.part")
-		for name, at := range map[string]time.Time{"a.mp4.part": c.added, "a.mp4.ytdl": now} {
-			if err := os.Chtimes(filepath.Join(dir, name), at, at); err != nil {
-				t.Fatal(err)
-			}
-		}
-		if err := SealWorkDir(dir, "job"); err != nil {
-			t.Fatal(err)
-		}
-		if got := filesIn(t, dir); !slices.Equal(got, c.want) {
-			t.Errorf("%s: %q", c.name, got)
-		}
 	}
 }

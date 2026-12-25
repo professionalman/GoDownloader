@@ -96,6 +96,7 @@ type MediaInfo struct {
 	BestAudioFormat *MediaFormat          `json:"bestAudioFormat,omitempty"`
 	Subtitles       *SubtitleCapabilities `json:"subtitles,omitempty"`
 	SubtitleOptions *SubtitleOptions      `json:"subtitleOptions,omitempty"`
+	IsLive          bool                  `json:"isLive,omitempty"` // a running live stream
 }
 
 // TorrentFilePriority represents the priority level for a torrent file.

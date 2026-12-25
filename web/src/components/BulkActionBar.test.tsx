@@ -143,12 +143,13 @@ describe('BulkActionBar', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 
-  it('pauses waiting and running downloads, also videos', () => {
+  it('pauses waiting and running downloads, also videos, but no live stream', () => {
     const onAction = vi.fn();
     const jobs = [
       { ...sampleJobs[0], id: 'waiting', status: 'queued' as const },
       { ...sampleJobs[0], id: 'waiting-video', status: 'queued' as const, type: 'media' },
       { ...sampleJobs[0], id: 'running-video', type: 'media' },
+      { ...sampleJobs[0], id: 'live-stream', type: 'media', mediaInfo: { title: '', duration: 0, thumbnail: '', url: '', formats: [], isLive: true } },
       { ...sampleJobs[0], id: 'saving', status: 'processing' as const },
     ];
     render(<BulkActionBar jobs={jobs} selectedIds={new Set(jobs.map((job) => job.id))} onAction={onAction} onClear={vi.fn()} />);

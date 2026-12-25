@@ -180,6 +180,11 @@ export interface MediaInfo {
     "bestAudioFormat"?: MediaFormat | null;
     "subtitles"?: SubtitleCapabilities | null;
     "subtitleOptions"?: SubtitleOptions | null;
+
+    /**
+     * a running live stream
+     */
+    "isLive"?: boolean;
 }
 
 /**

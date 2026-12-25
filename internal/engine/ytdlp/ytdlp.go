@@ -30,6 +30,9 @@ type downloadState struct {
 	done                bool
 	cancelled           bool
 	keep                bool          // paused, or GoDownloader ends: the unfinished files are used again
+	continued           bool          // began with the unfinished files of an earlier process
+	live                bool          // a running live stream, which cannot be continued
+	fragments           bool          // yt-dlp puts a file together from fragments
 	workDir             string        // of the job; "" when it has none
 	finished            chan struct{} // closed when the process has ended and its outcome is known
 	err                 string
@@ -189,7 +192,7 @@ func (e *Engine) Start(ctx context.Context, j *job.Job, downloadDir string) (str
 	}
 	engineID, err := e.start(ctx, j, downloadDir, continues)
 	if err != nil && continues {
-		seal(j.WorkDir, j.ID) // nothing was written: the next attempt can still continue
+		seal(j.WorkDir, j.ID, hasFragments(j.WorkDir)) // nothing was written: the next attempt can still continue
 	}
 	return engineID, err
 }
@@ -220,7 +223,7 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 		"--newline", // Force progress on new lines
 		"--progress",
 		"--progress-delta", "0.25",
-		"--progress-template", "download:__GODOWNLOADER_PROGRESS__:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
+		"--progress-template", "download:__GODOWNLOADER_PROGRESS__:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s",
 		"--print", "after_move:" + finalPathPrefix + "%(filepath)s",
 		"--no-playlist", // Single video only
 		"--no-overwrites",
@@ -247,15 +250,23 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 		}
 	}
 
+	if continues {
+		// yt-dlp takes a file that was already complete as it is. It may have been stopped before it corrected the file.
+		args = append(args, "--fixup", "force")
+	}
+
 	args = append(args, j.Source)
 
 	// Create application-owned cancellable context (survives HTTP request)
 	dlCtx, cancel := context.WithCancel(context.Background())
 
 	state := &downloadState{
-		cancel:   cancel,
-		workDir:  j.WorkDir,
-		finished: make(chan struct{}),
+		cancel:    cancel,
+		workDir:   j.WorkDir,
+		continued: continues,
+		live:      isLive(j),
+		fragments: continues && hasFragments(j.WorkDir),
+		finished:  make(chan struct{}),
 	}
 	if continues { // yt-dlp says nothing about the part it has until more data arrives
 		state.progress = progressInfo{Percent: j.Progress, DownloadedBytes: j.CompletedBytes, TotalBytes: j.TotalBytes}
@@ -337,9 +348,9 @@ func (e *Engine) Pause(_ context.Context, j *job.Job) error {
 		return nil // nothing is running
 	}
 	state.mu.Lock()
-	if state.postProc && !state.done {
+	if state.live && !state.done {
 		state.mu.Unlock()
-		return &job.AppError{Code: job.ErrInvalidJobState, Message: "The video is loaded and is being put together. It can no longer be paused."}
+		return &job.AppError{Code: job.ErrInvalidJobState, Message: "A live stream cannot be paused, because it cannot be continued where it stopped."}
 	}
 	state.keep = true
 	state.mu.Unlock()
@@ -384,15 +395,7 @@ func (e *Engine) waitUntilEnded(jobID string) error {
 	}
 }
 
-// seal keeps the unfinished files of a stopped download for the next start.
-func seal(workDir, jobID string) {
-	if workDir == "" {
-		return
-	}
-	if err := storage.SealWorkDir(workDir, jobID); err != nil {
-		log.Printf("ytdlp: job %s will start over, because its unfinished files could not be secured: %v", jobID, err)
-	}
-}
+func isLive(j *job.Job) bool { return j.MediaInfo != nil && j.MediaInfo.IsLive }
 
 // Cancel stops a running yt-dlp download by cancelling its context and terminating its process tree.
 func (e *Engine) Cancel(ctx context.Context, j *job.Job) error {
@@ -445,15 +448,18 @@ func (e *Engine) Status(ctx context.Context, j *job.Job) (*job.EngineStatus, err
 
 	if state.done {
 		if state.cancelled {
-			ended := job.StatusCancelled
+			ended, reason := job.StatusCancelled, ""
 			if state.keep {
-				ended = job.StatusPaused
+				ended, reason = job.StatusPaused, state.err
 			}
 			return &job.EngineStatus{
-				Status:     ended,
-				Progress:   state.progress.Percent,
-				FileName:   fileName,
-				OutputPath: outputPath,
+				Status:         ended,
+				Error:          reason,
+				Progress:       state.progress.Percent,
+				TotalBytes:     state.progress.TotalBytes,
+				CompletedBytes: state.progress.DownloadedBytes,
+				FileName:       fileName,
+				OutputPath:     outputPath,
 			}, nil
 		}
 		if state.err != "" {
@@ -630,6 +636,7 @@ func (e *Engine) handleYTDLPLine(jobID string, state *downloadState, line string
 		state.mu.Lock()
 		defer state.mu.Unlock()
 
+		state.fragments = state.fragments || prog.Fragment
 		if state.postProc {
 			return
 		}
@@ -739,12 +746,7 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 		return
 	}
 
-	state.mu.Lock()
-	defer state.mu.Unlock()
-
 	if err != nil {
-		state.done = true
-		stderrMu.Lock()
 		errMsg := "yt-dlp download failed"
 		for i := len(stderrLines) - 1; i >= 0; i-- {
 			cleaned := cleanErrorLine(stderrLines[i])
@@ -755,11 +757,26 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 		}
 		joined := strings.Join(stderrLines, "\n")
 		errMsg = withHints(joined, errMsg)
-		stderrMu.Unlock()
-		state.err = errMsg
+		if state.continued && !strings.Contains(joined, "Requested format is not available") {
+			// What was loaded before is worth keeping: the network may only be gone for a moment.
+			state.mu.Lock()
+			fragments := state.fragments
+			state.mu.Unlock()
+			seal(state.workDir, jobID, fragments)
+			state.mu.Lock()
+			state.done, state.cancelled, state.keep = true, true, true
+			state.err = errMsg
+			state.mu.Unlock()
+			log.Printf("ytdlp: job %s could not continue and is paused: %s", jobID, errMsg)
+			return
+		}
+		e.markFailed(state, errMsg)
 		log.Printf("ytdlp: job %s failed: %s", jobID, errMsg)
 		return
 	}
+
+	state.mu.Lock()
+	defer state.mu.Unlock()
 
 	// Process exited cleanly (exit code 0): resolve final output path
 	var resolvedPath string
@@ -797,10 +814,10 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 // says that the download has ended, it can be started again.
 func (e *Engine) markStopped(state *downloadState, jobID string) {
 	state.mu.Lock()
-	keep := state.keep
+	keep, fragments := state.keep, state.fragments
 	state.mu.Unlock()
 	if keep {
-		seal(state.workDir, jobID)
+		seal(state.workDir, jobID, fragments)
 	}
 	state.mu.Lock()
 	state.done = true
@@ -825,7 +842,8 @@ func (e *Engine) Cleanup(jobID string) {
 	e.mu.Unlock()
 }
 
-// Shutdown stops all downloads when GoDownloader ends. Their unfinished files are kept for the next start.
+// Shutdown stops all downloads when GoDownloader ends. Their unfinished files are kept for the next start, except those of a
+// live stream.
 func (e *Engine) Shutdown() {
 	e.mu.Lock()
 	states := e.downloads
@@ -834,7 +852,7 @@ func (e *Engine) Shutdown() {
 
 	for _, state := range states {
 		state.mu.Lock()
-		state.keep = true
+		state.keep = !state.live
 		state.mu.Unlock()
 		state.stop()
 	}
