@@ -254,3 +254,55 @@ func TestOpenRecordDoesNotChangeAnEndedJob(t *testing.T) {
 		}
 	}
 }
+
+// A failed download from before work folders existed names its unfinished file in the download folder. Retry loads the whole
+// file into a work folder, and that one is saved.
+func TestRetryOfAnOldDownloadSavesTheNewFile(t *testing.T) {
+	ctx := context.Background()
+	e := newNetworkEnv(t, false)
+	e.registry.Register("aria2", &wholeFileEngine{})
+	partial := filepath.Join(e.dir, "downloads", "file.bin")
+	put(t, partial, "part")
+	j := &job.Job{ID: "old", Source: "https://example.com/file.bin", Name: "file.bin", Type: job.TypeDownload, Engine: "aria2", EngineID: "gone",
+		Status: job.StatusFailed, Priority: job.JobPriorityNormal, DestinationDir: filepath.Dir(partial), FinalPath: partial,
+		ConflictPolicy: job.ConflictPolicyRename, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := e.jobs.Create(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t)
+	if _, err := e.manager.Retry(ctx, j.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := e.waitStatus(t, j.ID, job.StatusCompleted)
+	if content, err := os.ReadFile(done.FinalPath); err != nil || string(content) != "the whole file" || filepath.Dir(done.FinalPath) != filepath.Dir(partial) {
+		t.Fatalf("%s contains %q, %v", done.FinalPath, content, err)
+	}
+}
+
+// wholeFileEngine finishes a download at once in the folder it is given.
+type wholeFileEngine struct{ fakeEngine }
+
+func (*wholeFileEngine) Start(_ context.Context, j *job.Job, dir string) (string, error) {
+	return "new", os.WriteFile(filepath.Join(dir, "file.bin"), []byte("the whole file"), 0o644)
+}
+
+func (*wholeFileEngine) Status(_ context.Context, j *job.Job) (*job.EngineStatus, error) {
+	return &job.EngineStatus{Status: job.StatusCompleted, OutputPath: filepath.Join(j.WorkDir, "file.bin")}, nil
+}
+
+// The first attempt saved the video but not its subtitles. The second attempt saves its own video.
+func TestVideoOfTheSecondAttemptIsSaved(t *testing.T) {
+	ctx := context.Background()
+	e := newNetworkEnv(t, false)
+	e.registry.Register("ytdlp", &videoEngine{content: "second"})
+	j := e.interruptedVideo(t, "video-1", job.StatusQueued, 0)
+	j.FinalPath = filepath.Join(j.DestinationDir, "video.mp4") // stored by the first attempt; the user has deleted the file
+	if err := e.jobs.Update(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t)
+	done := e.waitStatus(t, j.ID, job.StatusCompleted)
+	if content, err := os.ReadFile(done.FinalPath); err != nil || string(content) != "second" {
+		t.Fatalf("%s contains %q, %v", done.FinalPath, content, err)
+	}
+}

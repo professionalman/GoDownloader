@@ -3277,6 +3277,7 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 // While j waits for its turn, its state lock is free and it can still be cancelled. During the move the lock is held, as
 // for every other observation.
 func (m *Manager) saveFinished(ctx context.Context, stop <-chan struct{}, j *Job, status *EngineStatus) {
+	m.forgetEarlierFile(ctx, j, status)
 	turn := &savingTurn{rec: m.noteFinished(ctx, j, status)}
 	if j.FinalPath == "" {
 		m.announceSaving(j, status.OutputPath)
@@ -3371,6 +3372,7 @@ func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineS
 			}
 			return
 		}
+		m.forgetEarlierFile(ctx, j, status)
 		// The file was saved before, but that could not be stored. The engine still names the place it was moved from.
 		if j.FinalPath != "" && j.WorkDir != "" && (j.Type == TypeMedia || isStagedDirect(j)) {
 			var size int64

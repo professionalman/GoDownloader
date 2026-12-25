@@ -403,6 +403,18 @@ func (m *Manager) recordOfSavedFile(ctx context.Context, j *Job) *FinalizationRe
 	return rec
 }
 
+// forgetEarlierFile clears j.FinalPath when it is the file of an earlier attempt, for example of a video whose subtitles
+// could not be saved. Otherwise the file of this attempt would count as saved already, and be removed with the work folder.
+// j.FinalPath belongs to this attempt when the file was moved there from the place that the engine names.
+func (m *Manager) forgetEarlierFile(ctx context.Context, j *Job, status *EngineStatus) {
+	if j.FinalPath == "" || j.WorkDir == "" || (j.Type != TypeMedia && !isStagedDirect(j)) || !fileExists(status.OutputPath) {
+		return
+	}
+	if rec := m.recordOfSavedFile(ctx, j); rec == nil || rec.StagingPath != status.OutputPath {
+		j.FinalPath = ""
+	}
+}
+
 // publishArtifact is finalizeMediaArtifact for a caller that may have prepared it already; turn can be nil.
 func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64, turn *savingTurn) {
 	// observed is the live state the completion observation was made in; the COMPLETED commit is conditional on it.
