@@ -18,6 +18,7 @@ Roadmap markers:
 | Published | V0.9.3 as a public **BETA** (pre-release of 2026-12-25), unsigned; before it V0.9.2 (2026-12-12) |
 | Finished, not published | V0.9.4 on the branch `dev`, the next beta on the way to V1.0: browser extension, open V1.0 requirements, known defects. It [passed its acceptance](docs/implementation/V0.9.4_ACCEPTANCE.md) and waits for the owner's decision to publish |
 | Finished, not published | V0.9.5 on the branch `track/v0.9.5`: videos can be paused and continued; faster with many small files, no work at rest. [Acceptance](docs/implementation/V0.9.5_ACCEPTANCE.md) |
+| Finished, not published | V0.9.6 on the branch `track/v0.9.6`: share links of Google Drive. [Acceptance](docs/implementation/V0.9.6_ACCEPTANCE.md) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
