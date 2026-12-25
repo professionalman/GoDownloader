@@ -15,8 +15,8 @@ Roadmap markers:
 | Field | Current truth |
 |---|---|
 | Product form | Windows desktop application (Go core, Wails v3 window, React UI, NSIS installer); the web version remains as a fallback |
-| Published | V0.9.2 as a public **BETA** (pre-release of 2026-12-12), unsigned |
-| In development | V0.9.3 on the branch `dev`: a further beta on the way to V1.0. The candidate [passed its acceptance](docs/implementation/V0.9.3_ACCEPTANCE.md) on 2026-12-25; not released |
+| Published | V0.9.3 as a public **BETA** (pre-release of 2026-12-25), unsigned; before it V0.9.2 (2026-12-12) |
+| In development | The next beta on the branch `dev`, on the way to V1.0. V0.9.3 [passed its acceptance](docs/implementation/V0.9.3_ACCEPTANCE.md) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
