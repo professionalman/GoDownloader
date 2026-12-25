@@ -92,6 +92,15 @@ type URIInfo struct {
 }
 
 // NewClient creates a new aria2 JSON-RPC client.
+// unknownDownloadError says that aria2 does not have the download. It forgets all of them when it is restarted without a
+// session file.
+type unknownDownloadError struct{ error }
+
+func isUnknownDownload(err error) bool {
+	var unknown unknownDownloadError
+	return errors.As(err, &unknown)
+}
+
 func NewClient(rpcURL, secret string) *Client {
 	return &Client{
 		rpcURL: rpcURL,
@@ -147,7 +156,11 @@ func (c *Client) call(method string, params ...interface{}) (json.RawMessage, er
 		if rpcResp.Error.Code == 1 && strings.EqualFold(strings.TrimSpace(rpcResp.Error.Message), "Unauthorized") {
 			return nil, ErrRPCUnauthorized
 		}
-		return nil, fmt.Errorf("aria2 error %d: %s", rpcResp.Error.Code, rpcResp.Error.Message)
+		err := fmt.Errorf("aria2 error %d: %s", rpcResp.Error.Code, rpcResp.Error.Message)
+		if m := rpcResp.Error.Message; strings.Contains(m, "GID") && strings.Contains(m, "not found") {
+			return nil, unknownDownloadError{err}
+		}
+		return nil, err
 	}
 
 	return rpcResp.Result, nil

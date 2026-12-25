@@ -46,7 +46,7 @@ var aria2ErrorMessages = map[string]string{
 	"18": "The download folder could not be created.",
 	"19": "The server name could not be resolved (DNS).",
 	"21": "An FTP command failed.",
-	"22": "The server sent a bad or unexpected HTTP response.",
+	"22": "The server, or the proxy, sent a bad or unexpected HTTP response. If you use a proxy, check its user name and password.",
 	"23": "Too many redirects.",
 	"24": "The server rejected the request (HTTP authorization failed).",
 	"28": "aria2 rejected a download option.",

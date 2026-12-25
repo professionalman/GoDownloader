@@ -88,6 +88,9 @@ func applyAria2Policy(opts map[string]any, runtime *networkpolicy.RuntimePolicy)
 		if runtime.ProxyPassword != "" {
 			opts["all-proxy-passwd"] = runtime.ProxyPassword
 		}
+		if len(p.Proxy.NoProxy) > 0 {
+			opts["no-proxy"] = strings.Join(p.Proxy.NoProxy, ",")
+		}
 	}
 	if p.UserAgent != "" {
 		opts["user-agent"] = p.UserAgent
@@ -161,7 +164,7 @@ func (e *Aria2Engine) Pause(ctx context.Context, j *job.Job) error {
 }
 
 // changeableOptions are the options of applyAria2Policy that aria2 gives a paused download other values for.
-var changeableOptions = []string{"all-proxy", "all-proxy-user", "all-proxy-passwd", "user-agent", "split", "max-connection-per-server",
+var changeableOptions = []string{"all-proxy", "all-proxy-user", "all-proxy-passwd", "no-proxy", "user-agent", "split", "max-connection-per-server",
 	"min-split-size", "max-tries", "retry-wait", "connect-timeout", "timeout"}
 
 // updateNetworkOptions gives a paused download the network settings of runtime. aria2 keeps the options that a download was
@@ -177,7 +180,7 @@ func (e *Aria2Engine) updateNetworkOptions(gid string, runtime *networkpolicy.Ru
 		"max-download-limit": "0",
 	}
 	for _, name := range changeableOptions {
-		if value, known := defaults[name]; known || strings.HasPrefix(name, "all-proxy") {
+		if value, known := defaults[name]; known || strings.HasSuffix(name, "-proxy") || strings.HasPrefix(name, "all-proxy") {
 			opts[name] = value
 		}
 	}
@@ -191,22 +194,40 @@ func (e *Aria2Engine) Resume(ctx context.Context, j *job.Job) error {
 		return fmt.Errorf("no engine ID for job %s", j.ID)
 	}
 	if runtime := j.RuntimeNetworkPolicy(); runtime != nil {
-		if err := e.updateNetworkOptions(j.EngineID, runtime); err != nil {
+		if err := e.updateNetworkOptions(j.EngineID, runtime); isUnknownDownload(err) {
+			return e.startAgain(ctx, j)
+		} else if err != nil {
 			return fmt.Errorf("aria2 did not accept the current network settings: %w", err)
 		}
 	}
-	if err := e.client.Unpause(j.EngineID); err != nil {
+	if err := e.client.Unpause(j.EngineID); isUnknownDownload(err) {
+		return e.startAgain(ctx, j)
+	} else if err != nil {
 		return fmt.Errorf("aria2 unpause failed: %w", err)
 	}
 	return nil
 }
 
-// Cancel cancels an aria2 download.
+// startAgain gives aria2 a download that it has forgotten. It continues with what is in the folder.
+func (e *Aria2Engine) startAgain(ctx context.Context, j *job.Job) error {
+	dir := j.WorkDir
+	if dir == "" {
+		dir = j.DestinationDir // a job from before the work folders
+	}
+	gid, err := e.Start(ctx, j, dir)
+	if err != nil {
+		return err
+	}
+	j.EngineID = gid
+	return nil
+}
+
+// Cancel cancels an aria2 download. One that aria2 does not have is as good as cancelled.
 func (e *Aria2Engine) Cancel(ctx context.Context, j *job.Job) error {
 	if j.EngineID == "" {
 		return fmt.Errorf("no engine ID for job %s", j.ID)
 	}
-	if err := e.client.ForceRemove(j.EngineID); err != nil {
+	if err := e.client.ForceRemove(j.EngineID); err != nil && !isUnknownDownload(err) {
 		return fmt.Errorf("aria2 cancel failed: %w", err)
 	}
 	return nil

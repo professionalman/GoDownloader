@@ -666,7 +666,7 @@ func TestResumeUsesTheCurrentNetworkSettings(t *testing.T) {
 	if err := json.Unmarshal(calls[1].Params[1], &got); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]any{"all-proxy": "http://new.lan:3128", "all-proxy-user": "", "all-proxy-passwd": "pw", "user-agent": "aria2",
+	want := map[string]any{"all-proxy": "http://new.lan:3128", "all-proxy-user": "", "all-proxy-passwd": "pw", "no-proxy": "", "user-agent": "aria2",
 		"split": "5", "max-tries": "9", "header": []any{""}, "max-download-limit": "0"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("options %v\nwant    %v", got, want)
@@ -782,5 +782,38 @@ func TestEngine_StatusErrors(t *testing.T) {
 	st, err := NewEngine(f.url, "").Status(context.Background(), &job.Job{ID: "j", EngineID: "g"})
 	if st != nil || err == nil || err.Error() != "aria2 tellStatus failed: aria2 error 1: GID g is not found" {
 		t.Fatalf("Status RPC failure = (%v, %v)", st, err)
+	}
+}
+
+// aria2 forgets its downloads when it is restarted without a session file.
+func TestDownloadForgottenByAria2(t *testing.T) {
+	const gone = "GID g is not found"
+	for name, policy := range map[string]*networkpolicy.RuntimePolicy{
+		"unpause fails": nil,
+		"new settings fail": {Policy: networkpolicy.JobNetworkPolicy{Proxy: networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeCustom,
+			Protocol: networkpolicy.ProxyProtocolHTTP, Host: "p.lan", Port: 3128, NoProxy: []string{"a.lan", "b.lan"}}}},
+	} {
+		for want, j := range map[string]*job.Job{
+			"C:/work": {ID: "j", EngineID: "g", Source: "http://h/f", WorkDir: "C:/work", DestinationDir: "C:/dest"},
+			"C:/dest": {ID: "j", EngineID: "g", Source: "http://h/f", DestinationDir: "C:/dest"},
+		} {
+			f := newFakeAria2(t, map[string]string{"aria2.getGlobalOption": result(`{}`), "aria2.changeOption": rpcFailure(1, gone),
+				"aria2.unpause": rpcFailure(1, gone), "aria2.addUri": result(`"new"`)})
+			j.SetRuntimeNetworkPolicy(policy)
+			if err := NewEngine(f.url, "").Resume(context.Background(), j); err != nil || j.EngineID != "new" {
+				t.Fatalf("%s: engine ID %q, %v", name, j.EngineID, err)
+			}
+			var opts map[string]any
+			if rec := f.last(t); rec.Method != "aria2.addUri" || json.Unmarshal(rec.Params[1], &opts) != nil || opts["dir"] != want {
+				t.Fatalf("%s: last call %s, options %v, want the folder %s", name, rec.Method, opts, want)
+			}
+			if policy != nil && opts["no-proxy"] != "a.lan,b.lan" {
+				t.Fatalf("no-proxy = %v", opts["no-proxy"])
+			}
+		}
+	}
+	f := newFakeAria2(t, map[string]string{"aria2.forceRemove": rpcFailure(1, gone)})
+	if err := NewEngine(f.url, "").Cancel(context.Background(), &job.Job{ID: "j", EngineID: "g"}); err != nil {
+		t.Fatalf("cancel: %v", err)
 	}
 }
