@@ -18,6 +18,7 @@ Roadmap markers:
 | Published | V0.9.7 as a public **BETA** (pre-release of 2026-12-26), unsigned; before it V0.9.6 (2026-12-26), V0.9.3 (2026-12-25) and V0.9.2 (2026-12-12) |
 | In V0.9.6 | Browser extension and open V1.0 requirements ([V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md)); pause and continue for videos ([V0.9.5](docs/implementation/V0.9.5_ACCEPTANCE.md)); share links of Google Drive ([V0.9.6](docs/implementation/V0.9.6_ACCEPTANCE.md)) |
 | In V0.9.7 | Shared folders of Google Drive, videos continue after an error ([V0.9.7](docs/implementation/V0.9.7_ACCEPTANCE.md)) |
+| In V0.9.8 (not published) | Built-in torrent engine; videos continue after a crash of GoDownloader; a second key for updates; aria2 can be closed or restarted ([V0.9.8](docs/implementation/V0.9.8_ACCEPTANCE.md)) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
@@ -103,7 +104,7 @@ V1.0 requires:
 - durable execution, checkpoints, finalization, and reconciliation;
 - an OS-protected master key with no plaintext desktop fallback;
 - managed, verified yt-dlp;
-- configured external qB for torrent support;
+- the built-in torrent engine (since V0.9.8), or a configured external qB;
 - compatible system/user FFmpeg for workflows that require it;
 - a production signed automatic updater; and
 - a signed Windows installer with a support and rollback path.
@@ -114,7 +115,7 @@ V1.0 requires:
 |---|---|
 | App installation | **YES** |
 | Direct HTTP | **YES**, inside the validated native envelope |
-| Torrent | **NO** — external qB is required |
+| Torrent | **YES** — built in since V0.9.8; an external qB is optional |
 | Media analysis | **YES** — yt-dlp is managed by GoDownloader |
 | FFmpeg-dependent processing | **NO** — compatible external FFmpeg is required |
 | Browser capture | **NO** — post-V1 |
@@ -224,6 +225,10 @@ aria2 remains an optional compatibility and transition engine. Investment is lim
 Wails v3 remains the primary candidate only if `SPK-SYN3-01` passes. Tauri v2 is the recorded fallback. Framework-neutral work may begin before that decision. Desktop preview does not wait for native HTTP `DEFAULT`; it may use aria2 compatibility, external qB, and system FFmpeg with honest diagnostics.
 
 ## Torrent Track
+
+Since V0.9.8 GoDownloader has its own torrent engine (`internal/engine/torrent`, with the library anacrolix/torrent). This was a
+decision of the owner on 2026-12-26 and replaces the plan of a private managed qB. An external qB stays an option, with the rules
+below.
 
 ### TOR-EXT — ExternalUserManaged qB Hardening
 
@@ -440,7 +445,6 @@ The following remains outside the near-term roadmap:
 - portable mode;
 - HTTP/3;
 - native Digest/NTLM unless measured need justifies it;
-- embedded torrent engine replacement;
 - automatic global browser interception;
 - cloud or Telegram automation;
 - advanced media-library/channel product work;

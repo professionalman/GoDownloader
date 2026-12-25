@@ -58,6 +58,7 @@ func linkedModules(repoRoot string, env []string, buildArgs ...string) ([]Compon
 	type mod struct {
 		Path, Version, Dir string
 		Main               bool
+		Replace            *struct{ Path string }
 	}
 	seen := map[string]mod{}
 	dec := json.NewDecoder(bytes.NewReader(out))
@@ -73,6 +74,9 @@ func linkedModules(repoRoot string, env []string, buildArgs ...string) ([]Compon
 		}
 		if p.Standard || p.Module == nil || p.Module.Main {
 			continue
+		}
+		if r := p.Module.Replace; r != nil && strings.HasPrefix(r.Path, "./") {
+			continue // part of this repository, see third_party
 		}
 		seen[p.Module.Path] = *p.Module
 	}
@@ -171,7 +175,8 @@ starts them or talks to them; it does not modify them.
   Public License version 3 or later**. Its source code is available at https://github.com/yt-dlp/yt-dlp.
 - **aria2** (GNU GPL version 2 or later): optional, installed and run by you; GoDownloader sends it requests over
   its RPC interface.
-- **qBittorrent** (GNU GPL version 2 or later): installed and run by you; GoDownloader uses its Web API.
+- **qBittorrent** (GNU GPL version 2 or later): optional for torrents, installed and run by you;
+  GoDownloader uses its Web API.
 - **FFmpeg / FFprobe**: either provided by you, or downloaded only when you choose *Install* in Settings →
   Dependencies, from the Windows builds published at https://github.com/FFmpeg-Builds/FFmpeg-Builds, and checked
   against that release's published SHA-256. Those "gpl" builds are distributed under the **GNU General Public
@@ -301,7 +306,7 @@ func identify(texts []string) string {
 		return "MPL-2.0"
 	case strings.Contains(t, "permission is hereby granted, free of charge"):
 		return "MIT"
-	case strings.Contains(t, "permission to use, copy, modify, and/or distribute"):
+	case strings.Contains(t, "permission to use, copy, modify, and/or distribute") || strings.Contains(t, "permission to use, copy, modify, and distribute"):
 		return "ISC"
 	case strings.Contains(t, "neither the name") || strings.Contains(t, "names of its contributors"):
 		return "BSD-3-Clause"

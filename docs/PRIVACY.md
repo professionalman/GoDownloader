@@ -9,8 +9,8 @@ makers of GoDownloader. This page lists what the Windows program does.
 |---|---|---|
 | One minute after the start, then once a day; once more 30 minutes after a failed check | GitHub (`api.github.com` and its download servers) | To look for a new version. GitHub sees your IP address. There is no switch to turn this off yet |
 | Regularly, but only if you added tracker lists in Settings → Tracker Sources | The addresses you entered | To keep the lists up to date |
-| After the start | The servers of unfinished downloads | To continue them |
-| At the start and while it runs | qBittorrent at the address in Settings, and aria2; normally both are on your own PC | To see whether they are running and to show the progress of downloads |
+| After the start | The servers of unfinished downloads; for torrents see below | To continue them |
+| At the start and while it runs | aria2, and qBittorrent at the address in Settings if you use it for torrents; normally both are on your own PC | To see whether they are running and to show the progress of downloads |
 
 The window is drawn by Microsoft Edge WebView2, a part of Windows. It may contact Microsoft by itself, for example for its own
 updates. GoDownloader does not control that.
@@ -20,7 +20,18 @@ updates. GoDownloader does not control that.
 - **Downloads** go to the servers of the links you add. They see your IP address, like in a browser.
 - **Videos** are read and downloaded by yt-dlp from the site of the video. **The preview pictures are loaded by the window
   directly from the site, not through the proxy you may have set in GoDownloader.**
-- **Torrents** are downloaded by qBittorrent. Other people who share the same torrent see your IP address.
+- **Torrents** are downloaded by the built-in engine, or by qBittorrent if you choose it.
+  - While a torrent is downloaded or shared, the built-in engine connects to its trackers, to web servers named in it, to the
+    public network for finding other people (DHT), and to the PCs of those people. **All of them see your IP address and which
+    torrent it is.** You also upload to those people while you download.
+  - A torrent marked as private uses only its trackers, not the public network.
+  - With a proxy that you enter in GoDownloader, everything goes through the proxy. What a proxy cannot carry is left out: the
+    public network and some trackers. If the proxy does not work, nothing is connected directly.
+  - With the setting "system proxy", only trackers and web servers use the proxy of Windows. The connections to other people are
+    direct.
+  - The engine does not change your router. Windows can ask once whether GoDownloader may accept connections; torrents also
+    work if you say no.
+  - With qBittorrent, its own settings count, also for a proxy or VPN.
 - **Updates, yt-dlp, FFmpeg and Deno** are downloaded from GitHub, only when you click on it.
 
 Update checks and the downloads of these programs use the proxy that is set in Windows, not the one in the settings of
@@ -50,6 +61,8 @@ you sign out of Windows (a "roaming" profile).
 - **Log files** in the folder `logs`, about 15 MB at most. They contain server names, file names and error messages. Known
   passwords, the part of a link after the `?`, magnet links and the path of your Windows profile are removed before writing.
   A log can still say something about what you downloaded. It stays on your PC.
+- **Torrents of the built-in engine**, in the folder `torrents`: the content list of each torrent, the folder where it is
+  saved, and what is loaded. This is deleted when the torrent is finished or removed.
 - **Unfinished downloads**, and the installers of updates. When a file will be saved to another drive, its unfinished part can
   also be there, in a hidden folder `.godownloader` next to your downloads.
 
