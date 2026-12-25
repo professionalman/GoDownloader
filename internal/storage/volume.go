@@ -29,6 +29,12 @@ func existingParent(path string) string {
 	}
 }
 
+// FreeOnDrive names the drive that path is on and tells how many bytes are free there. The path need not exist yet.
+func FreeOnDrive(path string) (drive string, free int64, err error) {
+	free, err = NewOSFreeSpaceProvider().FreeBytes(existingParent(path))
+	return volumeOf(path), free, err
+}
+
 // stagingDirIn returns a work folder on the drive of destination, or "" when the temporary folder is the right place. With
 // it a finished file only has to be renamed, and a small system drive does not limit the size of a download.
 func (s *StorageService) stagingDirIn(destination, tempDir, jobID string) string {
