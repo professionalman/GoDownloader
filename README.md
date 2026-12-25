@@ -47,9 +47,13 @@ connection, a restart of the PC or a pause it continues where it stopped, when t
 arrives instead of the file, it tells you instead of saving the page. If a link does not work with the built-in engine, you
 can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads**; you install and start aria2 yourself.
 
+**Google Drive.** Paste the share link of a file that is shared with "Anyone with the link". GoDownloader loads the file
+itself, always with the built-in engine.
+
 **Videos.** After you install yt-dlp, FFmpeg or Deno, quit GoDownloader with its icon next to the clock and start it again.
 Only then are they used. You choose the quality before the download starts, and subtitles where the page offers them. Some
-sites want you to sign in: see **Settings → Media Auth**.
+sites want you to sign in: see **Settings → Media Auth**. You can pause a video and continue it later, also after you quit
+GoDownloader.
 
 **Torrents.** Switch on the Web UI in qBittorrent, then enter its address, user name and password in **Settings → Torrents**.
 You choose the files before the download starts, and how long to share them afterwards. GoDownloader changes only torrents
