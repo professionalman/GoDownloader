@@ -54,7 +54,6 @@ type Response struct {
 	OK      bool   `json:"ok"`
 	App     string `json:"app,omitempty"`     // version of GoDownloader
 	Running bool   `json:"running,omitempty"` // whether GoDownloader is open, or only installed
-	Name    string `json:"name,omitempty"`    // name of the new download
 	Error   string `json:"error,omitempty"`
 }
 

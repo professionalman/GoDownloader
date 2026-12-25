@@ -76,7 +76,7 @@ describe('browser extension: the service worker', () => {
   }
 
   it('adds the menu and passes a click on', async () => {
-    const send = vi.fn(async () => ({ ok: true, app: '1.2.3', name: 'a.zip' }));
+    const send = vi.fn(async () => ({ ok: true, app: '1.2.3' }));
     const { listeners, action, contextMenus } = await start(send);
     await listeners.installed();
     expect(contextMenus.create.mock.calls.map(([entry]) => entry.id)).toEqual(MENU.map((entry) => entry.id));

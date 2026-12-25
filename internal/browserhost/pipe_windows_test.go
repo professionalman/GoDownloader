@@ -62,7 +62,7 @@ func TestPipe_BetweenTwoProcesses(t *testing.T) {
 	got := make(chan Request, 1)
 	listen(t, dataRoot, func(req Request) Response {
 		got <- req
-		return Response{OK: true, App: "9.9.9", Running: true, Name: "a.zip"}
+		return Response{OK: true, App: "9.9.9", Running: true}
 	})
 	run := func(origin string) Response {
 		cmd := exec.CommandContext(t.Context(), os.Args[0], origin, "--parent-window=0")
@@ -78,7 +78,7 @@ func TestPipe_BetweenTwoProcesses(t *testing.T) {
 		return readAnswer(t, &out)
 	}
 
-	if resp := run(Origin); !resp.OK || resp.App != "9.9.9" || resp.Name != "a.zip" {
+	if resp := run(Origin); !resp.OK || !resp.Running || resp.App != "9.9.9" {
 		t.Fatalf("%+v", resp)
 	}
 	if req := <-got; req.URL != "https://example.com/a.zip" || req.Kind != KindLink {
@@ -159,12 +159,12 @@ func TestPipe_CloseLetsTheCurrentRequestFinish(t *testing.T) {
 	server := listen(t, dataRoot, func(Request) Response {
 		close(started)
 		<-finish
-		return Response{OK: true, Name: "a.zip"}
+		return Response{OK: true, App: "9.9.9"}
 	})
 	answered := make(chan error, 1)
 	go func() {
 		resp, err := exchange(context.Background(), dataRoot, Request{Version: 1, Type: TypePing})
-		if err == nil && resp.Name != "a.zip" {
+		if err == nil && resp.App != "9.9.9" {
 			err = errors.New("wrong answer")
 		}
 		answered <- err
@@ -238,11 +238,11 @@ func TestHost_StartsGoDownloader(t *testing.T) {
 		if starts == 1 {
 			exited <- 0
 		} else {
-			listen(t, h.DataRoot, func(req Request) Response { return Response{OK: true, Name: req.URL} })
+			listen(t, h.DataRoot, func(req Request) Response { return Response{OK: true, App: req.URL} })
 		}
 		return exited, nil
 	}
-	if resp := ask(t, h, Origin, addMessage); !resp.OK || resp.Name != "https://example.com/a.zip" || starts != 2 {
+	if resp := ask(t, h, Origin, addMessage); !resp.OK || resp.App != "https://example.com/a.zip" || starts != 2 {
 		t.Fatalf("%+v after %d starts", resp, starts)
 	}
 }

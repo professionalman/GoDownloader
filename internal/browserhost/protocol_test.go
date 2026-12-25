@@ -11,14 +11,14 @@ import (
 
 func TestMessages_LengthAndLimit(t *testing.T) {
 	var wire bytes.Buffer
-	if err := writeMessage(&wire, Response{OK: true, Name: "Grüße.zip"}); err != nil {
+	if err := writeMessage(&wire, Response{OK: true, App: "Grüße"}); err != nil {
 		t.Fatal(err)
 	}
 	if size := binary.LittleEndian.Uint32(wire.Bytes()); int(size) != wire.Len()-4 {
 		t.Fatalf("length %d for %d bytes", size, wire.Len()-4)
 	}
 	data, err := readMessage(&wire)
-	if err != nil || string(data) != `{"ok":true,"name":"Grüße.zip"}` {
+	if err != nil || string(data) != `{"ok":true,"app":"Grüße"}` {
 		t.Fatalf("%s, %v", data, err)
 	}
 

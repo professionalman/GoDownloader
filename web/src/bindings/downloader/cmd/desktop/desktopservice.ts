@@ -127,6 +127,13 @@ export function GetBackendInstanceID(): $CancellablePromise<string> {
     return $Call.ByID(80028127);
 }
 
+/**
+ * GetBrowserSettings returns which browsers are connected.
+ */
+export function GetBrowserSettings(): $CancellablePromise<$models.BrowserSettings | null> {
+    return $Call.ByID(2431620224);
+}
+
 export function GetCapabilities(): $CancellablePromise<{ [_ in string]?: any } | null> {
     return $Call.ByID(1664152477);
 }
@@ -249,6 +256,14 @@ export function InstallYtdlp(): $CancellablePromise<toolmanager$0.AcquisitionRes
     return $Call.ByID(3428952607);
 }
 
+/**
+ * OpenExtensionFolder shows the folder of the extension in Explorer, selected, so that it can be dragged into the
+ * browser.
+ */
+export function OpenExtensionFolder(): $CancellablePromise<void> {
+    return $Call.ByID(3624754502);
+}
+
 export function OpenFolder(): $CancellablePromise<void> {
     return $Call.ByID(4251953865);
 }
@@ -326,6 +341,13 @@ export function SelectFormat(id: string, formatID: string, subtitleOptionsJSON: 
  */
 export function SetAutostart(enabled: boolean): $CancellablePromise<$models.DesktopPreferences | null> {
     return $Call.ByID(3109129572, enabled);
+}
+
+/**
+ * SetBrowserConnected connects a browser with GoDownloader, or ends that.
+ */
+export function SetBrowserConnected(id: string, connected: boolean): $CancellablePromise<$models.BrowserSettings | null> {
+    return $Call.ByID(2027325220, id, connected);
 }
 
 /**

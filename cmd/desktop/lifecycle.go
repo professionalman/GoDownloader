@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"downloader/internal/app"
+	"downloader/internal/browserhost"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -25,6 +26,7 @@ type DesktopLifecycle struct {
 	mainWindow     *application.WebviewWindow
 	shutdownCount  int32
 	trayHint       func() // shown the first time the window hides to the tray; nil when there is nothing to tell
+	browserServer  *browserhost.Server
 }
 
 // NewDesktopLifecycle creates a new lifecycle coordinator.
@@ -153,6 +155,30 @@ func showMainWindow(win *application.WebviewWindow) {
 	}
 }
 
+// ListenToBrowsers receives downloads from the browser extension until the application quits. GoDownloader works without.
+func (l *DesktopLifecycle) ListenToBrowsers(dataRoot string, handle func(browserhost.Request) browserhost.Response) {
+	server, err := browserhost.Listen(dataRoot, handle)
+	if err != nil {
+		log.Printf("Desktop: downloads from browsers are not received: %v", err)
+		return
+	}
+	l.mu.Lock()
+	l.browserServer = server
+	l.mu.Unlock()
+	if l.IsQuitting() {
+		server.Close()
+	}
+}
+
+func (l *DesktopLifecycle) stopListeningToBrowsers() {
+	l.mu.Lock()
+	server := l.browserServer
+	l.mu.Unlock()
+	if server != nil {
+		server.Close()
+	}
+}
+
 // saveAndStop stops the core within the given time, for an end that Wails does not lead.
 func (l *DesktopLifecycle) saveAndStop(ctx context.Context) error {
 	l.markQuitting()
@@ -173,6 +199,7 @@ func (l *DesktopLifecycle) RequestQuit() {
 	}
 	atomic.AddInt32(&l.shutdownCount, 1)
 	log.Println("Desktop: Orderly quit initiated.")
+	l.stopListeningToBrowsers() // from here on a click in the browser starts GoDownloader again
 
 	l.mu.Lock()
 	appInst := l.app

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"downloader/internal/app"
+	"downloader/internal/browserhost"
 	"downloader/internal/job"
 	"downloader/internal/mediaauth"
 	"downloader/internal/networkpolicy"
@@ -109,6 +110,7 @@ type DesktopService struct {
 	trayShowCount      int
 	trayQuitCount      int
 	updates            *updater.Service
+	browsers           *browserhost.Integration
 }
 
 // NewDesktopService constructs a DesktopService wrapping the primary App instance.

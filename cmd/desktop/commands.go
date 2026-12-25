@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"downloader/internal/browserhost"
 	"downloader/internal/buildinfo"
 	"downloader/internal/updater"
 )
@@ -19,6 +20,10 @@ const exitNotRunning = 3
 // runInformationCommand handles the arguments that do one thing and end without starting the application.
 func runInformationCommand(args []string) (exitCode int, handled bool) {
 	switch {
+	// Native messaging host: a browser passes a download on.
+	case browserhost.IsHostCall(args):
+		return runBrowserHost(args), true
+
 	// Update helper: installs a verified update after the application has closed (runs from a copy of the program).
 	case len(args) >= 2 && args[0] == updater.HelperFlag:
 		return runUpdateHelper(args[1]), true

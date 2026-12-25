@@ -9,6 +9,23 @@ import * as job$0 from "../../internal/job/models.js";
 import * as networkpolicy$0 from "../../internal/networkpolicy/models.js";
 
 /**
+ * BrowserConnection is a browser in the settings.
+ */
+export interface BrowserConnection {
+    "id": string;
+    "name": string;
+    "connected": boolean;
+}
+
+/**
+ * BrowserSettings is what Settings > Browser shows.
+ */
+export interface BrowserSettings {
+    "browsers": BrowserConnection[] | null;
+    "extensionFolder": string;
+}
+
+/**
  * DataRootInfo holds metadata about resolved desktop data directories.
  */
 export interface DataRootInfo {
