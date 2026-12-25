@@ -208,6 +208,9 @@ type NetworkSettings struct {
 	// DirectEngine selects the engine for new plain HTTP(S) downloads: "" (the startup default: the built-in engine,
 	// or aria2 with DIRECT_ENGINE=aria2), "aria2", or "native_http" (built-in engine).
 	DirectEngine string `json:"directEngine,omitempty"`
+	// TorrentEngine selects the engine for new torrents: "" (automatic: the built-in engine, or qBittorrent for people
+	// who already use it with GoDownloader), "torrent" (built-in) or "qbittorrent". Existing Jobs keep their engine.
+	TorrentEngine string `json:"torrentEngine,omitempty"`
 }
 
 // Direct-download engine choices.
@@ -216,6 +219,18 @@ const (
 	DirectEngineAria2   = "aria2"
 	DirectEngineNative  = "native_http"
 )
+
+// TorrentEngine values.
+const (
+	TorrentEngineAutomatic   = ""
+	TorrentEngineBuiltIn     = "torrent"
+	TorrentEngineQBittorrent = "qbittorrent"
+)
+
+// ValidTorrentEngine reports whether v is an accepted TorrentEngine value.
+func ValidTorrentEngine(v string) bool {
+	return v == TorrentEngineAutomatic || v == TorrentEngineBuiltIn || v == TorrentEngineQBittorrent
+}
 
 // ValidDirectEngine reports whether v is an accepted DirectEngine value.
 func ValidDirectEngine(v string) bool {

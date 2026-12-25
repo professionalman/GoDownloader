@@ -371,9 +371,10 @@ func (m *Manager) Stop() {
 	m.cancelActiveWork()
 	m.saveVideoProgress()
 
-	// In-process engines own running transfers: stop them so their files are closed and (built-in HTTP engine) their
+	// In-process engines own running transfers: stop them so their files are closed and their
 	// checkpoints saved before the database closes. Their Jobs stay active and are re-attached by the next start.
 	m.shutdownEngine(string(EngineFamilyNativeHTTP))
+	m.shutdownEngine(string(EngineFamilyTorrent))
 	<-videosStopped
 	m.shutdownEngine("ytdlp")
 }
@@ -938,7 +939,9 @@ func (m *Manager) attachCreationPolicy(ctx context.Context, j *Job, opts CreateO
 			j.NetworkPolicy.DirectConnections = &connections
 		}
 	} else {
-		if eng, ok := m.engines.Get(j.Engine); ok && j.Type != TypeTorrent {
+		eng, ok := m.engines.Get(j.Engine)
+		usesProxy := ok && (j.Type != TypeTorrent || eng.Capabilities().Proxy) // qBittorrent has its own proxy setting
+		if usesProxy {
 			// Before any secret of the job is stored.
 			proxy := networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeDisabled}
 			if opts.NetworkPolicy != nil && opts.NetworkPolicy.Proxy != nil {
@@ -950,7 +953,11 @@ func (m *Manager) attachCreationPolicy(ctx context.Context, j *Job, opts CreateO
 				return err
 			}
 		}
-		policy, runtime, err := m.settings.ResolveJobPolicy(ctx, j.ID, j.Type, opts.NetworkPolicy)
+		resolve := m.settings.ResolveJobPolicy
+		if usesProxy && j.Type == TypeTorrent {
+			resolve = m.settings.ResolveJobPolicyWithProxy
+		}
+		policy, runtime, err := resolve(ctx, j.ID, j.Type, opts.NetworkPolicy)
 		if err != nil {
 			code := ErrInvalidNetworkPolicy
 			if errors.Is(err, securestore.ErrUnavailable) {
@@ -1303,12 +1310,12 @@ func (m *Manager) createTorrentJobWithIDAndOptions(ctx context.Context, jobID, s
 	if m.torrentRepo == nil {
 		return nil, &AppError{Code: ErrInternalError, Message: "torrent repository unavailable"}
 	}
-	if _, ok := m.engines.Get("qbittorrent"); !ok {
-		return nil, &AppError{Code: ErrEngineError, Message: "engine not registered: qBittorrent"}
-	}
 	engineName := m.engines.Detect(source)
-	if engineName != "qbittorrent" {
-		return nil, &AppError{Code: ErrEngineError, Message: "qBittorrent engine not available for torrent downloads"}
+	if !isTorrentEngine(engineName) {
+		return nil, torrentEngineMissing(m.torrentEngineName())
+	}
+	if _, ok := m.engines.Get(engineName); !ok {
+		return nil, torrentEngineMissing(engineName)
 	}
 
 	if opts.Priority == "" {
@@ -1437,7 +1444,7 @@ func sanitizeTrackerURL(rawURL string) string {
 	return u.String()
 }
 
-// acquireTorrentMetadata adds the torrent to qBittorrent and polls for metadata.
+// acquireTorrentMetadata adds the torrent to the engine of the job and polls for metadata.
 func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.registerCancel(jobID, cancel)
@@ -1475,20 +1482,26 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		}
 	}
 
-	eng, ok := m.engines.Get("qbittorrent")
+	engineName := torrentEngineOf(j)
+	eng, ok := m.engines.Get(engineName)
 	if !ok {
-		fail("engine not registered: qBittorrent")
+		fail(torrentEngineMissing(engineName).Message)
 		return
 	}
 
 	torrentEng, ok := eng.(ITorrentEngine)
 	if !ok {
-		fail("qBittorrent engine does not support torrent operations")
+		fail(engineSentenceName(engineName) + " does not support torrent operations")
 		return
 	}
 
 	if (strings.HasPrefix(source, "torrent://") || filepath.Ext(source) == ".torrent") && torrentFilePath == "" {
 		fail("torrent metainfo file path missing; cannot acquire metadata")
+		return
+	}
+
+	if err := m.prepareTorrentConnections(ctx, j, eng); err != nil {
+		fail(shownError(err))
 		return
 	}
 
@@ -1509,7 +1522,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		}
 	}
 
-	// Cancel can only remove a torrent the job already knows. One that qBittorrent was just adding is removed here. When
+	// Cancel can only remove a torrent the job already knows. One that the engine was just adding is removed here. When
 	// the app closes it stays, and the next start goes on with it.
 	var infoHash string
 	defer func() {
@@ -1520,7 +1533,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		if hash == "" {
 			hash = expectedHash
 		}
-		m.removeOwnedTorrentAfterCancel(context.Background(), &Job{ID: jobID, EngineID: hash})
+		m.removeOwnedTorrentAfterCancel(context.Background(), &Job{ID: jobID, Engine: engineName, EngineID: hash})
 	}()
 
 	reconcileOwnership := func(ownership *TorrentOwnership) (bool, error) {
@@ -1530,10 +1543,10 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 
 		// 6. Externally-owned torrent: category != godownloader -> conflict
 		if ownership.Category != "godownloader" {
-			log.Printf("acquireTorrentMetadata: torrent %s already exists externally in qBittorrent with category %q", expectedHash, ownership.Category)
+			log.Printf("acquireTorrentMetadata: torrent %s already exists externally in %s with category %q", expectedHash, engineDisplayName(engineName), ownership.Category)
 			return false, &AppError{
 				Code:    ErrTorrentAlreadyExistsExternally,
-				Message: "This torrent already exists in qBittorrent outside GoDownloader.",
+				Message: fmt.Sprintf("This torrent already exists in %s outside GoDownloader.", engineDisplayName(engineName)),
 			}
 		}
 
@@ -1586,14 +1599,14 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 
 		// 4. Ambiguous / unowned GoDownloader torrent -> refuse by default.
 		// Never adopt, retag, or recategorize an unowned or ambiguously-tagged torrent.
-		log.Printf("acquireTorrentMetadata: torrent %s exists in qBittorrent with godownloader category but durable ownership cannot be proven for job %s; refusing by default", expectedHash, jobID)
+		log.Printf("acquireTorrentMetadata: torrent %s exists in %s with godownloader category but durable ownership cannot be proven for job %s; refusing by default", expectedHash, engineDisplayName(engineName), jobID)
 		return false, &AppError{
 			Code:    ErrTorrentAlreadyExistsExternally,
-			Message: "This torrent already exists in qBittorrent but is not managed by this GoDownloader instance.",
+			Message: fmt.Sprintf("This torrent already exists in %s but is not managed by this GoDownloader instance.", engineDisplayName(engineName)),
 		}
 	}
 
-	// 2. Check qBittorrent before Add (if hash is known)
+	// 2. Check the engine before Add (if hash is known)
 	if expectedHash != "" {
 		ownership, checkErr := torrentEng.GetTorrentOwnership(ctx, expectedHash)
 		if checkErr != nil {
@@ -1608,6 +1621,10 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 			}
 			if reconciled {
 				infoHash = expectedHash
+				if err := m.continueMetadataLookup(ctx, j, torrentEng, infoHash); err != nil {
+					fail("The torrent could not be continued: " + shownError(err))
+					return
+				}
 			}
 		}
 	}
@@ -1617,7 +1634,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		if ctx.Err() != nil {
 			return
 		}
-		// Not interrupted by a cancellation: qBittorrent could add the torrent all the same, after the check that
+		// Not interrupted by a cancellation: the engine could add the torrent all the same, after the check that
 		// removes it.
 		addCtx := context.WithoutCancel(ctx)
 		var addErr error
@@ -1633,11 +1650,11 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 				return
 			}
 
-			// 7. Handle race-time 409: re-query qBittorrent once and classify ownership
+			// 7. Handle race-time 409: re-query the engine once and classify ownership
 			var apiErr *EngineAPIError
 			isConflict := errors.As(addErr, &apiErr) && apiErr.StatusCode == http.StatusConflict
 			if isConflict && expectedHash != "" {
-				log.Printf("acquireTorrentMetadata: add returned HTTP 409 for %s, re-querying qBittorrent ownership", expectedHash)
+				log.Printf("acquireTorrentMetadata: add returned HTTP 409 for %s, re-querying its ownership", expectedHash)
 				postOwnership, queryErr := torrentEng.GetTorrentOwnership(ctx, expectedHash)
 				if queryErr == nil && postOwnership != nil {
 					reconciled, recErr := reconcileOwnership(postOwnership)
@@ -1856,9 +1873,9 @@ loop:
 	if metadata == nil {
 		var normErr string
 		if disappeared {
-			normErr = "torrent disappeared from qBittorrent"
+			normErr = "torrent disappeared from " + engineDisplayName(engineName)
 		} else if errorState != "" {
-			normErr = fmt.Sprintf("qBittorrent returned error state: %s", errorState)
+			normErr = fmt.Sprintf("%s returned error state: %s", engineSentenceName(engineName), errorState)
 		} else if wasPaused || lastState == "pausedDL" || lastState == "stoppedDL" {
 			normErr = "metadata timed out while torrent was paused"
 		} else if trackerError != "" {
@@ -1869,7 +1886,7 @@ loop:
 
 		log.Printf("acquireTorrentMetadata: job %s metadata acquisition failed (infoHash=%s): %s", jobID, infoHash, normErr)
 
-		// Persist retry info before removing torrent from qBittorrent
+		// Persist retry info before removing the torrent from its engine
 		if m.torrentRepo != nil && infoHash != "" {
 			rec, _ := m.torrentRepo.GetTorrentJob(ctx, jobID)
 			rec = cloneTorrentRecord(rec)
@@ -1980,9 +1997,9 @@ func (m *Manager) StartTorrentWithPolicy(ctx context.Context, id string, selecti
 		return nil, &AppError{Code: ErrInvalidJobState, Message: fmt.Sprintf("cannot start torrent from %s state", j.Status)}
 	}
 
-	eng, ok := m.engines.Get("qbittorrent")
+	eng, ok := m.engines.Get(torrentEngineOf(j))
 	if !ok {
-		return nil, &AppError{Code: ErrEngineError, Message: "qBittorrent engine not available"}
+		return nil, torrentEngineMissing(torrentEngineOf(j))
 	}
 
 	torrentEng, ok := eng.(ITorrentEngine)
@@ -2058,12 +2075,12 @@ func (m *Manager) StartTorrentWithPolicy(ctx context.Context, id string, selecti
 		}
 	}
 
-	// 5. Apply file priorities to qBittorrent engine while torrent remains stopped
+	// 5. Apply file priorities in the engine while torrent remains stopped
 	if err := torrentEng.SetFilePriorities(ctx, j.EngineID, selections); err != nil {
 		return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("failed to set file priorities: %v", err)}
 	}
 
-	// 5b. Verify file priorities in qBittorrent engine before queueing or starting
+	// 5b. Verify file priorities in the engine before queueing or starting
 	if err := m.verifyTorrentFilePriorities(ctx, torrentEng, j.EngineID, selections, 3*time.Second); err != nil {
 		log.Printf("StartTorrentWithPolicy: file priority verification failed for job %s: %v", j.ID, err)
 		return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("failed to verify file priorities in engine: %v", err)}
@@ -2237,7 +2254,7 @@ func (m *Manager) StopSeeding(ctx context.Context, id string) (*Job, error) {
 	if err != nil {
 		var finErr *TorrentFinalizeError
 		if errors.As(err, &finErr) && finErr.Kind == TorrentFinalizeCleanupFailure {
-			return j, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("torrent completed but qBittorrent cleanup is pending: %v", err)}
+			return j, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("torrent completed but its removal from %s is pending: %v", engineDisplayName(torrentEngineOf(j)), err)}
 		}
 		if !stopped {
 			return nil, &AppError{Code: ErrEngineError, Message: "failed to stop torrent seeding"}
@@ -2263,9 +2280,9 @@ func (m *Manager) GetTorrentFiles(ctx context.Context, id string) ([]TorrentFile
 		return nil, &AppError{Code: ErrInvalidJobState, Message: "torrent metadata not yet available"}
 	}
 
-	eng, ok := m.engines.Get("qbittorrent")
+	eng, ok := m.engines.Get(torrentEngineOf(j))
 	if !ok {
-		return nil, &AppError{Code: ErrEngineError, Message: "qBittorrent engine not available"}
+		return nil, torrentEngineMissing(torrentEngineOf(j))
 	}
 
 	torrentEng, ok := eng.(ITorrentEngine)
@@ -2485,6 +2502,9 @@ func (m *Manager) Resume(ctx context.Context, id string) (*Job, error) {
 				j.EngineID = engineID
 			}
 		} else {
+			if prepErr := m.prepareTorrentConnections(ctx, j, eng); prepErr != nil {
+				return nil, prepErr
+			}
 			if err := eng.Resume(ctx, j); err != nil {
 				return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine resume failed: %v", err)}
 			}
@@ -2573,8 +2593,8 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 	} else if j.Type == TypeTorrent && m.torrentRepo != nil {
 		rec, _ := m.torrentRepo.GetTorrentJob(ctx, id)
 		if rec != nil && rec.InfoHash != "" {
-			if eng, ok := m.engines.Get("qbittorrent"); ok {
-				_ = eng.Cancel(ctx, &Job{EngineID: rec.InfoHash})
+			if eng, ok := m.engines.Get(torrentEngineOf(j)); ok {
+				_ = eng.Cancel(ctx, &Job{ID: id, Engine: j.Engine, EngineID: rec.InfoHash})
 			}
 		}
 	}
@@ -2668,7 +2688,7 @@ func (m *Manager) cancelAwaitingSelection(ctx context.Context, j *Job, attempt i
 	m.publish(EventJobCancelled, cancelled)
 	m.cleanupTerminalEngineState(cancelled)
 	if cancelled.Type == TypeTorrent {
-		// C2b (Stage C): the torrent GoDownloader added for metadata stayed in qBittorrent after this cancel.
+		// C2b (Stage C): the torrent GoDownloader added for metadata stayed in its engine after this cancel.
 		m.removeOwnedTorrentAfterCancel(ctx, cancelled)
 	}
 
@@ -2745,7 +2765,7 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 	engineID := j.EngineID
 	var torrentRec *TorrentJobRecord
 	var torrentFiles []TorrentFileRecord
-	if m.torrentRepo != nil && (j.Type == TypeTorrent || j.Engine == "qbittorrent") {
+	if m.torrentRepo != nil && isTorrentJob(j) {
 		var err error
 		torrentRec, err = m.torrentRepo.GetTorrentJob(ctx, id)
 		if err != nil {
@@ -2784,7 +2804,7 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 
 	// 3. Pre-validate ALL file paths BEFORE performing any destructive engine or file side effects
 	if opts.DeleteFiles {
-		if j.Type == TypeTorrent || j.Engine == "qbittorrent" {
+		if isTorrentJob(j) {
 			if len(torrentFiles) > 0 && j.DestinationDir != "" {
 				for _, f := range torrentFiles {
 					if !f.Selected || f.Path == "" {
@@ -2836,11 +2856,11 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 	}
 
 	// 4. External engine cleanup
-	if j.Type == TypeTorrent || j.Engine == "qbittorrent" {
+	if isTorrentJob(j) {
 		if engineID != "" {
-			eng, ok := m.engines.Get("qbittorrent")
+			eng, ok := m.engines.Get(torrentEngineOf(j))
 			if !ok || eng == nil {
-				log.Printf("Delete: qbittorrent engine unavailable for torrent job %s (hash %s)", id, engineID)
+				log.Printf("Delete: engine %s unavailable for torrent job %s (hash %s)", torrentEngineOf(j), id, engineID)
 				return &AppError{
 					Code:    ErrEngineError,
 					Message: "torrent engine is unavailable",
@@ -2848,7 +2868,7 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 			}
 			torrentEng, ok := eng.(ITorrentEngine)
 			if !ok || torrentEng == nil {
-				log.Printf("Delete: registered engine for qbittorrent does not implement ITorrentEngine for job %s", id)
+				log.Printf("Delete: registered engine for %s does not implement ITorrentEngine for job %s", torrentEngineOf(j), id)
 				return &AppError{
 					Code:    ErrEngineError,
 					Message: "registered engine does not implement torrent interface",
@@ -2871,7 +2891,7 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 
 	// 5. Safe user file deletion (if opts.DeleteFiles == true)
 	if opts.DeleteFiles {
-		if j.Type == TypeTorrent || j.Engine == "qbittorrent" {
+		if isTorrentJob(j) {
 			if len(torrentFiles) > 0 && j.DestinationDir != "" {
 				for _, f := range torrentFiles {
 					if !f.Selected || f.Path == "" {
@@ -4418,10 +4438,14 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		return &DispatchHandledError{Err: fmt.Errorf("job %s cancelled during dispatch", j.ID)}
 	}
 
-	if qj.Action != QueueActionStart && j.Type != TypeTorrent {
+	if qj.Action != QueueActionStart {
 		// A download continues with the current network settings. The runtime policy also carries what the stored one
-		// does not: the proxy password, sensitive header values and effective limits.
-		if err := m.prepareNetworkDispatch(ctx, j, eng); err != nil {
+		// does not: the proxy password, sensitive header values and effective limits. qBittorrent has its own settings.
+		prepare := m.prepareNetworkDispatch
+		if j.Type == TypeTorrent {
+			prepare = m.prepareTorrentConnections
+		}
+		if err := prepare(ctx, j, eng); err != nil {
 			return err
 		}
 	}
@@ -4436,7 +4460,7 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 			}
 			if err := torrentEng.StartDownload(ctx, j.EngineID); err != nil {
 				if IsEngineUnavailable(err) {
-					// OBS-1: qBittorrent itself is unreachable; nothing was started. The scheduler keeps the job
+					// OBS-1: the engine itself is unreachable; nothing was started. The scheduler keeps the job
 					// QUEUED and holds the engine instead of failing it.
 					return err
 				}
@@ -5061,7 +5085,7 @@ func (m *Manager) finalizeCompletedTorrentWithReasonLocked(ctx context.Context, 
 
 	err := m.removeCompletedTorrent(ctx, j)
 	if err != nil {
-		log.Printf("finalizeCompletedTorrent: qBittorrent removal pending for job %s: %v", j.ID, err)
+		log.Printf("finalizeCompletedTorrent: removal from %s pending for job %s: %v", engineDisplayName(j.Engine), j.ID, err)
 		return &TorrentFinalizeError{
 			Kind: TorrentFinalizeCleanupFailure,
 			Err:  fmt.Errorf("torrent completed but daemon cleanup is pending: %w", err),

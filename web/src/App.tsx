@@ -647,9 +647,12 @@ function removalText(jobs: Job[]): string {
   return `${kept} stay on your disk. What failed downloads have already loaded will be deleted.`;
 }
 
+const inQBittorrent = (job: Job) => job.engine !== 'torrent';
+
 function cancelText(jobs: Job[]): string {
   if (jobs.every(isTorrent)) {
-    return 'The torrents are removed from qBittorrent. What they have already downloaded stays on your disk.';
+    const where = jobs.every(inQBittorrent) ? ' from qBittorrent' : '';
+    return `The torrents are removed${where}. What they have already downloaded stays on your disk.`;
   }
   const kept = jobs.some(isTorrent) ? ' Files of torrents stay on your disk.' : '';
   return `What they have already downloaded will be deleted.${kept}`;
@@ -690,7 +693,7 @@ function describeQuestion(question: Question, jobs: Job[]): Confirmation | null 
   return {
     title: 'Cancel this download?',
     message: isTorrent(first)
-      ? `The torrent is removed from qBittorrent. The ${size} already downloaded stay on your disk.` +
+      ? `The torrent is removed${inQBittorrent(first) ? ' from qBittorrent' : ''}. The ${size} already downloaded stay on your disk.` +
         (pausable ? ' To continue later, choose Pause instead.' : '')
       : `${size} already downloaded will be deleted.` + (pausable ? ' To keep it, choose Pause instead.' : ''),
     closeLabel: first.status === 'paused' ? 'Keep download' : 'Keep downloading',

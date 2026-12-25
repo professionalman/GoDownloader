@@ -167,11 +167,12 @@ describe('PowerSettingsPanel qBittorrent connection settings', () => {
   it('leaves password unchanged when password input is left blank on save', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<PowerSettingsPanel settings={qbitSettings} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText('qBittorrent username'), { target: { value: 'qb' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
       qbittorrent: {
         url: 'http://127.0.0.1:8081',
-        username: 'admin',
+        username: 'qb',
         password: undefined,
         clearPassword: false,
       },
@@ -210,9 +211,19 @@ describe('PowerSettingsPanel qBittorrent connection settings', () => {
     expect(screen.queryByText('brand-new-secret-999')).not.toBeInTheDocument();
   });
 
+  // A stored connection means "uses qBittorrent", also for the automatic choice of the torrent engine.
+  it('does not store a connection that nobody changed', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<PowerSettingsPanel settings={qbitSettings} onSave={onSave} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
+    expect(await screen.findByText('Settings saved.')).toBeInTheDocument();
+    expect(onSave.mock.calls[0][0]).not.toHaveProperty('qbittorrent');
+  });
+
   it('displays restart-required message after successful qB settings save', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<PowerSettingsPanel settings={qbitSettings} onSave={onSave} />);
+    fireEvent.change(screen.getByLabelText('qBittorrent username'), { target: { value: 'qb' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
     expect(await screen.findByText(/Restart GoDownloader to apply qBittorrent connection changes/)).toBeInTheDocument();
   });

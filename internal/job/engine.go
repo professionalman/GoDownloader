@@ -174,7 +174,14 @@ type IShutdownableEngine interface {
 	Shutdown()
 }
 
-// ITorrentRawStateProvider is optionally implemented by torrent engines to provide raw qBittorrent state strings.
+// ITorrentPolicyReceiver is implemented by a torrent engine that makes its own connections. It has to know the network
+// settings of a job before the first connection, also while it only looks up the file list of a magnet link, and it
+// connects nothing for a job until it was told.
+type ITorrentPolicyReceiver interface {
+	SetTorrentPolicy(ctx context.Context, jobID string, policy *networkpolicy.RuntimePolicy) error
+}
+
+// ITorrentRawStateProvider is optionally implemented by torrent engines to provide raw state strings, in the words of qBittorrent.
 type ITorrentRawStateProvider interface {
 	GetRawState(ctx context.Context, infoHash string) (string, error)
 }

@@ -1,4 +1,5 @@
 import type {
+  AppSettings,
   FilenameConflictPolicy,
   Job,
   JobPriority,
@@ -159,9 +160,18 @@ export function priorityToneClass(priority?: JobPriority): string {
   }
 }
 
+export function torrentEngineName(job: Job): string {
+  return job.engine === 'torrent' ? 'the built-in torrent engine' : 'qBittorrent';
+}
+
+/** The engine that a torrent added now would use. */
+export function usesBuiltInTorrents(settings?: AppSettings | null): boolean {
+  return (settings?.network?.torrentEngine || settings?.torrentEngineAutomatic) === 'torrent';
+}
+
 export function engineLabel(job: Job): string {
   if (job.type === 'media') return 'Media · yt-dlp';
-  if (job.type === 'torrent') return 'Torrent · qBittorrent';
+  if (job.type === 'torrent') return job.engine === 'torrent' ? 'Torrent · built-in engine' : 'Torrent · qBittorrent';
   switch (job.engine) {
     case 'native_http':
       return 'Direct · built-in engine';
@@ -176,7 +186,7 @@ export const CONFLICT_POLICY_LABELS: Record<FilenameConflictPolicy, string> = {
   rename: 'Rename automatically',
   overwrite: 'Overwrite existing',
   fail: 'Fail if file exists',
-  engine_managed: 'Handled by qBittorrent',
+  engine_managed: 'Handled by the torrent engine',
 };
 
 /** Removes "name:password@" from every link in text. */

@@ -1,6 +1,7 @@
 import { File, Folder, LoaderCircle, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getTorrentFiles, ApiResponseError } from '../api';
+import { torrentEngineName } from '../downloadUi';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import type {
   Job,
@@ -203,7 +204,7 @@ export function TorrentFileSelector({ job, onStart, onClose }: TorrentFileSelect
           {!loading && (
             <div className="mt-3 rounded-lg border border-border bg-surface p-3">
               <h3 className="text-sm font-medium">Seeding policy</h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">Choose how long qBittorrent should seed after the payload completes.</p>
+              <p className="mt-0.5 text-xs text-muted-foreground">Choose how long the torrent is seeded after its download is complete.</p>
               <div className="mt-3 grid gap-3 sm:grid-cols-3">
                 <label className="space-y-1 text-xs text-muted-foreground">
                   <span>Seeding policy</span>
@@ -222,7 +223,7 @@ export function TorrentFileSelector({ job, onStart, onClose }: TorrentFileSelect
                   <label className="space-y-1 text-xs text-muted-foreground"><span>Active hours</span><input aria-label="Active seeding hours" className="h-9 w-full rounded-md border border-border bg-surface-2 px-3 text-sm text-foreground" type="number" min="0.01" max="87600" step="0.5" value={durationHours} onChange={(event) => setDurationHours(Number(event.target.value))} disabled={isSubmitting} /></label>
                 )}
               </div>
-              <p className="mt-2 text-xs text-muted-foreground">Torrent filename conflicts remain engine-managed by qBittorrent.</p>
+              <p className="mt-2 text-xs text-muted-foreground">If a file with the same name exists, {torrentEngineName(job)} decides what happens.</p>
             </div>
           )}
         </div>

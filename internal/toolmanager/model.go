@@ -51,6 +51,7 @@ const (
 	StatusLastKnownGood = "last_known_good"
 	StatusMissing       = "missing"
 	StatusUnreachable   = "unreachable"
+	StatusNotNeeded     = "not_needed" // nothing uses the tool, so nobody looked for it
 )
 
 // Sentinel errors.

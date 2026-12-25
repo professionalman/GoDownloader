@@ -81,6 +81,7 @@ type SettingsService struct {
 	fallbackDownloadDir string
 	fallbackDataDir     string
 	secrets             *securestore.Store
+	automaticTorrent    func() string // see SetAutomaticTorrentEngine
 }
 
 // NewSettingsService creates a new SettingsService.
@@ -112,6 +113,32 @@ func NewSettingsService(repo ISettingsRepository, initialDownloadDir, initialDat
 		s.secrets = secretStore[0]
 	}
 	return s
+}
+
+// SetAutomaticTorrentEngine tells the service how to find out which engine "automatic" means for new torrents, so that
+// the settings can say it. Call it before the service is used.
+func (s *SettingsService) SetAutomaticTorrentEngine(name func() string) {
+	s.automaticTorrent = name
+}
+
+// UsesQBittorrent reports whether someone set up a qBittorrent connection: in the environment or in the settings. What
+// cannot be read counts as set up, because then torrents must not move to another engine.
+func (s *SettingsService) UsesQBittorrent(ctx context.Context) bool {
+	for _, entry := range os.Environ() {
+		if name, value, _ := strings.Cut(entry, "="); value != "" && strings.HasPrefix(strings.ToUpper(name), "QBIT_") {
+			return true
+		}
+	}
+	for _, key := range []string{KeyQBitURL, KeyQBitUsername} {
+		if value, err := s.repo.Get(ctx, key); err != nil || value != "" {
+			return true
+		}
+	}
+	if s.secrets == nil {
+		return false
+	}
+	has, err := s.secrets.Has(ctx, SecretScopeSettings, SecretOwnerGlobal, SecretFieldQBitPass)
+	return err != nil || has
 }
 
 // QBitFallback holds optional programmatic fallback connection values from host config.
@@ -212,7 +239,12 @@ type persistedPowerSettings struct {
 
 func (s *SettingsService) getPowerSettings(ctx context.Context) (networkpolicy.NetworkSettings, networkpolicy.TorrentSettings, map[string]bool, []ApplicationResult, error) {
 	nw, torrent := defaultPowerSettings()
-	if raw, err := s.repo.Get(ctx, KeyV07PowerSettings); err == nil && raw != "" {
+	raw, err := s.repo.Get(ctx, KeyV07PowerSettings)
+	if err != nil {
+		// The defaults have no proxy: a download would connect directly although the user chose one.
+		return nw, torrent, nil, nil, fmt.Errorf("read the network settings: %w", err)
+	}
+	if raw != "" {
 		var persisted persistedPowerSettings
 		if json.Unmarshal([]byte(raw), &persisted) == nil {
 			nw = persisted.Network
@@ -481,7 +513,12 @@ func (s *SettingsService) GetSettings(ctx context.Context) (*AppSettings, error)
 	if err != nil {
 		return nil, err
 	}
+	automaticTorrent := ""
+	if s.automaticTorrent != nil {
+		automaticTorrent = s.automaticTorrent()
+	}
 	return &AppSettings{
+		TorrentEngineAutomatic: automaticTorrent,
 		Queue: QueueSettings{
 			MaxConcurrentDownloads:          persistedMax,
 			EffectiveMaxConcurrentDownloads: effectiveMax,
@@ -551,6 +588,12 @@ func (s *SettingsService) UpdatePowerSettings(ctx context.Context, req *UpdateSe
 				return nil, fmt.Errorf("invalid direct download engine %q", *v.DirectEngine)
 			}
 			nw.DirectEngine = *v.DirectEngine
+		}
+		if v.TorrentEngine != nil {
+			if !networkpolicy.ValidTorrentEngine(*v.TorrentEngine) {
+				return nil, fmt.Errorf("invalid torrent engine %q", *v.TorrentEngine)
+			}
+			nw.TorrentEngine = *v.TorrentEngine
 		}
 	}
 	if req.Torrent != nil {
@@ -776,6 +819,9 @@ func (s *SettingsService) ValidateUpdate(ctx context.Context, req *UpdateSetting
 		if value.DirectEngine != nil && !networkpolicy.ValidDirectEngine(*value.DirectEngine) {
 			return fmt.Errorf("invalid direct download engine %q", *value.DirectEngine)
 		}
+		if value.TorrentEngine != nil && !networkpolicy.ValidTorrentEngine(*value.TorrentEngine) {
+			return fmt.Errorf("invalid torrent engine %q", *value.TorrentEngine)
+		}
 		if value.ProxyPassword != nil && *value.ProxyPassword != "" && (s.secrets == nil || !s.secrets.Available()) {
 			return securestore.ErrUnavailable
 		}
@@ -827,8 +873,18 @@ func (s *SettingsService) ValidateUpdate(ctx context.Context, req *UpdateSetting
 }
 
 // ResolveJobPolicy makes the network policy a new job is stored with and the one its engine starts with. What the user
-// did not choose for the job is marked as inherited. The stored policy never contains a secret.
+// did not choose for the job is marked as inherited. The stored policy never contains a secret. A torrent has no proxy
+// here, because qBittorrent uses its own.
 func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType string, override *networkpolicy.JobNetworkPolicyOverride) (networkpolicy.JobNetworkPolicy, *networkpolicy.RuntimePolicy, error) {
+	return s.resolveJobPolicy(ctx, jobID, jobType, jobType != "torrent", override)
+}
+
+// ResolveJobPolicyWithProxy is ResolveJobPolicy for an engine that uses the proxy of the job, also for a torrent.
+func (s *SettingsService) ResolveJobPolicyWithProxy(ctx context.Context, jobID, jobType string, override *networkpolicy.JobNetworkPolicyOverride) (networkpolicy.JobNetworkPolicy, *networkpolicy.RuntimePolicy, error) {
+	return s.resolveJobPolicy(ctx, jobID, jobType, true, override)
+}
+
+func (s *SettingsService) resolveJobPolicy(ctx context.Context, jobID, jobType string, usesProxy bool, override *networkpolicy.JobNetworkPolicyOverride) (networkpolicy.JobNetworkPolicy, *networkpolicy.RuntimePolicy, error) {
 	st, err := s.GetSettings(ctx)
 	if err != nil {
 		return networkpolicy.JobNetworkPolicy{}, nil, err
@@ -836,7 +892,7 @@ func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType s
 	if override == nil {
 		override = &networkpolicy.JobNetworkPolicyOverride{}
 	}
-	if jobType == "torrent" && (override.Proxy != nil || override.UserAgent != nil || override.HTTPHeaders != nil ||
+	if jobType == "torrent" && ((override.Proxy != nil && !usesProxy) || override.UserAgent != nil || override.HTTPHeaders != nil ||
 		override.RetryPolicy != nil || override.TimeoutPolicy != nil || override.DirectConnections != nil) {
 		return networkpolicy.JobNetworkPolicy{}, nil, fmt.Errorf("requested network control is not supported for torrent jobs")
 	}
@@ -854,7 +910,7 @@ func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType s
 		Inherited: []string{},
 	}
 	inherit := func(part string, chosen bool) {
-		if !chosen && jobType != "torrent" {
+		if !chosen && (jobType != "torrent" || (part == networkpolicy.PartProxy && usesProxy)) {
 			p.Inherited = append(p.Inherited, part)
 		}
 	}
@@ -862,7 +918,9 @@ func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType s
 	case "torrent":
 		p.DownloadLimitBytesPerSecond = st.Torrent.DownloadLimitBytesPerSecond
 		p.UploadLimitBytesPerSecond = st.Torrent.UploadLimitBytesPerSecond
-		p.Proxy = networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeDisabled}
+		if !usesProxy {
+			p.Proxy = networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeDisabled}
+		}
 	case "download":
 		direct := st.Network.DirectConnections
 		p.DirectConnections = &direct

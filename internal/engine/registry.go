@@ -54,6 +54,10 @@ type Registry struct {
 	// life. Both can change while Jobs are being created, so they are atomic.
 	defaultDirect atomic.Value // string
 	direct        atomic.Value // string ("" = use defaultDirect)
+	// The same for new torrents: the startup default is qBittorrent for people who already use it, else "" (the
+	// built-in engine).
+	defaultTorrent atomic.Value // string
+	torrent        atomic.Value // string ("" = automatic)
 }
 
 // NewRegistry creates a new engine registry.
@@ -91,6 +95,40 @@ func (r *Registry) DirectEngineName() string {
 	return "aria2"
 }
 
+// SetDefaultTorrentEngine sets the engine that new torrents get while no choice is made in Settings.
+func (r *Registry) SetDefaultTorrentEngine(name string) {
+	r.defaultTorrent.Store(name)
+}
+
+// SetTorrentEngine applies the Settings choice ("" is automatic).
+func (r *Registry) SetTorrentEngine(name string) {
+	r.torrent.Store(name)
+}
+
+// AutomaticTorrentEngine is the engine new torrents get while no choice is made in Settings.
+func (r *Registry) AutomaticTorrentEngine() string {
+	name, _ := r.defaultTorrent.Load().(string)
+	return r.torrentEngineFor(name)
+}
+
+// TorrentEngineName is the engine new torrents use.
+func (r *Registry) TorrentEngineName() string {
+	if name, _ := r.torrent.Load().(string); name != "" {
+		return r.torrentEngineFor(name)
+	}
+	return r.AutomaticTorrentEngine()
+}
+
+// torrentEngineFor returns the built-in engine when it exists, unless qBittorrent is wanted. qBittorrent is never replaced
+// by the built-in engine, also when it is missing: it may have a VPN or proxy that the built-in one does not use.
+func (r *Registry) torrentEngineFor(name string) string {
+	builtin := string(job.EngineFamilyTorrent)
+	if _, ok := r.engines[builtin]; ok && name != string(job.EngineFamilyQBittorrent) {
+		return builtin
+	}
+	return string(job.EngineFamilyQBittorrent)
+}
+
 // Get returns the engine registered under the given name.
 func (r *Registry) Get(name string) (job.IEngine, bool) {
 	eng, ok := r.engines[name]
@@ -104,8 +142,9 @@ func (r *Registry) Detect(rawURL string) string {
 	if strings.HasPrefix(lower, "magnet:") ||
 		strings.HasPrefix(lower, "torrent://") ||
 		strings.HasSuffix(lower, ".torrent") {
-		if _, ok := r.engines["qbittorrent"]; ok {
-			return "qbittorrent"
+		name := r.TorrentEngineName()
+		if _, ok := r.engines[name]; ok {
+			return name
 		}
 		return "aria2" // fallback
 	}

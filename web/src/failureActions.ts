@@ -39,13 +39,13 @@ const RULES: readonly Rule[] = [
   {
     label: 'Open download settings',
     section: 'direct',
-    codes: ['INVALID_PROXY_CONFIGURATION'],
     texts: ['Choose the built-in engine in Settings > Direct Downloads'],
   },
   {
     label: 'Open network settings',
     section: 'network',
     texts: [
+      'Torrents work only with HTTP and SOCKS5 proxies',
       'The proxy asks for a user name and password',
       'The proxy did not accept the user name and password',
       'The proxy could not be reached',

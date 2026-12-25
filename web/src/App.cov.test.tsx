@@ -893,6 +893,14 @@ describe('App: cancelling', () => {
     expect(screen.getByRole('alertdialog')).not.toHaveTextContent('deleted');
   });
 
+  it('names qBittorrent only for its own torrents', async () => {
+    await open([{ ...withData('t', 'downloading', 1024, 'torrent'), engine: 'torrent' }, withData('u', 'paused', 1024, 'torrent')]);
+    await cancel('t');
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('The torrent is removed. The 1.0 KiB already downloaded stay on your disk.');
+    await act(async () => { await props.DownloadsPanel.onBulkAction('cancel', ['t', 'u']); });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('The torrents are removed. What they have already downloaded stays on your disk.');
+  });
+
   it.each([
     [['t', 'u'], 'The torrents are removed from qBittorrent. What they have already downloaded stays on your disk.'],
     [['t', 'a'], 'What they have already downloaded will be deleted. Files of torrents stay on your disk.'],

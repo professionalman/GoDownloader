@@ -21,7 +21,7 @@ type NetworkLimitUpdate struct {
 func (m *Manager) CapabilityProfiles() map[string]networkpolicy.JobCapabilities {
 	result := make(map[string]networkpolicy.JobCapabilities, 3)
 	for kind, engineName := range map[string]string{
-		TypeDownload: m.directEngineName(), TypeMedia: "ytdlp", TypeTorrent: "qbittorrent",
+		TypeDownload: m.directEngineName(), TypeMedia: "ytdlp", TypeTorrent: m.torrentEngineName(),
 	} {
 		if engine, ok := m.engines.Get(engineName); ok {
 			result[kind] = networkpolicy.ProjectCapabilities(engine.Capabilities(), true)
@@ -92,6 +92,9 @@ func checkProxySupport(engineName string, engine IEngine, proxy networkpolicy.Pr
 	if proxy.Mode != networkpolicy.ProxyModeCustom || len(supported) == 0 || slices.Contains(supported, proxy.Protocol) {
 		return nil
 	}
+	if isTorrentEngine(engineName) {
+		return &AppError{Code: ErrInvalidProxyConfiguration, Message: "Torrents work only with HTTP and SOCKS5 proxies. Choose another proxy for the torrent or in Settings > Network."}
+	}
 	return &AppError{Code: ErrInvalidProxyConfiguration, Message: engineDisplayName(engineName) +
 		" supports only HTTP proxies. Choose the built-in engine in Settings > Direct Downloads, or use an HTTP proxy."}
 }
@@ -125,6 +128,11 @@ func (m *Manager) prepareNetworkDispatch(ctx context.Context, j *Job, engine IEn
 	setEffectiveLimits(j, m.globalDownloadLimit(ctx))
 	runtime.Policy.DownloadLimitBytesPerSecond = j.EffectiveDownloadLimitBytesPerSecond
 	j.SetRuntimeNetworkPolicy(runtime)
+	if receiver, ok := engine.(ITorrentPolicyReceiver); ok {
+		if err := receiver.SetTorrentPolicy(ctx, j.ID, runtime); err != nil {
+			return fmt.Errorf("the network settings could not be applied to the torrent: %w", err)
+		}
+	}
 
 	if err := m.applyGlobalLimit(ctx, j.Engine, engine); err != nil {
 		if IsEngineUnavailable(err) {
@@ -366,14 +374,16 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 		futureMedia = "Applies to video and audio downloads that start from now on."
 	)
 	m.ApplyDirectEngineSetting(ctx)
+	m.ApplyTorrentEngineSetting(ctx)
 	results := []appsettings.ApplicationResult{{
 		Target: "settings", Status: "persisted",
 		Message: "Saved.",
 	}}
+	torrentTarget := torrentResultTarget(m.torrentEngineName())
 	if m.settings == nil {
 		return append(results,
 			appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "The settings are not available."},
-			appsettings.ApplicationResult{Target: "qbittorrent", Status: "unavailable", Message: "The settings are not available."},
+			appsettings.ApplicationResult{Target: torrentTarget, Status: "unavailable", Message: "The settings are not available."},
 			appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: futureMedia},
 		)
 	}
@@ -381,7 +391,7 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 	if _, err := m.settings.GetSettings(ctx); err != nil {
 		return append(results,
 			appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: notYet},
-			appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: notYet},
+			appsettings.ApplicationResult{Target: torrentTarget, Status: "pending", Message: notYet},
 			appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: futureMedia},
 		)
 	}
@@ -413,29 +423,10 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 	if listErr == nil {
 		jobs, listErr = m.repo.List(ctx) // with the outcome of the reconciliation
 	}
-	if engine, ok := m.engines.Get("qbittorrent"); !ok {
-		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unavailable", Message: "qBittorrent is not available. Your settings are saved."})
-	} else if !engine.Capabilities().PerJobDownloadLimit {
-		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unsupported", Message: "Speed limits for torrents are not supported."})
-	} else if listErr != nil {
-		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: notYet})
-	} else {
-		pending := false
-		for i := range jobs {
-			j := &jobs[i]
-			if j.Type != TypeTorrent || j.EngineID == "" ||
-				(j.Status != StatusDownloading && j.Status != StatusPaused && j.Status != StatusSeeding) {
-				continue
-			}
-			pending = pending || j.NetworkReconcilePending
-		}
-		if pending {
-			results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: "Not applied to every torrent yet. GoDownloader tries again automatically."})
-		} else {
-			results = append(results, appsettings.ApplicationResult{
-				Target: "qbittorrent", Status: "applied",
-				Message: "The global download limit applies to torrents added with GoDownloader.",
-			})
+	// Each torrent engine matters only to someone who uses it.
+	for _, name := range []string{string(EngineFamilyTorrent), string(EngineFamilyQBittorrent)} {
+		if m.torrentEngineName() == name || hasUnfinishedTorrentIn(jobs, name) {
+			results = append(results, m.torrentApplicationResult(name, jobs, listErr, notYet))
 		}
 	}
 
@@ -445,6 +436,36 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 		results = append(results, appsettings.ApplicationResult{Target: "yt-dlp", Status: "unavailable", Message: "yt-dlp is not available. Your settings are saved."})
 	}
 	return results
+}
+
+func torrentResultTarget(engine string) string {
+	if engine == string(EngineFamilyTorrent) {
+		return "Built-in torrent engine"
+	}
+	return engine
+}
+
+// torrentApplicationResult says what the saved settings reach in one torrent engine.
+func (m *Manager) torrentApplicationResult(name string, jobs []Job, listErr error, notYet string) appsettings.ApplicationResult {
+	result := appsettings.ApplicationResult{Target: torrentResultTarget(name)}
+	engine, ok := m.engines.Get(name)
+	switch {
+	case !ok:
+		result.Status, result.Message = "unavailable", engineSentenceName(name)+" is not available. Your settings are saved."
+	case !engine.Capabilities().PerJobDownloadLimit:
+		result.Status, result.Message = "unsupported", "Speed limits for torrents are not supported."
+	case listErr != nil:
+		result.Status, result.Message = "pending", notYet
+	case slices.ContainsFunc(jobs, func(j Job) bool {
+		return j.Type == TypeTorrent && torrentEngineOf(&j) == name && limitsApplyNow(&j) && j.NetworkReconcilePending
+	}):
+		result.Status, result.Message = "pending", "Not applied to every torrent yet. GoDownloader tries again automatically."
+	case name == string(EngineFamilyTorrent):
+		result.Status, result.Message = "applied", "The global download limit applies now. Other changes apply to torrents that start or resume from now on."
+	default:
+		result.Status, result.Message = "applied", "The global download limit applies to torrents added with GoDownloader."
+	}
+	return result
 }
 
 func (m *Manager) reconcileManagedTorrentProxy(ctx context.Context) {

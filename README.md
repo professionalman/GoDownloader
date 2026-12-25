@@ -33,7 +33,7 @@ If setup says that the Microsoft Edge WebView2 Runtime is missing, install it fr
 |---|---|
 | **Files** from `http://` and `https://` links | Nothing else. GoDownloader downloads them itself |
 | **Videos and music** from web pages | yt-dlp, and for many videos also FFmpeg and Deno. Install them with a click in **Settings → Dependencies** |
-| **Torrents**: magnet links and `.torrent` files | [qBittorrent](https://www.qbittorrent.org/) 5.0 or newer, a separate program that must be running |
+| **Torrents**: magnet links and `.torrent` files | Nothing else. GoDownloader downloads them itself |
 
 Paste a link and GoDownloader chooses the right way by itself. You can also paste many links at once, one per line.
 
@@ -57,9 +57,11 @@ Only then are they used. You choose the quality before the download starts, and 
 sites want you to sign in: see **Settings → Media Auth**. You can pause a video and continue it later, also after you quit
 GoDownloader.
 
-**Torrents.** Switch on the Web UI in qBittorrent, then enter its address, user name and password in **Settings → Torrents**.
-You choose the files before the download starts, and how long to share them afterwards. GoDownloader changes only torrents
-that it added itself.
+**Torrents.** You choose the files before the download starts, and how long to share them afterwards. The built-in engine uses
+the proxy from **Settings → Network**. If you prefer [qBittorrent](https://www.qbittorrent.org/) 5.0 or newer, choose it in
+**Settings → Torrents**: switch on its Web UI, enter its address, user name and password there, and keep it running. If you
+already used qBittorrent with GoDownloader, new torrents still go to it until you change that. GoDownloader changes only
+torrents that it added itself.
 
 ## Good to know
 
@@ -108,7 +110,8 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 - From Google Drive, only files and folders can be loaded that are shared with "Anyone with the link", and no Google documents
   (Docs, Sheets, Slides). Google offers no official list of a folder without an account, so this can stop working when Google
   changes its pages. The list shows no file sizes.
-- qBittorrent is not included and must be installed and running for torrents.
+- qBittorrent is not included. You need it only if you choose it for torrents.
+- The built-in torrent engine does not use a VPN or proxy that is set in qBittorrent, and no HTTPS proxies.
 - The browser extension does not take over downloads by itself and does not pass on your sign-in, so a file behind a sign-in
   may not load. There is no extension for Firefox.
 - There are no versions for macOS and Linux.

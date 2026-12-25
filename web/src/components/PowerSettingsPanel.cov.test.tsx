@@ -109,6 +109,7 @@ describe('PowerSettingsPanel save payload', () => {
         timeoutPolicy: { connectTimeoutSeconds: 7, requestTimeoutSeconds: 8 },
         directConnections: { split: 9, maxConnectionsPerServer: 3, minSplitSizeBytes: 2 * (1 << 20) },
         directEngine: '',
+        torrentEngine: '',
       },
       torrent: {
         downloadLimitBytesPerSecond: 104857600,
@@ -225,6 +226,34 @@ describe('PowerSettingsPanel tracker sources', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave.mock.calls[0][0].network.directEngine).toBe('aria2');
+  });
+
+  it('selects the torrent engine, says what automatic means and shows the qBittorrent fields only when they matter', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<PowerSettingsPanel settings={{ ...baseSettings, torrentEngineAutomatic: 'torrent' }} onSave={onSave} />);
+    const select = screen.getByLabelText('Torrent engine') as HTMLSelectElement;
+    const connection = () => screen.queryByLabelText('qBittorrent Web API endpoint URL');
+    expect(select.value).toBe('');
+    expect(select.selectedOptions[0]).toHaveTextContent('Automatic (now: built-in)');
+    expect(screen.getByTestId('torrent-engine-hint')).toHaveTextContent('nothing has to be installed');
+    expect(connection()).toBeNull();
+    fireEvent.change(select, { target: { value: 'qbittorrent' } });
+    expect(screen.getByTestId('torrent-engine-hint')).toHaveTextContent('New torrents are added to qBittorrent');
+    expect(connection()).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].network.torrentEngine).toBe('qbittorrent');
+  });
+
+  it('keeps the connection for the old torrents of someone who changes to the built-in engine', () => {
+    render(<PowerSettingsPanel settings={{ ...baseSettings, torrentEngineAutomatic: 'qbittorrent' }} onSave={vi.fn()} />);
+    const select = screen.getByLabelText('Torrent engine') as HTMLSelectElement;
+    expect(select.selectedOptions[0]).toHaveTextContent('Automatic (now: qBittorrent)');
+    expect(screen.getByTestId('torrent-engine-hint')).toHaveTextContent('because you already use it with GoDownloader');
+    fireEvent.change(select, { target: { value: 'torrent' } });
+    expect(screen.getByTestId('torrent-engine-hint')).toHaveTextContent('not a proxy or VPN that is set in qBittorrent');
+    expect(screen.getByLabelText('qBittorrent username')).toBeInTheDocument();
+    expect(screen.getByText('Only torrents that were added with qBittorrent use this connection.')).toBeInTheDocument();
   });
 
   it('shows a saved built-in engine choice', () => {

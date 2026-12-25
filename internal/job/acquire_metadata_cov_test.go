@@ -37,7 +37,7 @@ func TestCov_AcquireTorrentMetadataFailures(t *testing.T) {
 		m, repo, _, bus, _ := setup(t)
 		delete(m.engines.(*fakeEngineRegistry).engines, "qbittorrent")
 		m.acquireTorrentMetadata("a", magnet, "")
-		failedWith(t, repo, bus, "engine not registered")
+		failedWith(t, repo, bus, "qBittorrent engine not available")
 	})
 
 	t.Run("torrent source without metainfo file", func(t *testing.T) {

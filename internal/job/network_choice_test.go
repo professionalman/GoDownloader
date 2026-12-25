@@ -96,7 +96,7 @@ func newNetworkEnv(t *testing.T, withSecrets bool) *networkEnv {
 	e.registry.Register(nativehttp.EngineName, nativehttp.New(e.history))
 	e.registry.SetDefaultDirectEngine(nativehttp.EngineName)
 
-	e.manager = job.NewManager(e.jobs, e.registry, e.bus, downloads, nil, dir)
+	e.manager = job.NewManager(e.jobs, e.registry, e.bus, downloads, database.NewSQLiteTorrentRepository(db), dir)
 	e.manager.SetQueueRepository(queue)
 	e.manager.SetExecutionRepository(e.history)
 	e.manager.SetSettingsService(e.settings)

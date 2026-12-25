@@ -389,6 +389,7 @@ export interface AppSettings {
     directConnections: DirectConnectionPolicy;
     /** Engine for new plain HTTP(S) downloads: '' = startup default (the built-in engine). */
     directEngine?: DirectEngine;
+    torrentEngine?: TorrentEngine;
   };
   torrent?: {
     downloadLimitBytesPerSecond: number;
@@ -398,6 +399,8 @@ export interface AppSettings {
     manageQBitGlobalNetworkSettings: boolean;
   };
   qbittorrent?: QBitSettings;
+  /** The engine that new torrents get while network.torrentEngine is ''. */
+  torrentEngineAutomatic?: TorrentEngine;
   overrides?: Record<string, boolean>;
   applicationResults?: { target: string; status: string; code?: string; message?: string }[];
 }
@@ -432,6 +435,7 @@ export interface UpdateSettingsPayload {
     timeoutPolicy?: TimeoutPolicy;
     directConnections?: DirectConnectionPolicy;
     directEngine?: DirectEngine;
+    torrentEngine?: TorrentEngine;
   };
   torrent?: {
     downloadLimitBytesPerSecond?: number;
@@ -608,3 +612,6 @@ export interface ToolUpdateCheck {
 
 /** Engine for new plain HTTP(S) downloads. 'native_http' is GoDownloader's built-in engine (the default). */
 export type DirectEngine = '' | 'aria2' | 'native_http';
+
+/** Engine for new torrents: '' = automatic, 'torrent' = GoDownloader's built-in engine. */
+export type TorrentEngine = '' | 'torrent' | 'qbittorrent';

@@ -14,6 +14,11 @@ export interface AppSettings {
     "network": networkpolicy$0.NetworkSettings;
     "torrent": networkpolicy$0.TorrentSettings;
     "qbittorrent": QBitSettings;
+
+    /**
+     * TorrentEngineAutomatic is the engine that new torrents get while network.torrentEngine is "". Read-only.
+     */
+    "torrentEngineAutomatic"?: string;
     "overrides"?: { [_ in string]?: boolean } | null;
     "applicationResults"?: ApplicationResult[] | null;
 }

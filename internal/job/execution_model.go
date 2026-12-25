@@ -20,6 +20,7 @@ const (
 	EngineFamilyAria2       EngineFamily = "aria2"
 	EngineFamilyNativeHTTP  EngineFamily = "native_http"
 	EngineFamilyQBittorrent EngineFamily = "qbittorrent"
+	EngineFamilyTorrent     EngineFamily = "torrent"
 	EngineFamilyYtDlp       EngineFamily = "ytdlp"
 )
 

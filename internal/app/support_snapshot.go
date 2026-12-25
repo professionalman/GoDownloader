@@ -67,6 +67,8 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 					Split:                   appSettings.Network.DirectConnections.Split,
 					DirectEngineSetting:     supportbundle.SanitizeDirectEngine(appSettings.Network.DirectEngine),
 					DirectEngineInUse:       p.directEngineInUse(),
+					TorrentEngineSetting:    supportbundle.SanitizeTorrentEngine(appSettings.Network.TorrentEngine),
+					TorrentEngineInUse:      p.torrentEngineInUse(),
 				},
 				Torrent: supportbundle.SafeTorrentSettings{
 					DownloadLimitBytesPerSecond:            appSettings.Torrent.DownloadLimitBytesPerSecond,
@@ -121,6 +123,7 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 		{"qbittorrent", "qbittorrent", "external_user"},
 		{"ytdlp", "yt-dlp", "managed"},
 		{"native_http", "", "builtin"},
+		{"torrent", "", "builtin"},
 	}
 
 	if p.app.registry != nil {
@@ -310,4 +313,12 @@ func (p *SupportSnapshotProvider) directEngineInUse() string {
 		return "unknown"
 	}
 	return supportbundle.SanitizeDirectEngine(p.app.registry.DirectEngineName())
+}
+
+// torrentEngineInUse is the engine new torrents get right now.
+func (p *SupportSnapshotProvider) torrentEngineInUse() string {
+	if p.app == nil || p.app.registry == nil {
+		return "unknown"
+	}
+	return supportbundle.SanitizeTorrentEngine(p.app.registry.TorrentEngineName())
 }

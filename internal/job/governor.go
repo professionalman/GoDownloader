@@ -13,7 +13,7 @@ var ErrResourceCapacityExceeded = errors.New("resource capacity exceeded")
 
 // ResourceRequirements specifies the scarce capacity needed to execute a job.
 type ResourceRequirements struct {
-	Engine           string // "aria2", "qbittorrent", "ytdlp", etc.
+	Engine           string // "aria2", "qbittorrent", "torrent", "ytdlp", etc.
 	MediaAnalysis    bool   // Acquire analysis capacity (does not acquire global transfer)
 	FFmpegProcessing bool   // Acquire conservative FFmpeg processing reservation with download
 }
@@ -53,7 +53,7 @@ const (
 
 // DefaultResourceGovernorConfig returns safe, conservative baseline limits.
 // Only ytdlp has an explicit engine limit (2) by default due to subprocess safety;
-// qbittorrent and aria2 default to bounded by the global transfer limit unless
+// the torrent engines and aria2 default to bounded by the global transfer limit unless
 // explicitly configured in EngineLimits.
 func DefaultResourceGovernorConfig() ResourceGovernorConfig {
 	return ResourceGovernorConfig{

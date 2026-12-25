@@ -51,13 +51,15 @@ type QBitSettings struct {
 
 // AppSettings represents user-configurable application settings.
 type AppSettings struct {
-	Queue              QueueSettings                 `json:"queue"`
-	Storage            StorageSettings               `json:"storage"`
-	Network            networkpolicy.NetworkSettings `json:"network"`
-	Torrent            networkpolicy.TorrentSettings `json:"torrent"`
-	QBittorrent        QBitSettings                  `json:"qbittorrent"`
-	Overrides          map[string]bool               `json:"overrides,omitempty"`
-	ApplicationResults []ApplicationResult           `json:"applicationResults,omitempty"`
+	Queue       QueueSettings                 `json:"queue"`
+	Storage     StorageSettings               `json:"storage"`
+	Network     networkpolicy.NetworkSettings `json:"network"`
+	Torrent     networkpolicy.TorrentSettings `json:"torrent"`
+	QBittorrent QBitSettings                  `json:"qbittorrent"`
+	// TorrentEngineAutomatic is the engine that new torrents get while network.torrentEngine is "". Read-only.
+	TorrentEngineAutomatic string              `json:"torrentEngineAutomatic,omitempty"`
+	Overrides              map[string]bool     `json:"overrides,omitempty"`
+	ApplicationResults     []ApplicationResult `json:"applicationResults,omitempty"`
 }
 
 type ApplicationResult struct {
@@ -96,6 +98,7 @@ type UpdateSettingsRequest struct {
 		TimeoutPolicy                     *networkpolicy.TimeoutPolicy          `json:"timeoutPolicy,omitempty"`
 		DirectConnections                 *networkpolicy.DirectConnectionPolicy `json:"directConnections,omitempty"`
 		DirectEngine                      *string                               `json:"directEngine,omitempty"`
+		TorrentEngine                     *string                               `json:"torrentEngine,omitempty"`
 	} `json:"network,omitempty"`
 	Torrent *struct {
 		DownloadLimitBytesPerSecond            *int64                       `json:"downloadLimitBytesPerSecond,omitempty"`

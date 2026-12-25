@@ -15,8 +15,8 @@ go run ./cmd/server
 Then open <http://localhost:8080>. While you work on the pages, `cd web && npm run dev` serves them on
 <http://localhost:5173>; start the server with `GODOWNLOADER_DEV_MODE=1` for that.
 
-Torrents need a running qBittorrent with its Web UI, for example `qbittorrent-nox --webui-port=8081`. aria2 is optional
-and must be running if you choose it: `aria2c --enable-rpc --rpc-listen-port=6800`.
+Files and torrents need no other program. qBittorrent and aria2 are optional and must be running if you choose them, for
+example `qbittorrent-nox --webui-port=8081` (with its Web UI on) and `aria2c --enable-rpc --rpc-listen-port=6800`.
 
 ## Access
 
@@ -101,6 +101,19 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 | `GET` | `/api/v1/settings` | Get current settings |
 | `PUT` | `/api/v1/settings` | Update settings |
 | `GET` | `/api/v1/config` | Default download folder of the server |
+
+`network.directEngine` and `network.torrentEngine` in the settings choose the engine for new downloads; existing ones keep
+theirs.
+
+| Setting | Values |
+|---|---|
+| `network.directEngine` | `""` (default: built-in, or `DIRECT_ENGINE`), `"native_http"` (built-in), `"aria2"` |
+| `network.torrentEngine` | `""` (automatic), `"torrent"` (built-in), `"qbittorrent"` |
+
+Automatic means the built-in torrent engine, except when qBittorrent is already used with GoDownloader: a `QBIT_*` variable
+is set, a qBittorrent connection is saved, or a torrent in the list was added with qBittorrent. This is checked at the start.
+The read-only field `torrentEngineAutomatic` says which one it is now. The built-in torrent engine uses the proxy of the
+settings or of the job (HTTP or SOCKS5); qBittorrent uses its own.
 | `POST` | `/api/v1/open-folder` | Open that folder on the PC of the server |
 | `GET` | `/api/v1/sync/snapshot` | Jobs, queue and event position in one answer |
 | `GET` | `/api/v1/events` | SSE stream for live updates |

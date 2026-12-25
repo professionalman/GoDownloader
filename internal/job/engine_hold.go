@@ -66,6 +66,8 @@ func engineDisplayName(engine string) string {
 		return "aria2"
 	case "qbittorrent":
 		return "qBittorrent"
+	case string(EngineFamilyTorrent):
+		return "the built-in torrent engine"
 	case "ytdlp":
 		return "yt-dlp"
 	case string(EngineFamilyNativeHTTP):

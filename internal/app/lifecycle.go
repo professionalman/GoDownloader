@@ -142,7 +142,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	ytdlpInfo, _ := toolMgr.Resolve(ctx, toolmanager.ToolYtdlp)
 	ffmpegInfo, _ := toolMgr.Resolve(ctx, toolmanager.ToolFFmpeg)
 	_, _ = toolMgr.Resolve(ctx, toolmanager.ToolAria2)
-	_, _ = toolMgr.Resolve(ctx, toolmanager.ToolQBittorrent)
+	// qBittorrent follows in step 10, when it is known whether anything needs it.
 	// No yt-dlp process exists yet: remove orphaned staging files and binaries the managed ledger no longer selects.
 	toolMgr.CleanupManagedStore(ctx)
 
@@ -218,11 +218,12 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 
 	qbitEng := qbittorrent.NewEngine(effectiveQBitURL, effectiveQBitUser, effectiveQBitPass, cfg.QBitTimeout)
 	registry.Register("qbittorrent", qbitEng)
-	if err := qbitEng.HealthCheck(ctx); err != nil {
-		log.Printf("qBittorrent engine: registered but not reachable (%v)", err)
-	} else {
-		log.Printf("qBittorrent engine: available at %s", effectiveQBitURL)
+	// New torrents use the built-in engine. Not for people who already have qBittorrent set up: a VPN or proxy in
+	// qBittorrent would silently no longer be used. The Settings choice overrides either. Existing Jobs keep their engine.
+	if effectiveQBitURL != settings.DefaultQBitURL || settingsService.UsesQBittorrent(ctx) || hasQBittorrentJobs(ctx, db) {
+		registry.SetDefaultTorrentEngine("qbittorrent")
 	}
+	settingsService.SetAutomaticTorrentEngine(registry.AutomaticTorrentEngine)
 
 	// 9. Initialize event bus & tracker service
 	bus := events.NewInMemoryBus()
@@ -238,7 +239,19 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	manager.SetCategoryRepository(catRepo)
 	manager.SetTrackerEntryProvider(trackerService)
 	manager.SetExecutionRepository(execRepo)
-	manager.ApplyDirectEngineSetting(context.Background()) // Settings choice of the direct-download engine
+	manager.ApplyDirectEngineSetting(context.Background())  // Settings choice of the direct-download engine
+	manager.ApplyTorrentEngineSetting(context.Background()) // and of the torrent engine
+	log.Printf("New torrents use engine %q", registry.TorrentEngineName())
+	if !manager.UsesQBittorrent(ctx) {
+		toolMgr.SkipQBittorrent()
+	} else {
+		_, _ = toolMgr.Resolve(ctx, toolmanager.ToolQBittorrent)
+		if err := qbitEng.HealthCheck(ctx); err != nil {
+			log.Printf("qBittorrent engine: registered but not reachable (%v)", err)
+		} else {
+			log.Printf("qBittorrent engine: available at %s", effectiveQBitURL)
+		}
+	}
 
 	resourceGovernor := job.NewResourceGovernor(job.DefaultResourceGovernorConfig(), func() int {
 		return settingsService.EffectiveMaxConcurrentDownloads(context.Background())
@@ -279,6 +292,14 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 
 	success = true
 	return a, nil
+}
+
+// hasQBittorrentJobs reports whether any torrent was ever added to qBittorrent and is still in the list. A list that
+// cannot be read counts as yes: torrents must not move to another engine because of that.
+func hasQBittorrentJobs(ctx context.Context, db *database.DB) bool {
+	var found bool
+	err := db.Conn().QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM jobs WHERE engine = 'qbittorrent')").Scan(&found)
+	return err != nil || found
 }
 
 // ErrMasterKey reports that New could not get the key that protects the saved passwords.

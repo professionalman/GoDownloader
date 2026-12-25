@@ -26,7 +26,7 @@ const (
 const (
 	TypeDownload = "download" // Direct file download via aria2
 	TypeMedia    = "media"    // Media extraction via yt-dlp
-	TypeTorrent  = "torrent"  // Torrent download via qBittorrent
+	TypeTorrent  = "torrent"  // Torrent download via the built-in torrent engine or qBittorrent
 )
 
 // MediaFormat describes a single available format from a media source.

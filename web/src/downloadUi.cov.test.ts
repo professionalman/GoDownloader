@@ -133,6 +133,7 @@ describe('downloadUi labels and tones', () => {
   it.each([
     ['media', 'ytdlp', 'Media · yt-dlp'],
     ['torrent', 'qbittorrent', 'Torrent · qBittorrent'],
+    ['torrent', 'torrent', 'Torrent · built-in engine'],
     ['download', 'native_http', 'Direct · built-in engine'],
     ['download', 'aria2', 'Direct · aria2'],
     ['download', '', 'Direct'],

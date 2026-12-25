@@ -11,9 +11,9 @@ const nonEmptyLines = (text: string) =>
 
 /**
  * @param categoriesVersion changes when the categories have to be read again
- * @param directEngine the chosen engine for plain links; it decides which options they support
+ * @param engines the chosen engines; they decide which options the links support
  */
-export function useDownloadComposer(categoriesVersion?: number, directEngine?: string) {
+export function useDownloadComposer(categoriesVersion?: number, engines?: string) {
   const [inputText, setInputText] = useState('');
   const [isBatchMode, setIsBatchMode] = useState(false);
   const [showBasicOptions, setShowBasicOptions] = useState(false);
@@ -102,7 +102,7 @@ export function useDownloadComposer(categoriesVersion?: number, directEngine?: s
       current = false;
       clearTimeout(timer);
     };
-  }, [sourcesKey, directEngine]);
+  }, [sourcesKey, engines]);
 
   return {
     inputText,

@@ -80,6 +80,12 @@ export interface NetworkSettings {
      * or aria2 with DIRECT_ENGINE=aria2), "aria2", or "native_http" (built-in engine).
      */
     "directEngine"?: string;
+
+    /**
+     * TorrentEngine selects the engine for new torrents: "" (automatic: the built-in engine, or qBittorrent for people
+     * who already use it with GoDownloader), "torrent" (built-in) or "qbittorrent". Existing Jobs keep their engine.
+     */
+    "torrentEngine"?: string;
 }
 
 export enum ProxyMode {

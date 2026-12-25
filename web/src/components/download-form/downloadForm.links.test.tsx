@@ -395,6 +395,23 @@ describe('only what the user chose is sent', () => {
     add();
     await waitFor(() => expect(onUploadTorrent).toHaveBeenCalledTimes(1));
   });
+
+  it('sends the chosen proxy with a torrent file for the built-in engine', async () => {
+    const onUploadTorrent = vi.fn().mockResolvedValue(undefined);
+    const { container } = renderForm({ onUploadTorrent, settings: { torrentEngineAutomatic: 'torrent' } });
+    fireEvent.change(await openAdvanced(), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('User-Agent string'), { target: { value: 'x' } });
+    const add = () =>
+      fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['d'], 'x.torrent')] } });
+    add();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Enter the host and the port of the proxy');
+    expect(onUploadTorrent).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Proxy host'), { target: { value: 'proxy.lan' } });
+    fireEvent.change(screen.getByLabelText('Proxy port'), { target: { value: '1080' } });
+    add();
+    await waitFor(() => expect(onUploadTorrent).toHaveBeenCalledTimes(1));
+    expect(onUploadTorrent.mock.calls[0][4]).toEqual({ proxy: { mode: 'custom', protocol: 'http', host: 'proxy.lan', port: 1080 } });
+  });
 });
 
 describe('folder and torrent file dialogs', () => {

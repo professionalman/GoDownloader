@@ -87,7 +87,7 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 	}
 
 	// 2b. Torrent jobs in ANALYZING: resume metadata acquisition and reconciliation across backend restarts
-	if (j.Type == TypeTorrent || j.Engine == "qbittorrent") && j.Status == StatusAnalyzing {
+	if isTorrentJob(j) && j.Status == StatusAnalyzing {
 		torrentFilePath := ""
 		if m.torrentRepo != nil {
 			rec, err := m.torrentRepo.GetTorrentJob(ctx, j.ID)
@@ -210,7 +210,7 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 	}
 
 	// 4. Torrent jobs in AWAITING_SELECTION: keep state as-is
-	if (j.Type == TypeTorrent || j.Engine == "qbittorrent") && j.Status == StatusAwaitingSelection {
+	if isTorrentJob(j) && j.Status == StatusAwaitingSelection {
 		if j.EngineID == "" {
 			j.Status = StatusFailed
 			j.Error = "Torrent metadata was lost during restart. Retry the job."
@@ -228,7 +228,7 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		eng, ok := m.engines.Get(j.Engine)
 		if !ok {
 			j.Status = StatusFailed
-			j.Error = "qBittorrent engine not available."
+			j.Error = engineSentenceName(j.Engine) + " is not available."
 			j.UpdatedAt = time.Now()
 			if updateErr := m.repo.Update(ctx, j); updateErr != nil {
 				log.Printf("recovery error: failed to persist failed status for awaiting_selection job %s: %v", j.ID, updateErr)
@@ -243,7 +243,7 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		_, err := eng.Status(ctx, j)
 		if err != nil {
 			j.Status = StatusFailed
-			j.Error = "Torrent was removed from qBittorrent during restart. Retry the job."
+			j.Error = fmt.Sprintf("Torrent was removed from %s during restart. Retry the job.", engineDisplayName(j.Engine))
 			j.UpdatedAt = time.Now()
 			if updateErr := m.repo.Update(ctx, j); updateErr != nil {
 				log.Printf("recovery error: failed to persist failed status for awaiting_selection job %s: %v", j.ID, updateErr)
@@ -324,6 +324,9 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		if prepErr := m.prepareNetworkDispatch(ctx, j, eng); prepErr != nil {
 			log.Printf("recovery: network policy for job %s not prepared: %v", j.ID, prepErr)
 		}
+	}
+	if !m.continueTorrentAfterRestart(ctx, j, eng, summary) {
+		return
 	}
 	status, err := eng.Status(ctx, j)
 	if err != nil {

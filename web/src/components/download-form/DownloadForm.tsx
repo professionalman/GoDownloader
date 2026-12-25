@@ -10,7 +10,7 @@ import type {
   SeedingPolicy,
 } from '../../types';
 import type { SettingsSection } from '../../settingsSections';
-import { errorText, hideCredentials } from '../../downloadUi';
+import { errorText, hideCredentials, usesBuiltInTorrents } from '../../downloadUi';
 import { failureAction } from '../../failureActions';
 import { resolveCapabilities } from '../../api';
 import { FolderFileSelector } from '../FolderFileSelector';
@@ -109,7 +109,11 @@ export function DownloadForm({
   browserFolder,
   onBrowserFolderDone,
 }: DownloadFormProps) {
-  const composer = useDownloadComposer(categoriesVersion, settings?.network?.directEngine);
+  const composer = useDownloadComposer(
+    categoriesVersion,
+    `${settings?.network?.directEngine} ${settings?.network?.torrentEngine}`,
+  );
+  const builtInTorrents = usesBuiltInTorrents(settings);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [partialResult, setPartialResult] = useState<PartialResult | null>(null);
@@ -132,14 +136,19 @@ export function DownloadForm({
     downloadLimitMiB: composer.downloadLimitMiB,
     uploadLimitMiB: composer.uploadLimitMiB,
   };
-  const networkInputs: NetworkPolicyInputs = {
-    ...limits,
+  const proxy: NetworkPolicyInputs = {
     proxyMode: composer.proxyMode,
     proxyProtocol: composer.proxyProtocol,
     proxyHost: composer.proxyHost,
     proxyPort: composer.proxyPort,
     proxyUsername: composer.proxyUsername,
     proxyPassword: composer.proxyPassword,
+  };
+  // What a torrent can use. qBittorrent has its own proxy setting.
+  const torrentInputs = builtInTorrents ? { ...limits, ...proxy } : limits;
+  const networkInputs: NetworkPolicyInputs = {
+    ...limits,
+    ...proxy,
     userAgent: composer.userAgent,
     headersRaw: composer.headersRaw,
     maxAttempts: composer.maxAttempts,
@@ -160,7 +169,9 @@ export function DownloadForm({
   const blockedReason =
     blockedStart &&
     (wrongDestination ??
-      (blockedStart === 'links' ? networkProblem(networkInputs, composer.capabilities, composer.sources.length) : null));
+      (blockedStart === 'links'
+        ? networkProblem(networkInputs, composer.capabilities, composer.sources.length)
+        : networkProblem(torrentInputs, null, 1)));
   const unusable = unusableOptions(networkInputs, composer.capabilities);
 
   const startAttempt = () => {
@@ -295,7 +306,12 @@ export function DownloadForm({
       blockForDestination('torrent');
       return;
     }
-    if (composer.proxyMode === 'custom' || composer.proxyMode === 'system') {
+    if (networkProblem(torrentInputs, null, 1)) {
+      composer.setShowAdvancedOptions(true);
+      setBlockedStart('torrent');
+      return;
+    }
+    if (!builtInTorrents && (composer.proxyMode === 'custom' || composer.proxyMode === 'system')) {
       composer.setProxyMode('');
       setProblem({
         text: 'Torrents use the proxy that is set in qBittorrent, not the one chosen here. The proxy choice was cleared. Add the file again to start it.',
@@ -316,7 +332,7 @@ export function DownloadForm({
         composer.priority,
         categoryId,
         destinationDir,
-        buildNetworkPolicy(limits), // qBittorrent has its own settings for everything else
+        buildNetworkPolicy(torrentInputs),
         undefined,
         parseTrackers(composer.trackersRaw),
       );

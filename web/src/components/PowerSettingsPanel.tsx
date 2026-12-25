@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { AppSettings, DirectEngine, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TrackerSource, UpdateSettingsPayload } from '../types';
+import type { AppSettings, DirectEngine, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TorrentEngine, TrackerSource, UpdateSettingsPayload } from '../types';
 import { createTrackerSource, deleteTrackerSource, getTrackerSources, refreshAllTrackerSources, refreshTrackerSource, updateTrackerSource } from '../api';
 import { DEFAULT_CONNECTIONS } from './download-form/downloadPolicy';
 
@@ -16,6 +16,8 @@ interface Props {
 const SAVED_TOGETHER = ['all', 'network', 'direct', 'torrents'] as const;
 
 const MIB = 1 << 20;
+const DEFAULT_QBIT_URL = 'http://127.0.0.1:8081';
+const DEFAULT_QBIT_USERNAME = 'admin';
 
 interface LimitFieldProps {
   label: string;
@@ -117,6 +119,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   const [connections, setConnections] = useState(network?.directConnections.maxConnectionsPerServer ?? DEFAULT_CONNECTIONS.maxConnectionsPerServer);
   const [minSplitMiB, setMinSplitMiB] = useState((network?.directConnections.minSplitSizeBytes ?? DEFAULT_CONNECTIONS.minSplitMiB << 20) / (1 << 20));
   const [directEngine, setDirectEngine] = useState<DirectEngine>((network?.directEngine ?? '') as DirectEngine);
+  const [torrentEngine, setTorrentEngine] = useState<TorrentEngine>(network?.torrentEngine ?? '');
   const [torrentDownload, setTorrentDownload] = useState(torrent?.downloadLimitBytesPerSecond ?? 0);
   const [torrentUpload, setTorrentUpload] = useState(torrent?.uploadLimitBytesPerSecond ?? 0);
   const [seedingMode, setSeedingMode] = useState<SeedingMode>(torrent?.seedingPolicy.mode ?? 'none');
@@ -124,8 +127,8 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   const [seedHours, setSeedHours] = useState((torrent?.seedingPolicy.timeLimitSeconds ?? 86400) / 3600);
   const [autoTrackers, setAutoTrackers] = useState(torrent?.applyTrackerSubscriptionsToNewTorrents ?? false);
   const qbit = settings?.qbittorrent;
-  const [qbitURL, setQBitURL] = useState(qbit?.url ?? 'http://127.0.0.1:8081');
-  const [qbitUsername, setQBitUsername] = useState(qbit?.username ?? 'admin');
+  const [qbitURL, setQBitURL] = useState(qbit?.url ?? DEFAULT_QBIT_URL);
+  const [qbitUsername, setQBitUsername] = useState(qbit?.username ?? DEFAULT_QBIT_USERNAME);
   const [qbitPassword, setQBitPassword] = useState('');
   const [clearQBitPassword, setClearQBitPassword] = useState(false);
   const [sources, setSources] = useState<TrackerSource[]>([]);
@@ -140,7 +143,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   // Unsaved-change tracking for the fields saved together. Secrets contribute only "was something entered".
   const snapshot = JSON.stringify([
     globalLimit, proxyMode, proxyProtocol, proxyHost, proxyPort, proxyUsername, proxyPassword !== '', clearPassword,
-    userAgent, headerLines, maxAttempts, retryWait, connectTimeout, requestTimeout, split, connections, minSplitMiB, directEngine,
+    userAgent, headerLines, maxAttempts, retryWait, connectTimeout, requestTimeout, split, connections, minSplitMiB, directEngine, torrentEngine,
     torrentDownload, torrentUpload, seedingMode, seedRatio, seedHours, autoTrackers,
     qbitURL, qbitUsername, qbitPassword !== '', clearQBitPassword,
   ]);
@@ -182,7 +185,15 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
     if (savedQBitUsername !== undefined) setQBitUsername(savedQBitUsername);
   }, [savedQBitUsername]);
 
+  const automaticTorrentEngine = settings?.torrentEngineAutomatic || 'qbittorrent';
+  const builtInTorrents = (torrentEngine || automaticTorrentEngine) === 'torrent';
+  // Someone who used qBittorrent before can still have torrents there.
+  const showQBit = !builtInTorrents || automaticTorrentEngine === 'qbittorrent';
+
   const savePower = async () => {
+    // Only when changed: a stored connection means that the user works with qBittorrent.
+    const qbitChanged = qbitURL !== (qbit?.url ?? DEFAULT_QBIT_URL) || qbitUsername !== (qbit?.username ?? DEFAULT_QBIT_USERNAME)
+      || qbitPassword !== '' || clearQBitPassword;
     const seedingPolicy: SeedingPolicy = { mode: seedingMode };
     if (seedingMode === 'ratio' || seedingMode === 'ratio_or_duration') seedingPolicy.ratioLimit = seedRatio;
     if (seedingMode === 'duration' || seedingMode === 'ratio_or_duration') seedingPolicy.timeLimitSeconds = Math.round(seedHours * 3600);
@@ -207,6 +218,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
         timeoutPolicy: { connectTimeoutSeconds: connectTimeout, requestTimeoutSeconds: requestTimeout },
         directConnections: { split, maxConnectionsPerServer: connections, minSplitSizeBytes: Math.round(minSplitMiB * (1 << 20)) },
         directEngine,
+        torrentEngine,
       },
       torrent: {
         downloadLimitBytesPerSecond: torrentDownload,
@@ -215,18 +227,20 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
         applyTrackerSubscriptionsToNewTorrents: autoTrackers,
         manageQBitGlobalNetworkSettings: false,
       },
-      qbittorrent: {
-        url: qbitURL,
-        username: qbitUsername,
-        password: qbitPassword || undefined,
-        clearPassword: clearQBitPassword,
-      },
+      ...(qbitChanged && {
+        qbittorrent: {
+          url: qbitURL,
+          username: qbitUsername,
+          password: qbitPassword || undefined,
+          clearPassword: clearQBitPassword,
+        },
+      }),
     });
     setProxyPassword('');
     setClearPassword(false);
     setQBitPassword('');
     setClearQBitPassword(false);
-    setStatus('Settings saved. Restart GoDownloader to apply qBittorrent connection changes.');
+    setStatus(qbitChanged ? 'Settings saved. Restart GoDownloader to apply qBittorrent connection changes.' : 'Settings saved.');
   };
 
   const handleSave = async () => {
@@ -301,13 +315,20 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'torrents'}>
         <h4>Torrents</h4>
         <div className="power-grid">
+          <label>Torrent engine
+            <select aria-label="Torrent engine" value={torrentEngine} onChange={(e) => setTorrentEngine(e.target.value as TorrentEngine)}>
+              <option value="">Automatic (now: {automaticTorrentEngine === 'torrent' ? 'built-in' : 'qBittorrent'})</option>
+              <option value="torrent">Built-in</option>
+              <option value="qbittorrent">qBittorrent (needs a running qBittorrent)</option>
+            </select>
+          </label>
           <LimitField label="Download limit" bytesPerSecond={torrentDownload} onChange={setTorrentDownload} />
           <LimitField label="Upload limit" bytesPerSecond={torrentUpload} onChange={setTorrentUpload} />
           <label>Default seeding policy<select value={seedingMode} onChange={(e) => setSeedingMode(e.target.value as SeedingMode)}><option value="none">None</option><option value="unlimited">Unlimited</option><option value="ratio">Ratio</option><option value="duration">Duration</option><option value="ratio_or_duration">Ratio or duration</option></select></label>
           {(seedingMode === 'ratio' || seedingMode === 'ratio_or_duration') && <label>Ratio target<input type="number" min="0.01" max="1000" value={seedRatio} onChange={(e) => setSeedRatio(Number(e.target.value))} /></label>}
           {(seedingMode === 'duration' || seedingMode === 'ratio_or_duration') && <label>Active hours<input type="number" min="0.01" value={seedHours} onChange={(e) => setSeedHours(Number(e.target.value))} /></label>}
           <label><input type="checkbox" checked={autoTrackers} onChange={(e) => setAutoTrackers(e.target.checked)} /> Apply subscriptions to new public torrents</label>
-          <div style={{ gridColumn: '1 / -1' }}>
+          {showQBit && <div style={{ gridColumn: '1 / -1' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <input type="checkbox" checked={false} disabled={true} />
               Manage dedicated qB global network settings
@@ -315,9 +336,16 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
             <span className="setting-hint" style={{ display: 'block', marginTop: '4px' }}>
               Global qBittorrent network settings are unavailable while using a shared, user-managed qBittorrent instance.
             </span>
-          </div>
+          </div>}
         </div>
+        <span className="setting-hint" style={{ display: 'block', marginTop: '4px' }} data-testid="torrent-engine-hint">
+          {builtInTorrents
+            ? "New torrents use GoDownloader's built-in engine, so nothing has to be installed. It uses the proxy of the Network settings, not a proxy or VPN that is set in qBittorrent. Existing torrents keep their engine."
+            : 'New torrents are added to qBittorrent, which uses its own proxy and connection settings. Existing torrents keep their engine.'}
+          {torrentEngine === '' && !builtInTorrents && ' Automatic means qBittorrent for you because you already use it with GoDownloader.'}
+        </span>
 
+        {showQBit && <>
         <h5 style={{ marginTop: '16px', marginBottom: '8px' }}>qBittorrent Connection</h5>
         <div className="power-grid">
           <label>
@@ -371,6 +399,8 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
             </label>
           )}
         </div>
+        {builtInTorrents && <span className="setting-hint">Only torrents that were added with qBittorrent use this connection.</span>}
+        </>}
       </section>
       </fieldset>
       {/* One save bar for the Network, Direct Downloads and Torrents tabs: all three are persisted by one request. */}

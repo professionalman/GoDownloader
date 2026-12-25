@@ -394,6 +394,22 @@ func (m *Manager) resolveAria2(ctx context.Context) (*ToolInfo, error) {
 	return info, nil
 }
 
+// SkipQBittorrent records that qBittorrent is not needed, so that its absence is not reported as a problem.
+func (m *Manager) SkipQBittorrent() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.tools[ToolQBittorrent] = &ToolInfo{
+		Name:               ToolQBittorrent,
+		PlatformArch:       fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
+		OwnershipMode:      OwnershipExternalUser,
+		VerificationStatus: VerificationStatusUnverified,
+		Status:             StatusNotNeeded,
+		Provenance:         ProvenanceExternalAPI,
+		Diagnostic:         "qBittorrent is not needed: torrents use the built-in torrent engine.",
+		ProbedAt:           time.Now().UTC(),
+	}
+}
+
 // resolveQBittorrent resolves qBittorrent external service status via health probe.
 func (m *Manager) resolveQBittorrent(ctx context.Context) (*ToolInfo, error) {
 	m.mu.RLock()
