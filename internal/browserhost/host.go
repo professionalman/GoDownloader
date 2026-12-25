@@ -14,7 +14,7 @@ const HostTimeout = 25 * time.Second
 
 var (
 	errNotRunning = errors.New("GoDownloader is not running")
-	errNotTrusted = errors.New("the pipe belongs to another user")
+	errNotTrusted = errors.New("the pipe does not belong to GoDownloader")
 )
 
 // IsHostCall reports whether a browser started the program: it passes the origin of the extension as first argument.
@@ -57,7 +57,7 @@ func (h Host) answer(ctx context.Context, args []string, in io.Reader) Response 
 	}
 	switch {
 	case errors.Is(err, errNotTrusted):
-		return failure("Another user of this PC blocks the connection to GoDownloader. Restart the PC, then try again.")
+		return failure("Another program or user of this PC blocks the connection to GoDownloader. Restart the PC, then try again.")
 	case err != nil:
 		return failure("GoDownloader does not answer. Open GoDownloader, look whether the download is there, and try again if not.")
 	}

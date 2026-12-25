@@ -6,12 +6,14 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -215,6 +217,37 @@ func TestPipe_OnlyForThisUser(t *testing.T) {
 	}
 	if pipeName(user, dataRoot) == pipeName(other, dataRoot) || pipeName(user, dataRoot) == pipeName(user, dataRoot+"2") {
 		t.Fatal("the name does not depend on user and data folder")
+	}
+}
+
+// A program with low integrity runs as the same user and could take the name before GoDownloader starts. Windows labels
+// what it creates; here the label is set by hand.
+func TestPipe_NotFromALowIntegrityProgram(t *testing.T) {
+	user, err := currentUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for label, want := range map[string]error{"": nil, "S:(ML;;NW;;;ME)": nil, "S:(ML;;NW;;;LW)": errNotTrusted} {
+		dataRoot := t.TempDir()
+		descriptor, err := windows.SecurityDescriptorFromString(fmt.Sprintf("O:%[1]sD:P(A;;GA;;;%[1]s)%[2]s", user, label))
+		if err != nil {
+			t.Fatal(err)
+		}
+		security := &windows.SecurityAttributes{SecurityDescriptor: descriptor}
+		security.Length = uint32(unsafe.Sizeof(*security))
+		name, _ := windows.UTF16PtrFromString(pipeName(user, dataRoot))
+		pipe, err := windows.CreateNamedPipe(name, windows.PIPE_ACCESS_DUPLEX, windows.PIPE_TYPE_BYTE, 1, 512, 512, 0, security)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := dial(t.Context(), dataRoot)
+		if conn != nil {
+			conn.Close()
+		}
+		windows.CloseHandle(pipe)
+		if !errors.Is(err, want) {
+			t.Errorf("label %q: %v, want %v", label, err, want)
+		}
 	}
 }
 

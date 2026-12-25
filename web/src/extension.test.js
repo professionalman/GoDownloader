@@ -11,6 +11,10 @@ describe('browser extension: what a click sends', () => {
     expect(requestFor({ menuItemId: 'link', linkUrl: 'magnet:?xt=urn:btih:abc', pageUrl: 'file:///C:/private.html' })).toEqual({
       request: { v: 1, type: 'add', kind: 'link', url: 'magnet:?xt=urn:btih:abc' },
     });
+    // In a frame, such as an embedded player, the browser would name the page of the frame.
+    for (const [frameUrl, referrer] of [['https://player.example/1', 'https://player.example/1'], ['about:srcdoc', 'https://example.com/list?id=1']]) {
+      expect(requestFor({ menuItemId: 'video', srcUrl: 'https://example.com/a.mp4', pageUrl: page, frameUrl }).request).toMatchObject({ referrer });
+    }
     // A picture inside a link: each menu entry sends its own address.
     expect(requestFor({ menuItemId: 'image', srcUrl: 'https://example.com/a.png', linkUrl: 'https://example.com/b', pageUrl: page }).request)
       .toMatchObject({ kind: 'media', url: 'https://example.com/a.png' });
@@ -97,5 +101,21 @@ describe('browser extension: the service worker', () => {
     expect(action.setTitle).toHaveBeenLastCalledWith({ title });
     expect(action.setBadgeText).toHaveBeenLastCalledWith({ text: '!' });
     expect(action.openPopup).toHaveBeenCalledOnce();
+  });
+
+  it('keeps a problem that follows a success', async () => {
+    vi.useFakeTimers();
+    try {
+      const send = vi.fn().mockResolvedValueOnce({ ok: true }).mockResolvedValueOnce({ ok: false, error: 'No.' });
+      const { listeners, action } = await start(send);
+      const click = { menuItemId: 'link', linkUrl: 'https://example.com/a.zip', pageUrl: page };
+      await listeners.click(click);
+      await listeners.click(click);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(action.setBadgeText).toHaveBeenLastCalledWith({ text: '!' });
+      expect(action.setTitle).toHaveBeenLastCalledWith({ title: 'No.' });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

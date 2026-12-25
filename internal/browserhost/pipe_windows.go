@@ -258,10 +258,15 @@ func dial(ctx context.Context, dataRoot string) (*os.File, error) {
 	return os.NewFile(uintptr(pipe), name), nil
 }
 
-// checkOwner makes sure that the pipe was created by this user. Another user could take the name before GoDownloader
-// starts, but cannot make this user the owner.
+// mediumIntegrity is the level of ordinary programs (SECURITY_MANDATORY_MEDIUM_RID).
+const mediumIntegrity = 0x2000
+
+// checkOwner makes sure that the pipe was created by an ordinary program of this user. Others could take the name before
+// GoDownloader starts, but another user cannot make this user the owner, and a program with fewer rights (low integrity)
+// cannot remove the label that Windows puts on what it creates.
 func checkOwner(pipe windows.Handle, user *windows.SID) error {
-	descriptor, err := windows.GetSecurityInfo(pipe, windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	descriptor, err := windows.GetSecurityInfo(pipe, windows.SE_KERNEL_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.LABEL_SECURITY_INFORMATION)
 	if err != nil {
 		return err
 	}
@@ -271,6 +276,23 @@ func checkOwner(pipe windows.Handle, user *windows.SID) error {
 	}
 	if !owner.Equals(user) {
 		return errNotTrusted
+	}
+	labels, _, err := descriptor.SACL()
+	if errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) || err == nil && labels == nil {
+		return nil // no label means medium
+	}
+	if err != nil {
+		return err
+	}
+	for i := range uint32(labels.AceCount) {
+		var ace *windows.ACCESS_ALLOWED_ACE // a label has the same layout
+		if err := windows.GetAce(labels, i, &ace); err != nil {
+			return err
+		}
+		level := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if n := level.SubAuthorityCount(); n == 0 || level.SubAuthority(uint32(n)-1) < mediumIntegrity {
+			return errNotTrusted
+		}
 	}
 	return nil
 }

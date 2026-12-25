@@ -49,7 +49,8 @@ export function requestFor(info) {
     return { error: 'GoDownloader can download only web addresses (http and https) and magnet links.' };
   }
   const request = { v: 1, type: 'add', kind, url };
-  const referrer = kind === 'page' ? undefined : pageAddress(info.pageUrl);
+  // Like the browser: inside a frame, the page is the one in the frame.
+  const referrer = kind === 'page' ? undefined : pageAddress(info.frameUrl) ?? pageAddress(info.pageUrl);
   if (referrer) request.referrer = referrer;
   return { request };
 }

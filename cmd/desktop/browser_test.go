@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,8 @@ import (
 
 	"downloader/internal/browserhost"
 	"downloader/internal/job"
+	"downloader/internal/networkpolicy"
+	"downloader/internal/settings"
 	"downloader/internal/updater"
 )
 
@@ -80,6 +83,26 @@ func TestBrowser_DownloadsLikeAnEnteredLink(t *testing.T) {
 	}
 }
 
+// A download with headers of its own does not follow the settings any more, so a corrected sign-in would not reach it.
+func TestBrowser_KeepsFollowingTheHeadersOfTheSettings(t *testing.T) {
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	var change settings.UpdateSettingsRequest
+	if err := json.Unmarshal([]byte(`{"network":{"httpHeaders":[{"name":"X-Token","value":"old"}]}}`), &change); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.app.Settings().UpdatePowerSettings(t.Context(), &change); err != nil {
+		t.Fatal(err)
+	}
+	j, err := service.addFromBrowser(addRequest(browserhost.KindLink, "http://127.0.0.1:1/a.bin", "http://127.0.0.1:1/"), string(job.EngineFamilyNativeHTTP))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !j.NetworkPolicy.Inherits(networkpolicy.PartHTTPHeaders) {
+		t.Fatalf("own headers: %+v", j.NetworkPolicy.HTTPHeaders)
+	}
+}
+
 func TestBrowser_Refusals(t *testing.T) {
 	root := t.TempDir()
 	service := NewDesktopService(startCoreForTest(t, root).App(), root)
@@ -102,7 +125,7 @@ func TestReferrerFor(t *testing.T) {
 		{"https://example.com/list?id=1", "https://files.example.com/a.zip", "https://example.com/"},
 		{"http://example.com/list", "https://example.com/a.zip", "http://example.com/"},
 		{"https://example.com/list", "http://example.com/a.zip", ""},
-		{"https://example.com/list", "https://me:secret@example.com/a.zip", ""},
+		{"https://example.com/list", "https://me:secret@example.com/a.zip", "https://example.com/list"},
 		{"https://example.com/list", "magnet:?xt=urn:btih:abc", ""},
 		{"", "https://example.com/a.zip", ""},
 	} {

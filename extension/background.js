@@ -18,10 +18,13 @@ api.contextMenus.onClicked.addListener(async (info) => {
     return showProblem(connectionProblem(reason?.message));
   }
   await show('✓', '#16a34a', TITLE);
-  setTimeout(() => void show('', '#16a34a', TITLE), 4000);
+  reset = setTimeout(() => void show('', '#16a34a', TITLE), 4000);
 });
 
+let reset;
+
 async function show(badge, color, title) {
+  clearTimeout(reset); // it belongs to an earlier click
   await api.action.setBadgeBackgroundColor({ color });
   await api.action.setBadgeText({ text: badge });
   await api.action.setTitle({ title });

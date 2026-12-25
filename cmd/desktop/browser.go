@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -82,10 +81,12 @@ func (s *DesktopService) answerBrowser(req browserhost.Request) browserhost.Resp
 // addFromBrowser creates a download like a link entered in the window with all options left as they are.
 func (s *DesktopService) addFromBrowser(req browserhost.Request, engine string) (*job.Job, error) {
 	ctx, manager := context.Background(), s.app.Manager()
-	// Only the built-in engine keeps a header away from other servers after a redirect.
+	// Only the built-in engine keeps a header away from other servers after a redirect. Headers from the settings are
+	// more important than this one: a download with a header of its own would no longer follow changes of them, so a
+	// corrected sign-in would not reach it.
 	if referrer := referrerFor(req.Referrer, req.URL); referrer != "" && engine == string(job.EngineFamilyNativeHTTP) {
-		if st, err := s.app.Settings().GetSettings(ctx); err == nil && !hasReferer(st.Network.HTTPHeaders) {
-			headers := append(slices.Clone(st.Network.HTTPHeaders), networkpolicy.HTTPHeader{Name: "Referer", Value: referrer, Sensitive: true})
+		if st, err := s.app.Settings().GetSettings(ctx); err == nil && len(st.Network.HTTPHeaders) == 0 {
+			headers := []networkpolicy.HTTPHeader{{Name: "Referer", Value: referrer, Sensitive: true}}
 			j, err := manager.CreateWithOptions(ctx, req.URL, job.CreateOptions{NetworkPolicy: &networkpolicy.JobNetworkPolicyOverride{HTTPHeaders: &headers}})
 			if err == nil {
 				return j, nil
@@ -94,10 +95,6 @@ func (s *DesktopService) addFromBrowser(req browserhost.Request, engine string) 
 		}
 	}
 	return manager.CreateWithOptions(ctx, req.URL, job.CreateOptions{})
-}
-
-func hasReferer(headers []networkpolicy.HTTPHeader) bool {
-	return slices.ContainsFunc(headers, func(h networkpolicy.HTTPHeader) bool { return strings.EqualFold(h.Name, "Referer") })
 }
 
 // referrerFor returns what a browser tells the server of target about the page: the whole address on the same server,
@@ -111,9 +108,6 @@ func referrerFor(page, target string) string {
 	to, err := url.Parse(target)
 	if err != nil || (from.Scheme == "https" && to.Scheme != "https") {
 		return ""
-	}
-	if to.User != nil {
-		return "" // with own headers, a sign-in header from the settings would replace the password of the link
 	}
 	if from.Scheme == to.Scheme && strings.EqualFold(from.Host, to.Host) {
 		return page

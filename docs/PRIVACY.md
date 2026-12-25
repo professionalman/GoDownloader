@@ -33,7 +33,8 @@ or click its icon.
 
 - **Menu entry:** it passes on the address you clicked and the address of the page you were on, only to GoDownloader on this
   PC. GoDownloader then asks the server of the file for it, like a browser: a server gets the full address of the page only
-  if the page is its own, and otherwise only the name of the site.
+  if the page is its own, and otherwise only the name of the site. This is the usual rule of browsers. If a page asks browsers
+  for a stricter one, the extension cannot see that.
 - **Icon:** it asks GoDownloader for its version.
 - It cannot read pages, cookies, passwords or your history, and it sends nothing over the internet.
 
