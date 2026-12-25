@@ -203,8 +203,13 @@ func TestPipe_OnlyForThisUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := descriptor.String(); strings.Count(text, "(") != 1 || !strings.Contains(text, "O:"+user.String()+"D:P(A;;") || !strings.HasSuffix(text, ";;;"+user.String()+")") {
-		t.Fatalf("access rights %s, user %s", text, user)
+	// Only this user, with all rights. Compared as Windows writes it, which has short names for some users.
+	want, err := windows.SecurityDescriptorFromString(fmt.Sprintf("O:%[1]sD:P(A;;FA;;;%[1]s)", user))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if descriptor.String() != want.String() {
+		t.Fatalf("access rights %s, want %s", descriptor, want)
 	}
 
 	// Another user who took the name first would be the owner.

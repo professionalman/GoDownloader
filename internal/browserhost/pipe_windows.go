@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -289,8 +290,10 @@ func checkOwner(pipe windows.Handle, user *windows.SID) error {
 		if err := windows.GetAce(labels, i, &ace); err != nil {
 			return err
 		}
-		level := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
-		if n := level.SubAuthorityCount(); n == 0 || level.SubAuthority(uint32(n)-1) < mediumIntegrity {
+		// Read from its text, S-1-16-<level>: SubAuthority turns an address inside Go memory into a pointer, which the race
+		// detector's pointer check refuses.
+		text, ok := strings.CutPrefix((*windows.SID)(unsafe.Pointer(&ace.SidStart)).String(), "S-1-16-")
+		if level, err := strconv.ParseUint(text, 10, 32); !ok || err != nil || level < mediumIntegrity {
 			return errNotTrusted
 		}
 	}

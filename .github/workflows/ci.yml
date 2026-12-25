@@ -242,10 +242,6 @@ jobs:
         working-directory: web
         run: npm ci
 
-      # This test skips in the other jobs, because it reads web/node_modules.
-      - name: Check the licence notices
-        run: go test -count=1 ./internal/notices
-
       - name: Install the Wails CLI in the version of go.mod
         run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
 
@@ -268,6 +264,11 @@ jobs:
       # The build manifest refuses a program with paths of the build machine, a console program and an old installer.
       - name: Build the program and its installer
         run: wails3 task windows:package
+
+      # This test skips in the other jobs, because it reads web/node_modules. The component list also needs the
+      # built web/dist.
+      - name: Check the licence notices
+        run: go test -count=1 ./internal/notices
 
       - name: Require a build that could be released
         shell: pwsh
