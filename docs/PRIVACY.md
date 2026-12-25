@@ -31,13 +31,17 @@ GoDownloader.
 Everything is in `%APPDATA%\GoDownloader`, in your Windows profile. In some companies this folder is copied to a server when
 you sign out of Windows (a "roaming" profile).
 
-- **The list of downloads with their links**, and your settings, in `downloader.db`. The links are not encrypted, so a link
-  that contains a password or an access code can be read there.
+- **The list of downloads with their links**, and your settings, in `downloader.db`. The links are not encrypted, so an access
+  code in a link can be read there. A user name and password in a link are taken out and stored encrypted, except in downloads
+  with aria2 and in those that were added with version 0.9.2 or older.
 - **Passwords, secret headers and imported cookies**, encrypted. The key is in the Windows Credential Manager.
 - **Log files** in the folder `logs`, about 15 MB at most. They contain server names, file names and error messages. Known
   passwords, the part of a link after the `?`, magnet links and the path of your Windows profile are removed before writing.
   A log can still say something about what you downloaded. It stays on your PC.
-- **Unfinished downloads**, and the installers of updates.
+- **Unfinished downloads**, and the installers of updates. When a file will be saved to another drive, its unfinished part can
+  also be there, in a hidden folder `.godownloader` next to your downloads.
+
+Finished files get the Windows mark "from the internet" with the name of the server they came from (not the whole link).
 
 WebView2, which draws the window, keeps its own files in `%APPDATA%\GoDownloader.exe`.
 

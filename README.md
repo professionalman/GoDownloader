@@ -35,7 +35,7 @@ If setup says that the Microsoft Edge WebView2 Runtime is missing, install it fr
 | **Videos and music** from web pages | yt-dlp, and for many videos also FFmpeg and Deno. Install them with a click in **Settings → Dependencies** |
 | **Torrents**: magnet links and `.torrent` files | [qBittorrent](https://www.qbittorrent.org/) 5.0 or newer, a separate program that must be running |
 
-Paste a link and GoDownloader chooses the right way by itself. You can paste up to 100 links at once.
+Paste a link and GoDownloader chooses the right way by itself. You can also paste many links at once, one per line.
 
 **Files.** GoDownloader uses up to 4 connections to a server, which is faster where a server limits each one. After a lost
 connection, a restart of the PC or a pause it continues where it stopped, when the server supports that. When a sign-in page
@@ -54,6 +54,8 @@ that it added itself.
 
 - **Where are my files?** In `Downloads\GoDownloader`. If you used version 0.9.2 or older, your folder stays as it was. You
   can choose another folder in **Settings → Storage**, and one for each category.
+- **Windows may ask before a downloaded program starts**, and Office may open a document in Protected View. GoDownloader marks
+  finished files as coming from the internet, as browsers do.
 - **Closing the window does not stop the downloads.** GoDownloader keeps running next to the clock. To close it, right-click
   its icon there and choose **Quit GoDownloader**. You can change this in **Settings → General**, where you can also let
   GoDownloader start with Windows.
