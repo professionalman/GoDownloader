@@ -208,7 +208,10 @@ func TestEngine_Start_AuthAndSubtitles_Composition_RealChild(t *testing.T) {
 		t.Errorf("missing source URL in argv: %v", args)
 	}
 
-	// 3. Verify auth cleanup ran
+	// 3. Verify auth cleanup ran. It follows just after the outcome is known.
+	if err := eng.waitUntilEnded(j.ID); err != nil {
+		t.Fatal(err)
+	}
 	if !mockAuth.cleanupRan.Load() {
 		t.Errorf("expected auth cleanup to run after download completes")
 	}
