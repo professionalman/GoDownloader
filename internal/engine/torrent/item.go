@@ -24,7 +24,8 @@ import (
 )
 
 const (
-	checkpointInterval = 30 * time.Second // at most this much is loaded again after a crash
+	checkpointInterval = 30 * time.Second // after a crash, what came since the last checkpoint is loaded again
+	checkpointBytes    = 64 << 20         // on a fast line a checkpoint comes earlier
 	finishAttempts     = 10               // a virus scanner can hold a new file for some seconds
 )
 
@@ -76,6 +77,7 @@ type run struct {
 	seeders, leechers int
 
 	saved    time.Time // the rest is used by the loop only
+	savedAt  int64     // received at the last checkpoint
 	attempts int
 }
 
@@ -545,7 +547,11 @@ func (it *item) measure(r *run) {
 // advance finishes files, saves the progress and ends the seeding at its limit.
 func (it *item) advance(r *run) {
 	ready := r.store.complete()
-	if len(ready) > 0 || (r.store.hasChanged() && time.Since(r.saved) >= checkpointInterval) {
+	it.mu.Lock()
+	received := r.received
+	it.mu.Unlock()
+	due := time.Since(r.saved) >= checkpointInterval || received-r.savedAt >= it.e.checkpointBytes && time.Since(r.saved) >= 3*it.e.interval
+	if len(ready) > 0 || (r.store.hasChanged() && due) {
 		if err := it.checkpoint(r); err != nil {
 			it.fail(r, err)
 			return
@@ -593,7 +599,7 @@ func (it *item) checkpoint(r *run) error {
 	}
 	it.mu.Lock()
 	defer it.mu.Unlock()
-	it.rec.Pieces, r.saved = have, time.Now()
+	it.rec.Pieces, r.saved, r.savedAt = have, time.Now(), r.received
 	return it.save()
 }
 

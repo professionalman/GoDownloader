@@ -45,11 +45,12 @@ var (
 )
 
 type Engine struct {
-	dir      string
-	interval time.Duration
-	adjust   func(*lib.ClientConfig) // for tests
-	local    bool                    // see connection
-	closed   atomic.Bool
+	dir             string
+	interval        time.Duration
+	checkpointBytes int64
+	adjust          func(*lib.ClientConfig) // for tests
+	local           bool                    // see connection
+	closed          atomic.Bool
 
 	mu       sync.Mutex
 	items    map[string]*item
@@ -65,7 +66,7 @@ func New(dir string) (*Engine, error) {
 		return nil, fmt.Errorf("the folder of the torrent engine cannot be created: %w", err)
 	}
 	e := &Engine{
-		dir: dir, interval: time.Second,
+		dir: dir, interval: time.Second, checkpointBytes: checkpointBytes,
 		items: map[string]*item{}, policies: map[string]*networkpolicy.RuntimePolicy{}, claimed: map[string]string{},
 	}
 	records, err := filepath.Glob(filepath.Join(dir, "*.json"))

@@ -834,3 +834,19 @@ func TestFilesThatAreGoneOrInUse(t *testing.T) {
 		t.Errorf("left %v", left)
 	}
 }
+
+// On a fast line much more than a few megabytes would be lost in the time between two checkpoints.
+func TestFastDownloadIsSavedMoreOften(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"big.bin": 3 << 20})
+	e := newEngine(t, t.TempDir())
+	e.checkpointBytes = 200 << 10
+	j := s.addFile(t, e, "job_1", t.TempDir())
+	slow(t, e, j)
+	it, _ := e.find(j.EngineID)
+	eventually(t, "the progress is saved", func() bool {
+		it.mu.Lock()
+		defer it.mu.Unlock()
+		n := it.have(it.files[0])
+		return n >= 400<<10 && n < 3<<20 // it is saved at the end in any case
+	})
+}
