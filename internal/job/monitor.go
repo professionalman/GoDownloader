@@ -224,6 +224,34 @@ func (m *Monitor) saveInBackground(ctx context.Context, j *Job, status *EngineSt
 	}()
 }
 
+// continueSaving saves the files that were on their way to another drive when GoDownloader ended, one after the other. It
+// happens in the background because the window appears only after the start, and an update that shows no window is undone.
+func (m *Monitor) continueSaving(ctx context.Context, records map[string]*FinalizationRecord) {
+	if len(records) == 0 {
+		return
+	}
+	m.mu.Lock()
+	for id := range records {
+		m.saving[id] = true
+	}
+	m.mu.Unlock()
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		for id, rec := range records {
+			select {
+			case <-m.stopCh:
+				return
+			default:
+			}
+			m.manager.continueSaving(ctx, id, rec)
+			m.mu.Lock()
+			delete(m.saving, id)
+			m.mu.Unlock()
+		}
+	}()
+}
+
 func (m *Monitor) recordFailure(ctx context.Context, j *Job, errMsg string) {
 	m.mu.Lock()
 	m.consecutiveFailures[j.ID]++

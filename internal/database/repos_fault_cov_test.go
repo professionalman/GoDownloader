@@ -20,6 +20,8 @@ type covRepoFaultCase struct {
 	run  func(ctx context.Context, db *DB) error
 	// atomic: after any injected fault the database must be exactly as before the call.
 	atomic bool
+	// survives: a statement after the work is done, whose failure does not make the operation fail.
+	survives string
 }
 
 func covSurfaced(err error) bool {
@@ -53,6 +55,13 @@ func runRepoFaultCase(t *testing.T, c covRepoFaultCase) int {
 				t.Fatal("operation performed no driver calls")
 			}
 			return k - 1
+		}
+		if c.survives != "" && strings.Contains(q, c.survives) {
+			if err != nil {
+				t.Errorf("fault at op %d (%s) made the operation fail: %v", k, shortSQL(q), err)
+			}
+			db.conn.Close()
+			continue
 		}
 		if !covSurfaced(err) {
 			t.Errorf("fault at op %d (%s) not surfaced: err=%v", k, shortSQL(q), err)
@@ -314,10 +323,10 @@ func TestCov_RepositoryFaultInjection(t *testing.T) {
 		{name: "exec GetActiveTool", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error { return discard(exe(db).GetActiveTool(ctx, "aria2")) }},
 		{name: "exec ListToolRecords", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error { return discard(exe(db).ListToolRecords(ctx, "aria2")) }},
 		{name: "exec GetEventCursor", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error { return discard(exe(db).GetEventCursor(ctx, "jobs")) }},
-		{name: "exec AdvanceEventCursor existing", seed: covSeedJobs, atomic: true, run: func(ctx context.Context, db *DB) error {
+		{name: "exec AdvanceEventCursor existing", seed: covSeedJobs, atomic: true, survives: "PRAGMA busy_timeout = 20000", run: func(ctx context.Context, db *DB) error {
 			return discard(exe(db).AdvanceEventCursor(ctx, "jobs"))
 		}},
-		{name: "exec AdvanceEventCursor new", atomic: true, run: func(ctx context.Context, db *DB) error {
+		{name: "exec AdvanceEventCursor new", atomic: true, survives: "PRAGMA busy_timeout = 20000", run: func(ctx context.Context, db *DB) error {
 			return discard(exe(db).AdvanceEventCursor(ctx, "fresh"))
 		}},
 		// managed ledger

@@ -43,6 +43,9 @@ func (m *Manager) recover(ctx context.Context) {
 
 	for i := range jobs {
 		j := &jobs[i]
+		if m.saveLater[j.ID] != nil {
+			continue
+		}
 		if j.Type == TypeTorrent {
 			if err := m.hydrateTorrentState(ctx, j); err != nil {
 				log.Printf("recovery: failed to hydrate torrent state for job %s: %v", j.ID, err)

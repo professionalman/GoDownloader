@@ -355,8 +355,8 @@ func TestCov_FinalizeMediaArtifactBranches(t *testing.T) {
 		e.repo.updateErr = errors.New("db")
 		e.m.finalizeMediaArtifact(ctx, j, writeFile(t, filepath.Join(e.stage, "v.mp4"), "data"), 4)
 		for id := range e.exec.records {
-			if e.exec.lastPhase(id) != FinalizationPhaseFailed {
-				t.Fatal("db error must be journaled")
+			if e.exec.lastPhase(id) != FinalizationPhaseValidated {
+				t.Fatal("the record must stay open for the next attempt")
 			}
 		}
 		if !fileExists(filepath.Join(e.dest, "v.mp4")) {
@@ -554,7 +554,7 @@ func TestCov_ResumeFinalizationFromSourceFailures(t *testing.T) {
 		t.Fatal("validation error must fail")
 	}
 
-	// commitAndCleanupFinalization with unknown size uses the file size; DB error is journaled.
+	// commitAndCleanupFinalization with unknown size uses the file size; after a DB error the record stays open.
 	e, rec = mk(t, nil)
 	writeFile(t, rec.DestinationPath, "12345")
 	rec.ExpectedSize = 0
@@ -567,8 +567,8 @@ func TestCov_ResumeFinalizationFromSourceFailures(t *testing.T) {
 	e.repo.updateErr = errors.New("db")
 	s = RecoverySummary{}
 	e.m.commitAndCleanupFinalization(ctx, jj, &FinalizationRecord{ID: "r2", DestinationPath: rec.DestinationPath}, &s)
-	if e.exec.lastPhase("r2") != FinalizationPhaseFailed || len(s.Issues) != 1 {
-		t.Fatal("db error must journal failure")
+	if e.exec.lastPhase("r2") != "" || len(s.Issues) != 1 {
+		t.Fatal("the record must stay open for the next start")
 	}
 }
 

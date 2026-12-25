@@ -3,12 +3,14 @@ package database
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/mattn/go-sqlite3"
 
 	"downloader/internal/job"
 )
@@ -17,8 +19,11 @@ var _ job.IExecutionRepository = (*SQLiteExecutionRepository)(nil)
 
 // SQLiteExecutionRepository implements job.IExecutionRepository using SQLite.
 type SQLiteExecutionRepository struct {
-	db       *DB
-	cursorMu sync.Mutex
+	db *DB
+	// cursorMu guards the event numbers: the last one of each scope, and whether it could not be stored.
+	cursorMu   sync.Mutex
+	lastCursor map[string]int64
+	cursorBusy bool
 }
 
 // NewSQLiteExecutionRepository creates a new SQLite-backed execution repository.
@@ -616,46 +621,74 @@ func (r *SQLiteExecutionRepository) GetEventCursor(ctx context.Context, scope st
 	return seq, nil
 }
 
-// AdvanceEventCursor atomically increments and returns the next sequence number for a scope.
+// cursorWait is how long a new event number waits for its turn to write. Events are published while downloads are locked, so
+// they must not wait as long as other writes.
+const cursorWait = 500 * time.Millisecond
+
+// AdvanceEventCursor atomically increments and returns the next sequence number for a scope. While somebody else keeps the
+// database busy, the numbers go on in memory, and the next one that can be stored continues after them.
 func (r *SQLiteExecutionRepository) AdvanceEventCursor(ctx context.Context, scope string) (int64, error) {
 	r.cursorMu.Lock()
 	defer r.cursorMu.Unlock()
 
-	var nextSeq int64
-	for attempt := 0; attempt < 5; attempt++ {
-		err := r.db.Transaction(ctx, func(tx *sql.Tx) error {
-			now := time.Now()
-			var currentSeq int64
-			err := tx.QueryRowContext(ctx, `SELECT sequence_number FROM event_cursors WHERE scope = ?`, scope).Scan(&currentSeq)
-			if err == sql.ErrNoRows {
-				nextSeq = 1
-				_, err = tx.ExecContext(ctx, `INSERT INTO event_cursors (scope, sequence_number, updated_at) VALUES (?, ?, ?)`,
-					scope, nextSeq, now)
-				if err != nil {
-					return fmt.Errorf("insert initial cursor for scope %s: %w", scope, err)
-				}
-				return nil
-			}
-			if err != nil {
-				return fmt.Errorf("query current cursor for scope %s: %w", scope, err)
-			}
-
-			nextSeq = currentSeq + 1
-			_, err = tx.ExecContext(ctx, `UPDATE event_cursors SET sequence_number = ?, updated_at = ? WHERE scope = ?`,
-				nextSeq, now, scope)
-			if err != nil {
-				return fmt.Errorf("update cursor for scope %s: %w", scope, err)
-			}
-			return nil
-		})
-		if err == nil {
-			return nextSeq, nil
+	wait := cursorWait
+	if r.cursorBusy {
+		wait = 0 // many events in a row must not wait one after the other
+	}
+	next, err := r.storeNextCursor(ctx, scope, wait)
+	var sqliteErr sqlite3.Error
+	r.cursorBusy = errors.As(err, &sqliteErr) && (sqliteErr.Code == sqlite3.ErrBusy || sqliteErr.Code == sqlite3.ErrLocked)
+	if r.cursorBusy {
+		stored, readErr := r.GetEventCursor(ctx, scope) // reading does not need a turn
+		if readErr != nil {
+			return 0, err
 		}
-		if strings.Contains(err.Error(), "locked") || strings.Contains(err.Error(), "busy") {
-			time.Sleep(time.Duration(10*(attempt+1)) * time.Millisecond)
-			continue
-		}
+		next = max(stored, r.lastCursor[scope]) + 1
+	} else if err != nil {
 		return 0, err
 	}
-	return 0, fmt.Errorf("advance cursor for scope %s: database busy", scope)
+	if r.lastCursor == nil {
+		r.lastCursor = make(map[string]int64)
+	}
+	r.lastCursor[scope] = next
+	return next, nil
+}
+
+// storeNextCursor stores the number after the stored one and after the last one given out. The caller holds cursorMu.
+func (r *SQLiteExecutionRepository) storeNextCursor(ctx context.Context, scope string, wait time.Duration) (next int64, err error) {
+	conn, err := r.db.conn.Conn(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("advance cursor for scope %s: %w", scope, err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(ctx, fmt.Sprintf(`PRAGMA busy_timeout = %d`, wait.Milliseconds())); err != nil {
+		return 0, fmt.Errorf("advance cursor for scope %s: %w", scope, err)
+	}
+	defer func() {
+		// The connection goes back to the others, which rely on the long wait. Without it, it is thrown away.
+		if _, resetErr := conn.ExecContext(context.WithoutCancel(ctx), fmt.Sprintf(`PRAGMA busy_timeout = %d`, busyTimeout.Milliseconds())); resetErr != nil {
+			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+		}
+	}()
+
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("advance cursor for scope %s: %w", scope, err)
+	}
+	defer func() { _ = tx.Rollback() }() // does nothing after the commit
+	var stored int64
+	err = tx.QueryRowContext(ctx, `SELECT sequence_number FROM event_cursors WHERE scope = ?`, scope).Scan(&stored)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("query current cursor for scope %s: %w", scope, err)
+	}
+	next = max(stored, r.lastCursor[scope]) + 1
+	if _, err := tx.ExecContext(ctx, `INSERT INTO event_cursors (scope, sequence_number, updated_at) VALUES (?, ?, ?)
+		ON CONFLICT(scope) DO UPDATE SET sequence_number = excluded.sequence_number, updated_at = excluded.updated_at`,
+		scope, next, time.Now()); err != nil {
+		return 0, fmt.Errorf("update cursor for scope %s: %w", scope, err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("update cursor for scope %s: %w", scope, err)
+	}
+	return next, nil
 }

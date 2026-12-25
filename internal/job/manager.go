@@ -72,7 +72,9 @@ type Manager struct {
 
 	monitor *Monitor
 
-	fallbackCursor  int64
+	fallbackCursor int64
+	// saveLater collects, during the start only, the files whose copy to another drive goes on after the start, by job.
+	saveLater       map[string]*FinalizationRecord
 	recoverySummary RecoverySummary
 }
 
@@ -229,6 +231,7 @@ func (m *Manager) GetRecoverySummary() RecoverySummary {
 func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 	// 1. Run recovery first
 	m.completeSavedDownloads(ctx)
+	m.saveLater = make(map[string]*FinalizationRecord)
 	m.recover(ctx)
 	if gov := m.GetResourceGovernor(); gov != nil {
 		m.mu.RLock()
@@ -288,6 +291,9 @@ func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 
 	// 5. Start progress monitor
 	m.monitor = NewMonitor(m, 1*time.Second)
+	unfinished := m.saveLater
+	m.saveLater = nil // before the saving goes on, which reads it
+	m.monitor.continueSaving(ctx, unfinished)
 	m.monitor.Start(ctx)
 }
 
@@ -3271,9 +3277,12 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 // While j waits for its turn, its state lock is free and it can still be cancelled. During the move the lock is held, as
 // for every other observation.
 func (m *Manager) saveFinished(ctx context.Context, stop <-chan struct{}, j *Job, status *EngineStatus) {
-	m.announceSaving(j, status.OutputPath)
-	unlockFolder := storage.LockFolder(j.DestinationDir)
-	defer unlockFolder()
+	turn := &savingTurn{rec: m.noteFinished(ctx, j, status)}
+	if j.FinalPath == "" {
+		m.announceSaving(j, status.OutputPath)
+	}
+	turn.unlockFolder = storage.LockFolder(j.DestinationDir)
+	defer turn.unlockFolder()
 	stateLock := m.jobStateLock(j.ID)
 	stateLock.Lock()
 	defer stateLock.Unlock()
@@ -3282,16 +3291,17 @@ func (m *Manager) saveFinished(ctx context.Context, stop <-chan struct{}, j *Job
 		return
 	default:
 	}
+	defer m.closeUnused(ctx, turn.rec)
 	if current, err := m.repo.GetByID(ctx, j.ID); err != nil || current == nil || !engineObservable(current.Status) {
 		log.Printf("saveFinished: job %s has ended before its file was saved (%v)", j.ID, err)
 		return
 	}
-	m.applyEngineStatus(ctx, j, status, true, unlockFolder)
+	m.applyEngineStatus(ctx, j, status, true, turn)
 }
 
-// applyEngineStatus is UpdateJobFromEngine for a caller that holds the job's state lock. unlockFolder is not nil when the
-// caller has reserved the job's folder with storage.LockFolder.
-func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineStatus, persistNow bool, unlockFolder func()) {
+// applyEngineStatus is UpdateJobFromEngine for a caller that holds the job's state lock. turn is not nil when the caller has
+// reserved the job's folder.
+func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineStatus, persistNow bool, turn *savingTurn) {
 	// j is a snapshot taken by the monitor; observed is the lifecycle state that snapshot saw. Every write below is
 	// conditional on the persisted state (see persistObservedState), and the whole observation is applied under the
 	// job's state lock so it cannot interleave with a cancellation's commit, active-set removal and announcement.
@@ -3361,6 +3371,15 @@ func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineS
 			}
 			return
 		}
+		// The file was saved before, but that could not be stored. The engine still names the place it was moved from.
+		if j.FinalPath != "" && j.WorkDir != "" && (j.Type == TypeMedia || isStagedDirect(j)) {
+			var size int64
+			if fi, statErr := os.Stat(j.FinalPath); statErr == nil {
+				size = fi.Size()
+			}
+			m.commitPublished(ctx, j, m.recordOfSavedFile(ctx, j), size, observed)
+			return
+		}
 		// Handle media finalization before marking StatusCompleted
 		if j.Type == TypeMedia && j.WorkDir != "" && j.FinalPath == "" {
 			srcFile := status.OutputPath
@@ -3419,7 +3438,7 @@ func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineS
 				}
 				return
 			}
-			m.publishArtifact(ctx, j, srcFile, fi.Size(), unlockFolder)
+			m.publishArtifact(ctx, j, srcFile, fi.Size(), turn)
 			return
 		}
 
@@ -3443,7 +3462,7 @@ func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineS
 				}
 				return
 			}
-			m.publishArtifact(ctx, j, status.OutputPath, size, unlockFolder)
+			m.publishArtifact(ctx, j, status.OutputPath, size, turn)
 			return
 		}
 

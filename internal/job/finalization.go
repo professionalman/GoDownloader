@@ -340,9 +340,71 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 	m.publishArtifact(ctx, j, srcFile, expectedSize, nil)
 }
 
-// publishArtifact is finalizeMediaArtifact for a caller that may have reserved the job's folder already: unlockFolder ends
-// that, or is nil.
-func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64, unlockFolder func()) {
+// savingTurn is what saveFinished has prepared for a file: the reserved folder, and the record that keeps the file from
+// being downloaded again when GoDownloader ends before its turn (or nil).
+type savingTurn struct {
+	unlockFolder func()
+	rec          *FinalizationRecord
+}
+
+func (m *Manager) newFinalizationRecord(ctx context.Context, j *Job, srcFile, targetPath string, size int64) *FinalizationRecord {
+	rec := &FinalizationRecord{
+		ID:              uuid.New().String(),
+		JobID:           j.ID,
+		StagingPath:     srcFile,
+		DestinationPath: targetPath,
+		ExpectedSize:    size,
+		ConflictPolicy:  string(j.ConflictPolicy),
+		Phase:           FinalizationPhasePrepared,
+		CleanupPath:     j.WorkDir,
+		CreatedAt:       time.Now(),
+		UpdatedAt:       time.Now(),
+	}
+	if latest, err := m.execRepo.GetLatestExecution(ctx, j.ID); err == nil && latest != nil {
+		rec.ExecutionID = latest.ID
+	}
+	return rec
+}
+
+// noteFinished records the finished file of j before it waits for its folder. The built-in engine finds its file again
+// after a restart; for the others only this record says that the file is complete.
+func (m *Manager) noteFinished(ctx context.Context, j *Job, status *EngineStatus) *FinalizationRecord {
+	if m.execRepo == nil || j.FinalPath != "" || j.Engine == string(EngineFamilyNativeHTTP) {
+		return nil
+	}
+	size, err := stagedOutputFile(j.WorkDir, status.OutputPath)
+	if err != nil {
+		return nil // reported when the file is saved
+	}
+	rec := m.newFinalizationRecord(ctx, j, status.OutputPath, filepath.Join(j.DestinationDir, filepath.Base(status.OutputPath)), size)
+	if err := m.execRepo.SaveFinalizationRecord(ctx, rec); err != nil {
+		log.Printf("noteFinished: the finished file of job %s could not be recorded: %v", j.ID, err)
+		return nil
+	}
+	return rec
+}
+
+// closeUnused ends a record of noteFinished whose file was not moved after all.
+func (m *Manager) closeUnused(ctx context.Context, rec *FinalizationRecord) {
+	if rec != nil && rec.Phase == FinalizationPhasePrepared {
+		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "the file was not saved")
+	}
+}
+
+// recordOfSavedFile returns the open record of the file that j was saved to, or nil.
+func (m *Manager) recordOfSavedFile(ctx context.Context, j *Job) *FinalizationRecord {
+	if m.execRepo == nil {
+		return nil
+	}
+	rec, err := m.execRepo.GetFinalizationByJobID(ctx, j.ID)
+	if err != nil || rec == nil || rec.DestinationPath != j.FinalPath || rec.Phase == FinalizationPhaseComplete || rec.Phase == FinalizationPhaseFailed {
+		return nil
+	}
+	return rec
+}
+
+// publishArtifact is finalizeMediaArtifact for a caller that may have prepared it already; turn can be nil.
+func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64, turn *savingTurn) {
 	// observed is the live state the completion observation was made in; the COMPLETED commit is conditional on it.
 	observed := j.Status
 	// Checked before the file is moved: Retry must not find an unusable file in the destination.
@@ -353,10 +415,10 @@ func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, e
 	}
 	// Held from the choice of the name through the journal to the move: a second job with the same file name chooses after
 	// the first file is there. A file that another program creates in between is not replaced (see below).
-	if unlockFolder == nil {
+	if turn == nil {
 		m.announceSaving(j, srcFile)
-		unlockFolder = storage.LockFolder(j.DestinationDir)
-		defer unlockFolder()
+		turn = &savingTurn{unlockFolder: storage.LockFolder(j.DestinationDir)}
+		defer turn.unlockFolder()
 	}
 	targetPath := filepath.Join(j.DestinationDir, filepath.Base(srcFile))
 	if m.storageService != nil {
@@ -369,27 +431,12 @@ func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, e
 		targetPath = resolved
 	}
 
-	var rec *FinalizationRecord
-
-	if m.execRepo != nil {
-		var execID string
-		if latest, err := m.execRepo.GetLatestExecution(ctx, j.ID); err == nil && latest != nil {
-			execID = latest.ID
+	rec := turn.rec
+	if m.execRepo != nil && (rec == nil || rec.DestinationPath != targetPath) {
+		if rec == nil {
+			rec = m.newFinalizationRecord(ctx, j, srcFile, targetPath, expectedSize)
 		}
-
-		rec = &FinalizationRecord{
-			ID:              uuid.New().String(),
-			JobID:           j.ID,
-			ExecutionID:     execID,
-			StagingPath:     srcFile,
-			DestinationPath: targetPath,
-			ExpectedSize:    expectedSize,
-			ConflictPolicy:  string(j.ConflictPolicy),
-			Phase:           FinalizationPhasePrepared,
-			CleanupPath:     j.WorkDir,
-			CreatedAt:       time.Now(),
-			UpdatedAt:       time.Now(),
-		}
+		rec.DestinationPath = targetPath
 		if err := m.execRepo.SaveFinalizationRecord(ctx, rec); err != nil {
 			log.Printf("finalizeMediaArtifact: failed to save prepared finalization record for job %s: %v", j.ID, err)
 		}
@@ -410,7 +457,7 @@ func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, e
 	} else {
 		finErr = storage.MoveOrCopyFileExact(srcFile, targetPath, allowOverwrite)
 	}
-	unlockFolder()
+	turn.unlockFolder()
 
 	if finErr != nil {
 		log.Printf("finalizeMediaArtifact: media finalization failed for job %s: %v", j.ID, finErr)
@@ -442,10 +489,6 @@ func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, e
 
 	j.FinalPath = finalPath
 	j.Name = filepath.Base(finalPath)
-	if expectedSize > 0 {
-		j.TotalBytes = expectedSize
-		j.CompletedBytes = expectedSize
-	}
 	m.updateActiveJobFinalization(j.ID, j.FinalPath, j.Name)
 
 	if subErr := m.finalizeMediaSubtitles(ctx, j, srcFile); subErr != nil {
@@ -456,7 +499,17 @@ func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, e
 		m.failJobWithReason(ctx, j, fmt.Sprintf("The video is saved in %s, but its subtitles could not be saved: %s. Retry downloads both again.", j.DestinationDir, storage.Reason(subErr)))
 		return
 	}
+	m.commitPublished(ctx, j, rec, expectedSize, observed)
+}
 
+// commitPublished stores j as completed after its file was moved to j.FinalPath, and removes what is no longer needed. When
+// it cannot be stored, the record stays open: the monitor tries again, or the next start does.
+func (m *Manager) commitPublished(ctx context.Context, j *Job, rec *FinalizationRecord, size int64, observed JobStatus) {
+	j.Name = filepath.Base(j.FinalPath)
+	if size > 0 {
+		j.TotalBytes = size
+		j.CompletedBytes = size
+	}
 	j.Status = StatusCompleted
 	j.Error = ""
 	j.Progress = 100
@@ -466,9 +519,6 @@ func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, e
 	won, err := m.persistObservedState(ctx, j, observed)
 	if err != nil {
 		log.Printf("finalizeMediaArtifact: failed to update job %s to COMPLETED: %v", j.ID, err)
-		if rec != nil && m.execRepo != nil {
-			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, fmt.Sprintf("db commit error: %v", err))
-		}
 		return
 	}
 	if !won {
@@ -559,7 +609,24 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 		return
 	}
 
+	saved := rec.Phase == FinalizationPhaseDBCommitted || rec.Phase == FinalizationPhaseCleanupPending
+	switch {
+	case j.Status == StatusCancelled && !saved: // cancelled while the file waited for its turn
+		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "job was cancelled")
+		return
+	case j.Status == StatusCompleted && !saved: // only this record was not closed; the user may have moved the file since
+		_ = m.executeCleanupAndComplete(ctx, j, rec, summary)
+		return
+	}
+
 	srcExists := fileExists(rec.StagingPath)
+	if srcExists && !saved && m.saveLater != nil && engineObservable(j.Status) {
+		if s, ok := m.storageService.(driveAwareStorage); ok && s.NeedsCopy(rec.StagingPath, j.DestinationDir) {
+			m.saveLater[j.ID] = rec
+			m.addActive(j)
+			return
+		}
+	}
 	dstExists := fileExists(rec.DestinationPath)
 	dstValid := dstExists && validateArtifactFile(rec.DestinationPath, rec.ExpectedSize, rec.ExpectedDigest, acceptsEmpty(j))
 
@@ -775,8 +842,8 @@ func (m *Manager) commitAndCleanupFinalization(ctx context.Context, j *Job, rec 
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()
 	if err := m.repo.Update(ctx, j); err != nil {
+		// The record stays open, so that the next start tries again.
 		log.Printf("commitAndCleanupFinalization: failed to update job %s to COMPLETED: %v", j.ID, err)
-		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, fmt.Sprintf("db commit error: %v", err))
 		if summary != nil {
 			summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 		}

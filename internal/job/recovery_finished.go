@@ -8,6 +8,24 @@ import (
 	"time"
 )
 
+// continueSaving finishes the interrupted saving of one job.
+func (m *Manager) continueSaving(ctx context.Context, jobID string, rec *FinalizationRecord) {
+	stateLock := m.jobStateLock(jobID)
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	j, err := m.repo.GetByID(ctx, jobID)
+	if err != nil {
+		log.Printf("recovery: the saving of job %s does not go on: %v", jobID, err)
+		return // the record stays open for the next start
+	}
+	if j == nil || !engineObservable(j.Status) { // the user was faster
+		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "job state changed before the file was saved")
+		return
+	}
+	m.announceSaving(j, rec.StagingPath)
+	m.reconcileFinalizationRecord(ctx, rec, nil)
+}
+
 // completeSavedDownloads completes downloads whose file was already saved but which are stored as unfinished. Up to
 // 0.9.2 the network reconciler could put a finished job back to "downloading" for good, and the next start of that
 // version made it "failed". The record of the saved file is only closed after the job was completed, so it proves that
