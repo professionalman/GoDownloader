@@ -40,7 +40,7 @@ func runTestChild(mode string) int {
 	lifecycle := NewDesktopLifecycle()
 	noMessage := func(title, text string) { fmt.Println("MESSAGE", title, text) }
 	var running atomic.Pointer[DesktopService]
-	wailsApp := newWailsApp(lifecycle, newWailsErrors(lifecycle.saveAndStop, noMessage), &running)
+	wailsApp := newWailsApp(lifecycle, newWailsErrors(lifecycle.IsQuitting, lifecycle.saveAndStop, noMessage), &running)
 	service := NewDesktopService(nil, os.Getenv("APPDATA"))
 	service.setLifecycle(lifecycle)
 	lifecycle.SetWailsContext(wailsApp, nil, nil)

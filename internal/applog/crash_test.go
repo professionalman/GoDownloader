@@ -60,6 +60,7 @@ func TestRedactMagnetLinks(t *testing.T) {
 		`source=magnet:?xt=urn:btih:0123456789abcdef&dn=Private+File&tr=https%3A%2F%2Ftracker.example%2Fpasskey%2Fannounce end`,
 		`source=magnet:?xt=urn:btih:0123456789abcdef&dn=Bob's Private File&tr=https://tracker.example/passkey/announce end`,
 		`{"source":"MAGNET:?xt=urn:btih:0123456789abcdef\u0026tr=https://tracker.example/passkey"} end`,
+		`source=magnet:?dn=Bob's Private File&xt=urn:btih:0123456789abcdef end`,
 	} {
 		got := r.Redact(in)
 		if !strings.Contains(got, "magnet:?<redacted>") || !strings.HasSuffix(got, " end") {

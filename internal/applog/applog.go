@@ -48,8 +48,9 @@ var (
 	// it so the query string behind it is still redacted.
 	urlQuery   = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://(?:[^\s?"'<>]|<redacted>)*)\?[^\s"'<>]*`)
 	tokenParam = regexp.MustCompile(`token:[^\s"',\]]+`)
-	// A magnet link ends at the first space or quote, but a name inside it may contain both: go on to the last tracker.
-	magnetLink = regexp.MustCompile(`(?i)magnet:\?[^\s"<>]*(?:[^\r\n]*(?:&|\\u0026)tr(?:\.\d+)?=[^\s"<>]*)?`)
+	// A magnet link ends at the first space or quote, but a name inside it may contain both: go on to the last parameter
+	// of the link. When the name itself is last, nothing marks its end and the words after its first space stay.
+	magnetLink = regexp.MustCompile(`(?i)magnet:\?[^\s"<>]*(?:[^\r\n]*(?:&|\\u0026)(?:xt|dn|tr|ws|xl|as|xs|kt|mt|so|x\.pe)(?:\.\d+)?=[^\s"<>]*)?`)
 )
 
 // NewRedactor returns a redactor that replaces the given user profile path (may be empty).

@@ -129,3 +129,21 @@ func TestNewDownloadFolderIsRemembered(t *testing.T) {
 		t.Fatalf("Inspect = %+v, %v", info, err)
 	}
 }
+
+// The message at the first close comes once, not once per start.
+func TestTrayHintIsRemembered(t *testing.T) {
+	root, ctx := t.TempDir(), context.Background()
+	core := startCoreForTest(t, root)
+	if shown, err := core.App().Settings().TrayHintShown(ctx); err != nil || shown {
+		t.Fatalf("new user: shown = %v, %v", shown, err)
+	}
+	if err := core.App().Settings().SetTrayHintShown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := core.Shutdown(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if shown, err := startCoreForTest(t, root).App().Settings().TrayHintShown(ctx); err != nil || !shown {
+		t.Fatalf("after a restart: shown = %v, %v", shown, err)
+	}
+}

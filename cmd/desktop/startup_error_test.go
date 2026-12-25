@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -137,14 +138,17 @@ func TestReportStartFailure_NamesTheLog(t *testing.T) {
 	}
 }
 
-// The key of the saved passwords is gone from the Windows Credential Manager (a test-only entry, see TestMain).
+// The key of the saved passwords is missing in the Windows Credential Manager. It is never stored there, instead of
+// stored and deleted: a deleted key stays readable for a moment while other programs change their own.
 func TestStartCore_LostPasswordKey(t *testing.T) {
 	t.Setenv(securestore.DefaultLegacyEnvVar, "")
 	t.Setenv("GODOWNLOADER_MASTER_KEY", "")
 	root := t.TempDir()
 	dbPath := filepath.Join(root, "downloader.db")
 	ctx := context.Background()
-	keys := securestore.NewDefaultMasterKeyManager()
+	target := fmt.Sprintf("GoDownloader/Test/lost-key-%d-%d", os.Getpid(), time.Now().UnixNano())
+	t.Setenv("GODOWNLOADER_KEY_TARGET", target)
+	t.Cleanup(func() { _ = securestore.NewDefaultKeyProvider().DeleteKey(target) })
 	savedPasswords := func(change func(repo *database.SQLiteSecretRepository)) int {
 		t.Helper()
 		db, err := database.New(dbPath)
@@ -163,7 +167,7 @@ func TestStartCore_LostPasswordKey(t *testing.T) {
 		return n
 	}
 	savedPasswords(func(repo *database.SQLiteSecretRepository) {
-		cipher, _, err := keys.ResolveCipher(ctx, repo)
+		cipher, err := securestore.NewCipher(bytes.Repeat([]byte{1}, 32))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,9 +175,6 @@ func TestStartCore_LostPasswordKey(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
-	if err := keys.DeleteMasterKey(); err != nil {
-		t.Fatal(err)
-	}
 	backup := dbPath + ".before-secret-reset.bak"
 
 	asked := 0
@@ -208,8 +209,10 @@ func TestWailsErrors(t *testing.T) {
 	add := func(s string) { mu.Lock(); defer mu.Unlock(); steps = append(steps, s) }
 	newErrors := func() *wailsErrors {
 		steps = nil
+		quitting := false
 		return newWailsErrors(
-			func(context.Context) error { add("stop"); return nil },
+			func() bool { return quitting },
+			func(context.Context) error { quitting = true; add("stop"); return nil }, // as DesktopLifecycle.saveAndStop
 			func(title, _ string) { add(title) })
 	}
 
@@ -236,6 +239,15 @@ func TestWailsErrors(t *testing.T) {
 	w.handlePanic(&application.PanicDetails{Error: errors.New("boom"), FullStackTrace: "main.callback"}, func(code int) { exitCode = code })
 	if !reflect.DeepEqual(steps, []string{"stop", "GoDownloader has to close"}) || exitCode != 1 {
 		t.Fatalf("steps = %q, exit code %d", steps, exitCode)
+	}
+
+	// The user already quit: a message would keep the process open while an update waits for its end.
+	w = newErrors()
+	w.started.Store(true)
+	w.quitting = func() bool { return true }
+	w.fail(fatal)
+	if !reflect.DeepEqual(steps, []string{"stop"}) {
+		t.Fatalf("while quitting: steps = %q", steps)
 	}
 }
 

@@ -23,7 +23,8 @@ import (
 const startErrorTitle = "GoDownloader could not start"
 
 const lostKeyQuestion = "GoDownloader cannot read your saved passwords. The key that protects them is missing or does not match this PC. " +
-	"Your downloads are safe.\n\nRemove the saved passwords and continue? You can enter them again in Settings."
+	"Your downloads are safe.\n\nRemove the saved passwords and any imported cookies and continue? You can add them again in Settings. " +
+	"A download with its own password may have to be added again."
 
 // errStartDeclined ends the start after the user answered No; there is nothing more to tell.
 var errStartDeclined = errors.New("the user chose not to remove the saved passwords")
@@ -100,16 +101,17 @@ func isDiskFull(err error) bool {
 // wailsErrors receives the errors and panics of Wails. Wails ends the process right after some of them; those are shown
 // to the user, after the downloads were saved.
 type wailsErrors struct {
-	started atomic.Bool // the window has shown its page
-	stop    func(context.Context) error
-	show    func(title, text string)
+	started  atomic.Bool // the window has shown its page
+	quitting func() bool
+	stop     func(context.Context) error
+	show     func(title, text string)
 
 	closing atomic.Bool
 	closed  chan struct{}
 }
 
-func newWailsErrors(stop func(context.Context) error, show func(title, text string)) *wailsErrors {
-	return &wailsErrors{stop: stop, show: show, closed: make(chan struct{})}
+func newWailsErrors(quitting func() bool, stop func(context.Context) error, show func(title, text string)) *wailsErrors {
+	return &wailsErrors{quitting: quitting, stop: stop, show: show, closed: make(chan struct{})}
 }
 
 // handleError is the ErrorHandler of Wails.
@@ -135,10 +137,18 @@ func (w *wailsErrors) handlePanic(details *application.PanicDetails, exit func(c
 
 // fail saves the downloads, tells the user and returns when the message is closed. The message runs on its own thread:
 // the caller may be the window thread, which must not start to handle messages in the middle of an error.
+//
+// While GoDownloader is quitting there is no message: it would keep the process open, and an update waits for its end.
 func (w *wailsErrors) fail(err error) {
 	if w.closing.CompareAndSwap(false, true) {
+		quitting := w.quitting() // before stop, which begins to quit
 		go func() {
 			defer close(w.closed)
+			if quitting {
+				log.Printf("Desktop: error while quitting: %v", err)
+				_ = stopWithin(3*time.Second, 5*time.Second, w.stop)
+				return
+			}
 			if !w.started.Load() {
 				_ = stopWithin(3*time.Second, 5*time.Second, w.stop)
 				reportStartFailure(err, w.show)

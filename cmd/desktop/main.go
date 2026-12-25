@@ -67,7 +67,7 @@ func newWailsApp(lifecycle *DesktopLifecycle, wailsErrs *wailsErrors, running *a
 func runDesktop(args []string) int {
 	startBackground := slices.Contains(args, "--background")
 	lifecycle := NewDesktopLifecycle()
-	wailsErrs := newWailsErrors(lifecycle.saveAndStop, showErrorMessage)
+	wailsErrs := newWailsErrors(lifecycle.IsQuitting, lifecycle.saveAndStop, showErrorMessage)
 	var running atomic.Pointer[DesktopService]
 
 	// =========================================================================

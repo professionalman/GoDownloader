@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"downloader/internal/database"
+	"downloader/internal/mediaauth"
 	"downloader/internal/securestore"
 )
 
@@ -115,4 +116,46 @@ func TestResetSavedPasswords_KeepsEverythingWithoutABackup(t *testing.T) {
 	if got := countSavedPasswords(t, path); got != 1 {
 		t.Fatalf("%d saved passwords left without a backup", got)
 	}
+}
+
+// The reset also removes imported cookies. Videos must keep working without them, although cookies stay chosen.
+func TestResetSavedPasswords_VideosWorkWithoutTheCookies(t *testing.T) {
+	t.Setenv(securestore.DefaultLegacyEnvVar, "")
+	t.Setenv("GODOWNLOADER_MASTER_KEY", "")
+	ctx, key := context.Background(), bytes.Repeat([]byte{1}, 32)
+	path := seedSavedPassword(t, key)
+	withMediaAuth := func(key []byte, use func(*mediaauth.Service)) {
+		t.Helper()
+		db, err := database.New(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		cipher, err := securestore.NewCipher(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := securestore.NewStore(database.NewSQLiteSecretRepository(db), cipher)
+		use(mediaauth.NewService(database.NewSQLiteSettingsRepository(db), store, t.TempDir()))
+	}
+	withMediaAuth(key, func(s *mediaauth.Service) {
+		if _, err := s.ImportCookies(ctx, []byte("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\tsid\tabc\n")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.UpdateSettings(ctx, mediaauth.UpdateSettingsRequest{Mode: mediaauth.ModeCookieFile}); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	keys := securestore.NewMasterKeyManager(securestore.NewMemoryKeyProvider(), resetTestTarget, "")
+	if err := resetSavedPasswords(ctx, path, keys); err != nil {
+		t.Fatal(err)
+	}
+	withMediaAuth(bytes.Repeat([]byte{2}, 32), func(s *mediaauth.Service) {
+		args, cleanup, err := s.PrepareAuthArgs(ctx)
+		defer cleanup()
+		if err != nil || len(args) != 0 {
+			t.Fatalf("PrepareAuthArgs = %q, %v", args, err)
+		}
+	})
 }
