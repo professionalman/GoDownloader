@@ -19,7 +19,10 @@ import (
 	appstorage "downloader/internal/storage"
 )
 
-var errStoreClosed = errors.New("the torrent is stopped")
+var (
+	errStoreClosed = errors.New("the torrent is stopped")
+	errNotWritten  = errors.New("the drive did not store all data")
+)
 
 // maxOpenFiles limits the files a torrent with thousands of them keeps open at the same time.
 const maxOpenFiles = 100
@@ -40,6 +43,7 @@ type store struct {
 	changed bool // since the last checkpoint
 
 	closed atomic.Bool
+	broken atomic.Bool // written data did not reach the drive, and nobody knows which
 }
 
 type storedFile struct {
@@ -126,7 +130,10 @@ func (s *store) compareWithDrive() error {
 			}
 		}
 	}
-	restSize := sizeOf(s.rest.path + partSuffix)
+	restSize, err := sizeOf(s.rest.path + partSuffix)
+	if err != nil {
+		return err
+	}
 	for _, f := range s.files {
 		if !f.wanted {
 			first, end := s.pieces(f)
@@ -138,10 +145,20 @@ func (s *store) compareWithDrive() error {
 			}
 			continue
 		}
-		if size := sizeOf(f.path + partSuffix); size >= 0 {
-			forget(f, size)
-		} else if sizeOf(f.path) == f.length {
+		part, err := sizeOf(f.path + partSuffix)
+		if err != nil {
+			return err
+		}
+		whole, err := sizeOf(f.path)
+		if err != nil {
+			return err
+		}
+		if part >= 0 {
+			forget(f, part)
+		} else if whole == f.length {
 			f.done.Store(true)
+		} else if whole > 0 { // the finished file could not get its name later
+			return errChanged(f.path)
 		} else {
 			forget(f, -1)
 		}
@@ -165,12 +182,22 @@ func (s *store) compareWithDrive() error {
 	return nil
 }
 
-func sizeOf(path string) int64 {
+func errChanged(path string) error {
+	return fmt.Errorf("the file %s was changed after the download. Move or rename it to download it again", filepath.Base(path))
+}
+
+// sizeOf returns -1 when there is no file. An error means that nobody knows.
+func sizeOf(path string) (int64, error) {
 	fi, err := os.Lstat(path)
-	if err != nil || !fi.Mode().IsRegular() {
-		return -1
+	if errors.Is(err, os.ErrNotExist) {
+		return -1, nil
+	} else if err != nil {
+		return -1, fmt.Errorf("the file %s cannot be read: %w", filepath.Base(path), err)
 	}
-	return fi.Size()
+	if !fi.Mode().IsRegular() {
+		return -1, nil
+	}
+	return fi.Size(), nil
 }
 
 // use calls do with the open file.
@@ -248,6 +275,9 @@ func (s *store) closeFile(f *storedFile) error {
 		err = f.f.Sync()
 	}
 	err = errors.Join(err, f.f.Close())
+	if err != nil {
+		s.broken.Store(true)
+	}
 	f.f = nil
 	s.openFiles.Add(-1)
 	return err
@@ -352,20 +382,17 @@ func (s *store) checkpoint() (bitmap, error) {
 	s.mu.Unlock()
 	var errs []error
 	for _, f := range append([]*storedFile{s.rest}, s.files...) {
-		if !f.dirty.Load() {
-			continue
-		}
-		f.mu.RLock()
+		f.mu.RLock() // also waits for closeIdle, which may be flushing it
 		if f.f != nil && f.dirty.Swap(false) {
-			errs = append(errs, f.f.Sync())
+			if err := f.f.Sync(); err != nil {
+				s.broken.Store(true)
+				errs = append(errs, err)
+			}
 		}
 		f.mu.RUnlock()
 	}
-	if err := errors.Join(errs...); err != nil {
-		s.mu.Lock()
-		s.changed = true
-		s.mu.Unlock()
-		return nil, err
+	if s.broken.Load() {
+		return nil, errors.Join(append(errs, errNotWritten)...)
 	}
 	return have, nil
 }
@@ -401,7 +428,7 @@ func (s *store) finish(f *storedFile) error {
 	}
 	// The empty file reserves the name, so that a file somebody else puts there at this moment is not overwritten. One
 	// can be left from a crash at this point.
-	switch size := sizeOf(f.path); {
+	switch size, _ := sizeOf(f.path); {
 	case size == 0 && f.length > 0:
 	default:
 		reserved, err := os.OpenFile(f.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
@@ -445,6 +472,9 @@ func (s *store) close() (bitmap, error) {
 		f.mu.Lock()
 		errs = append(errs, s.closeFile(f))
 		f.mu.Unlock()
+	}
+	if s.broken.Load() {
+		errs = append(errs, errNotWritten)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()

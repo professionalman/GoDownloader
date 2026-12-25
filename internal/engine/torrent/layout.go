@@ -63,15 +63,21 @@ func isPadding(fi metainfo.FileInfo) bool {
 
 // unique adds a number to name until it is free.
 func unique(name string, taken func(string) bool) string {
+	name, _ = uniqueFrom(name, 1, taken)
+	return name
+}
+
+// uniqueFrom is unique with the first number to try. It returns the next one.
+func uniqueFrom(name string, n int, taken func(string) bool) (string, int) {
 	ext := path.Ext(name)
 	if len(ext) > 10 || strings.ContainsRune(ext, ' ') {
 		ext = "" // not an extension but the end of a name with a dot in it
 	}
 	base := strings.TrimSuffix(name, ext)
-	for n := 1; taken(name); n++ {
+	for ; taken(name); n++ {
 		name = base + " (" + strconv.Itoa(n) + ")" + ext
 	}
-	return name
+	return name, n
 }
 
 // nameSet hands out the names inside the folder of a torrent. Windows does not tell apart upper and lower case, and
@@ -80,10 +86,20 @@ type nameSet struct {
 	files map[string]bool
 	dirs  map[string]string // folder in the torrent -> folder on the drive
 	used  map[string]bool   // folders on the drive
+	next  map[string]int    // number to try next for a name: a torrent can have the same one very often
 }
 
 func newNameSet() *nameSet {
-	return &nameSet{files: map[string]bool{}, dirs: map[string]string{"": ""}, used: map[string]bool{}}
+	return &nameSet{files: map[string]bool{}, dirs: map[string]string{"": ""}, used: map[string]bool{}, next: map[string]int{}}
+}
+
+func (s *nameSet) unique(dir, name string, taken func(string) bool) string {
+	key := strings.ToLower(path.Join(dir, name))
+	free, next := uniqueFrom(name, max(1, s.next[key]), taken)
+	if next > 1 {
+		s.next[key] = next
+	}
+	return free
 }
 
 func (s *nameSet) place(elements []string) string {
@@ -96,7 +112,7 @@ func (s *nameSet) place(elements []string) string {
 	if name == "" {
 		name = "file"
 	}
-	name = unique(name, func(name string) bool {
+	name = s.unique(dir, name, func(name string) bool {
 		key := strings.ToLower(path.Join(dir, name))
 		return s.files[key] || s.used[key] || s.files[key+partSuffix] || s.files[strings.TrimSuffix(key, partSuffix)]
 	})
@@ -115,7 +131,7 @@ func (s *nameSet) dir(elements []string) string {
 	if name == "" {
 		name = "folder"
 	}
-	name = unique(name, func(name string) bool {
+	name = s.unique(parent, name, func(name string) bool {
 		key := strings.ToLower(path.Join(parent, name))
 		return s.files[key] || s.used[key]
 	})

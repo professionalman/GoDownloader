@@ -43,6 +43,24 @@ func (e *trackerEngine) GetTorrentPrivacy(context.Context, *Job) (bool, error) {
 	return e.private, e.privacyErr
 }
 
+// ownTrackerEngine is a built-in one: it must know which trackers the user trusts, also when the torrent has them already.
+type ownTrackerEngine struct{ *trackerEngine }
+
+func (e *ownTrackerEngine) SetTorrentPolicy(context.Context, string, *networkpolicy.RuntimePolicy) error {
+	return nil
+}
+
+func TestBuiltInEngineLearnsTheTrackersOfTheUser(t *testing.T) {
+	m, _, _, cleanup, fte := setupManagerTest(t)
+	defer cleanup()
+	eng := &ownTrackerEngine{&trackerEngine{fakeTorrentEngine: fte, trackers: []networkpolicy.Tracker{{URL: "udp://a.example:80"}}}}
+	m.engines.(*fakeEngineRegistry).engines["torrent"] = eng
+	_ = m.repo.Create(context.Background(), &Job{ID: "t", Type: TypeTorrent, Engine: "torrent", EngineID: "h", Status: StatusDownloading})
+	if _, err := m.AddTorrentTrackers(context.Background(), "t", []string{"udp://a.example:80"}); err != nil || len(eng.added) != 1 {
+		t.Fatalf("err=%v added=%v", err, eng.added)
+	}
+}
+
 func requireAppCode(t *testing.T, err error, code string) {
 	t.Helper()
 	var appErr *AppError

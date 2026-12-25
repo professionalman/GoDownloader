@@ -54,8 +54,10 @@ func (m *Manager) addValidatedTorrentTrackers(ctx context.Context, j *Job, track
 		return nil, &AppError{Code: ErrNetworkSettingApplicationFailed, Message: "failed to read existing trackers"}
 	}
 	seen := make(map[string]bool, len(existing))
-	for _, tracker := range existing {
-		seen[strings.TrimSpace(tracker.URL)] = true
+	if _, ok := engine.(ITorrentPolicyReceiver); !ok { // the built-in engine must know which ones the user trusts
+		for _, tracker := range existing {
+			seen[strings.TrimSpace(tracker.URL)] = true
+		}
 	}
 	missing := make([]string, 0, len(trackers))
 	for _, tracker := range trackers {

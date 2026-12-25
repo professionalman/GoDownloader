@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -21,7 +20,6 @@ import (
 
 	"downloader/internal/buildinfo"
 	"downloader/internal/networkpolicy"
-	"downloader/internal/sysproxy"
 )
 
 const burst = 256 << 10 // more than the library reads at once
@@ -30,6 +28,7 @@ const burst = 256 << 10 // more than the library reads at once
 type connection struct {
 	proxy  *url.URL // nil: direct
 	system bool     // trackers and web seeds through the proxy of Windows
+	local  bool     // tests stay on this PC
 }
 
 func connectionFor(policy *networkpolicy.RuntimePolicy) (connection, error) {
@@ -84,13 +83,9 @@ func (c connection) config(private bool, down, up *rate.Limiter) *lib.ClientConf
 		// The tracker of a private torrent decides who takes part. The library does not look at the mark.
 		cfg.NoDHT, cfg.DisablePEX = true, true
 	}
-	if c.system {
-		cfg.HTTPProxy = sysproxy.Proxy
-	}
 	if c.proxy != nil {
 		// Nothing may go around the proxy: it would show the address the user hides. UDP cannot use it, also not for
 		// trackers (see trackers), and nobody can connect to this PC through it.
-		cfg.HTTPProxy = http.ProxyURL(c.proxy)
 		cfg.NoDHT, cfg.DisableUTP, cfg.DisableTCP = true, true, true
 		cfg.AcceptPeerConnections, cfg.DialForPeerConns = false, false
 	}
@@ -118,14 +113,17 @@ func (c connection) open(cfg *lib.ClientConfig) (*lib.Client, error) {
 	return cl, nil
 }
 
-// trackers leaves out the addresses this connection cannot use.
-func (c connection) trackers(tiers [][]string) [][]string {
+// trackers leaves out the addresses this connection cannot use. Only a tracker the user added can be in the own network.
+func (c connection) trackers(tiers [][]string, byUser bool) [][]string {
 	var usable [][]string
 	for _, tier := range tiers {
 		var urls []string
 		for _, tracker := range tier {
 			u, err := url.Parse(strings.TrimSpace(tracker))
 			if err != nil || u.Hostname() == "" || u.User != nil || strings.ContainsFunc(tracker, unusual) {
+				continue
+			}
+			if !byUser && !c.local && !isForeign(u.Hostname()) {
 				continue
 			}
 			switch strings.ToLower(u.Scheme) {
@@ -149,30 +147,27 @@ func (c connection) trackers(tiers [][]string) [][]string {
 // unusual characters in an address have made the library fail.
 func unusual(r rune) bool { return r <= ' ' || r > '~' }
 
-// webSeeds leaves out addresses in the user's own network. A torrent comes from strangers and must not make this PC send
-// requests to a router or a local service.
-func webSeeds(addresses []string) []string {
+// webSeeds leaves out addresses in the user's own network, like trackers does.
+func (c connection) webSeeds(addresses []string) []string {
 	var usable []string
 	for _, address := range addresses {
 		u, err := url.Parse(address)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-			continue
+		if err == nil && (u.Scheme == "http" || u.Scheme == "https") && (c.local || isForeign(u.Hostname())) {
+			usable = append(usable, address)
 		}
-		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || !strings.ContainsAny(host, ".:") {
-			continue
-		}
-		if ip, err := netip.ParseAddr(host); err == nil && !isPublic(ip) {
-			continue
-		}
-		usable = append(usable, address)
 	}
 	return usable
 }
 
-func isPublic(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	return ip.IsGlobalUnicast() && !ip.IsPrivate()
+// peerAddresses leaves out what is no address. The text would reach a proxy as it is.
+func peerAddresses(addresses []string) []string {
+	var usable []string
+	for _, address := range addresses {
+		if host, _, err := net.SplitHostPort(address); err == nil && host != "" && !strings.ContainsFunc(address, unusual) {
+			usable = append(usable, address)
+		}
+	}
+	return usable
 }
 
 func setLimit(l *rate.Limiter, bytesPerSecond int64) {

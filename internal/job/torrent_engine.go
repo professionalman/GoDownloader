@@ -2,8 +2,9 @@ package job
 
 import (
 	"context"
-	"fmt"
 	"log"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -103,17 +104,86 @@ func (m *Manager) prepareTorrentConnections(ctx context.Context, j *Job, engine 
 }
 
 // continueMetadataLookup lets the engine go on with a torrent that it already has, for example after a restart. A torrent whose
-// files are known stays stopped: they are not chosen yet.
+// files are known stays stopped: they are not chosen yet. The error of an earlier attempt is forgotten.
 func (m *Manager) continueMetadataLookup(ctx context.Context, j *Job, engine ITorrentEngine, infoHash string) error {
 	if _, ok := engine.(ITorrentPolicyReceiver); !ok {
 		return nil
 	}
-	if files, err := engine.GetFiles(ctx, infoHash); err == nil && len(files) > 0 {
-		return nil
+	if keepsTorrentData(ctx, engine, infoHash) {
+		return engine.AdoptTorrent(ctx, infoHash, j.ID)
 	}
 	known := *j
 	known.EngineID = infoHash
 	return engine.Resume(ctx, &known)
+}
+
+// keepsTorrentData reports whether an engine that keeps the unfinished files itself knows the files of a torrent. Removing
+// the torrent would delete what it has loaded.
+func keepsTorrentData(ctx context.Context, engine ITorrentEngine, infoHash string) bool {
+	if _, ok := engine.(ITorrentPolicyReceiver); !ok {
+		return false
+	}
+	files, err := engine.GetFiles(ctx, infoHash)
+	return err == nil && len(files) > 0
+}
+
+// torrentOwner reports whether the engine holds the torrent for this job, or for another one in the list. The same torrent
+// can be added again after a job has ended.
+func (m *Manager) torrentOwner(ctx context.Context, engine ITorrentEngine, infoHash, jobID string) (own, foreign bool, err error) {
+	owner, err := engine.GetTorrentOwnership(ctx, infoHash)
+	if err != nil || owner == nil {
+		return false, false, err
+	}
+	if torrentOwnedByJob(owner, jobID) {
+		return true, false, nil
+	}
+	for _, tag := range owner.Tags {
+		if other, err := m.repo.GetByID(ctx, tag); err == nil && other != nil && other.ID != jobID {
+			return false, true, nil
+		}
+	}
+	return false, false, nil
+}
+
+// torrentFilesInUse are the files of other torrents in the list that j must not delete: the ones that are not finished, and
+// also the finished ones when j itself did not finish.
+func (m *Manager) torrentFilesInUse(ctx context.Context, j *Job) (map[string]bool, error) {
+	jobs, err := m.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	used := map[string]bool{}
+	for i := range jobs {
+		other := &jobs[i]
+		if other.ID == j.ID || !isTorrentJob(other) || other.DestinationDir == "" ||
+			isTerminalStatus(other.Status) && (other.Status != StatusCompleted || j.Status == StatusCompleted) {
+			continue
+		}
+		files, err := m.torrentRepo.GetTorrentFiles(ctx, other.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			if f.Selected && f.Path != "" {
+				used[torrentPathKey(other.DestinationDir, f.Path)] = true
+			}
+		}
+	}
+	return used, nil
+}
+
+func torrentPathKey(dir, path string) string {
+	return strings.ToLower(filepath.Join(dir, path))
+}
+
+// madeByTorrent reports whether a file in the place of a torrent's file is from this torrent. A torrent of the built-in engine
+// that ended early may never have written it; its unfinished files have other names and are gone.
+func madeByTorrent(j *Job, path string, size int64) bool {
+	if j.Status == StatusCompleted || torrentEngineOf(j) != string(EngineFamilyTorrent) {
+		return true
+	}
+	fi, err := os.Lstat(path)
+	return err == nil && j.CompletedBytes > 0 && fi.Size() == size
 }
 
 // continueTorrentAfterRestart starts the torrent of an active job again. An engine in this process stopped with it, and
@@ -122,11 +192,11 @@ func (m *Manager) continueTorrentAfterRestart(ctx context.Context, j *Job, engin
 	if _, ok := engine.(ITorrentPolicyReceiver); !ok || !isTorrentJob(j) {
 		return true
 	}
-	if err := m.prepareTorrentConnections(ctx, j, engine); err != nil {
-		// Paused, not failed: with other settings Resume continues it.
-		log.Printf("recovery: job %s stays paused, its network settings could not be applied: %v", j.ID, err)
+	// Paused, not failed: Resume continues it with other settings, or when its drive is connected again.
+	pause := func(reason string) bool {
+		log.Printf("recovery: job %s: %s", j.ID, reason)
 		j.Status = StatusPaused
-		j.Error = fmt.Sprintf("Paused because the network settings could not be applied: %s", shownError(err))
+		j.Error = reason
 		j.SpeedBytesPerSecond = 0
 		j.ETASeconds = 0
 		j.UpdatedAt = time.Now()
@@ -137,7 +207,13 @@ func (m *Manager) continueTorrentAfterRestart(ctx context.Context, j *Job, engin
 		m.publish(EventJobUpdated, j)
 		return false
 	}
+	if err := m.prepareTorrentConnections(ctx, j, engine); err != nil {
+		return pause("Paused because the network settings could not be applied: " + shownError(err))
+	}
 	if err := engine.Resume(ctx, j); err != nil {
+		if !strings.Contains(err.Error(), "torrent not found") {
+			return pause("Paused because the torrent could not be continued: " + shownError(err))
+		}
 		log.Printf("recovery: torrent of job %s could not be continued: %v", j.ID, err)
 		m.failJobWithReason(ctx, j, "The torrent could not be continued: "+shownError(err))
 		if summary != nil {

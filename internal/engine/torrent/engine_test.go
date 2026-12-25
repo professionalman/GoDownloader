@@ -42,6 +42,7 @@ type swarm struct {
 	content map[string][]byte
 	seeder  *lib.Client
 	asked   atomic.Int32
+	stopped atomic.Int32
 	mu      sync.Mutex
 	peers   []string
 }
@@ -68,8 +69,11 @@ func newSwarm(t *testing.T, kind string, sizes map[string]int) *swarm {
 			t.Fatal(err)
 		}
 	}
-	tracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	tracker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.asked.Add(1)
+		if r.URL.Query().Get("event") == "stopped" {
+			s.stopped.Add(1)
+		}
 		var compact bytes.Buffer
 		s.mu.Lock()
 		for _, address := range s.peers {
@@ -177,7 +181,7 @@ func newEngine(t *testing.T, dir string) *Engine {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.interval, e.adjust = 50*time.Millisecond, local
+	e.interval, e.adjust, e.local = 50*time.Millisecond, local, true
 	t.Cleanup(e.Shutdown)
 	return e
 }
@@ -338,6 +342,7 @@ func TestPauseRestartAndResume(t *testing.T) {
 	if paused.RawState != statePaused || paused.CompletedBytes == 0 || paused.SpeedBytesPerSecond != 0 {
 		t.Fatalf("paused %+v", paused)
 	}
+	eventually(t, "the tracker knows that it stopped", func() bool { return s.stopped.Load() > 0 })
 	must(t, e.Resume(ctx, j))
 	e.Shutdown()
 
@@ -668,13 +673,13 @@ func TestHybridTorrent(t *testing.T) {
 func TestTrackersAndWebSeeds(t *testing.T) {
 	u, _ := connectionFor(through(t, networkpolicy.ProxyProtocolSOCKS5, "127.0.0.1:9", "", ""))
 	tiers := [][]string{{"udp://a.example:1/announce", "https://b.example/announce"}, {"wss://c.example", "no address", "http://me:pw@d.example/a", "http://d.example/ä b"}}
-	if got := u.trackers(tiers); len(got) != 1 || len(got[0]) != 1 || got[0][0] != "https://b.example/announce" {
+	if got := u.trackers(tiers, false); len(got) != 1 || len(got[0]) != 1 || got[0][0] != "https://b.example/announce" {
 		t.Errorf("with a proxy: %v", got)
 	}
-	if got := (connection{}).trackers(tiers); len(got) != 1 || len(got[0]) != 2 {
+	if got := (connection{}).trackers(tiers, false); len(got) != 1 || len(got[0]) != 2 {
 		t.Errorf("without a proxy: %v", got)
 	}
-	seeds := webSeeds([]string{
+	seeds := connection{}.webSeeds([]string{
 		"http://127.0.0.1/x", "http://192.168.1.1/x", "http://localhost/x", "http://router/x", "http://[::1]/x",
 		"http://[::ffff:10.0.0.1]/x", "ftp://a.example/x", "http://169.254.169.254/x", "https://files.example/x",
 	})
@@ -694,5 +699,138 @@ func TestDamagedFilesOfTheEngine(t *testing.T) {
 	must(t, os.WriteFile(broken, []byte("d4:infod6:lengthi5eee"), 0o644))
 	if _, err := newEngine(t, t.TempDir()).AddTorrentFile(ctx, broken, t.TempDir(), "job_1"); err == nil {
 		t.Error("a damaged torrent was accepted")
+	}
+}
+
+// After an error, for example a full drive, a retry goes on with what is there.
+func TestRetryAfterAnError(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"big.bin": 3 << 20})
+	e, dir := newEngine(t, t.TempDir()), t.TempDir()
+	j := s.addFile(t, e, "job_1", dir)
+	slow(t, e, j)
+	it, _ := e.find(j.EngineID)
+	it.fail(it.run, os.ErrPermission)
+	inState(t, e, j, stateError)
+	eventually(t, "the torrent is closed", func() bool { it.mu.Lock(); defer it.mu.Unlock(); return it.run == nil })
+	must(t, e.AdoptTorrent(ctx, j.EngineID, "job_1"))
+	before := status(t, e, j)
+	if before.RawState != statePaused || before.CompletedBytes < 256<<10 {
+		t.Fatalf("after the error %+v", before)
+	}
+	must(t, e.SetDownloadLimit(ctx, j, 0))
+	must(t, e.Resume(ctx, j))
+	inState(t, e, j, stateSeeding)
+	s.check(t, filepath.Join(dir, "Pictures"), "big.bin")
+	stats := it.run.torrent.Stats()
+	if n := stats.BytesReadUsefulData.Int64(); n > 3<<20-before.CompletedBytes+256<<10 {
+		t.Errorf("%d bytes were loaded again", n)
+	}
+}
+
+// A drive that is not connected yet must not cost the progress, and moved files are not loaded again without a question.
+func TestDriveIsNotConnected(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"big.bin": 3 << 20})
+	engineDir, drive := t.TempDir(), filepath.Join(t.TempDir(), "drive")
+	away := drive + " away"
+	e := newEngine(t, engineDir)
+	j := s.addFile(t, e, "job_1", drive)
+	slow(t, e, j)
+	must(t, e.Pause(ctx, j))
+	paused := status(t, e, j).CompletedBytes
+	restart := func() {
+		t.Helper()
+		e.Shutdown()
+		e = newEngine(t, engineDir)
+		must(t, e.SetTorrentPolicy(ctx, "job_1", direct()))
+		must(t, e.SetDownloadLimit(ctx, j, 0))
+	}
+
+	must(t, os.Rename(drive, away))
+	restart()
+	if err := e.Resume(ctx, j); err == nil || !strings.Contains(err.Error(), "cannot be reached") {
+		t.Fatalf("without the drive: %v", err)
+	}
+	restart()
+	must(t, os.Rename(away, drive))
+	if st := status(t, e, j); st.RawState != statePaused || st.CompletedBytes != paused {
+		t.Fatalf("%d bytes before, then %+v", paused, st)
+	}
+	must(t, e.Resume(ctx, j))
+	inState(t, e, j, stateSeeding)
+
+	restart()
+	file := filepath.Join(drive, "Pictures", "big.bin")
+	must(t, os.Rename(file, file+".moved"))
+	if err := e.Resume(ctx, j); err == nil || !strings.Contains(err.Error(), "moved") {
+		t.Fatalf("with moved files: %v", err)
+	}
+	if _, err := os.Stat(file + partSuffix); err == nil {
+		t.Error("the torrent was loaded again")
+	}
+	must(t, os.WriteFile(file, []byte("something else"), 0o644))
+	it, _ := e.find(j.EngineID)
+	it.mu.Lock()
+	it.rec.Done = true
+	it.mu.Unlock()
+	for range 2 {
+		if err := e.Resume(ctx, j); err == nil || !strings.Contains(err.Error(), "was changed") {
+			t.Fatalf("with a changed file: %v", err)
+		}
+	}
+	must(t, os.Remove(file))
+	must(t, os.Rename(file+".moved", file+".old"))
+	if err := e.Resume(ctx, j); err == nil {
+		t.Fatal("with a deleted file")
+	}
+	must(t, e.Resume(ctx, j)) // now the user wants it
+	inState(t, e, j, stateSeeding)
+	s.check(t, filepath.Join(drive, "Pictures"), "big.bin")
+}
+
+// Somebody can wait for a torrent while it is removed.
+func TestRemovedTorrentStaysRemoved(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"a.bin": 100 << 10})
+	e := newEngine(t, t.TempDir())
+	j := s.addFile(t, e, "job_1", t.TempDir())
+	it, _ := e.find(j.EngineID)
+	must(t, e.RemoveTorrent(ctx, j.EngineID, false))
+	_ = it.stop()
+	_ = it.start()
+	_ = it.save()
+	_ = it.choose([]job.TorrentFileSelection{{Index: 0, Priority: job.PrioritySkip}})
+	if left, _ := os.ReadDir(e.dir); len(left) != 0 {
+		t.Errorf("the engine left %v", left)
+	}
+}
+
+// Files that are gone need space again, and files that cannot be deleted are not forgotten.
+func TestFilesThatAreGoneOrInUse(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"a.bin": 200 << 10, "b.bin": 200 << 10})
+	e, dir := newEngine(t, t.TempDir()), t.TempDir()
+	j := s.addFile(t, e, "job_1", dir)
+	must(t, e.Resume(ctx, j))
+	inState(t, e, j, stateSeeding)
+	must(t, e.Pause(ctx, j))
+	path := func(name string) string { return filepath.Join(dir, "Pictures", name) }
+	must(t, os.Remove(path("a.bin")))
+	select1(t, e, j, "nothing")
+	if n := status(t, e, j).CompletedBytes; n != 200<<10 {
+		t.Errorf("%d bytes count as loaded", n)
+	}
+	files, err := e.GetFiles(ctx, j.EngineID)
+	must(t, err)
+	if files[0].Progress+files[1].Progress != 100 {
+		t.Errorf("files %+v", files)
+	}
+
+	// A folder with something in it instead of the file cannot be deleted.
+	must(t, os.MkdirAll(filepath.Join(path("a.bin"), "x"), 0o755))
+	if err := e.RemoveTorrent(ctx, j.EngineID, true); err == nil {
+		t.Fatal("no error")
+	}
+	must(t, os.RemoveAll(path("a.bin")))
+	must(t, e.RemoveTorrent(ctx, j.EngineID, true))
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("left %v", left)
 	}
 }

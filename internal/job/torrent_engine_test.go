@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -66,12 +68,20 @@ func (e *ownTorrentEngine) Resume(_ context.Context, j *Job) error {
 	return e.resumeErr
 }
 
+func (e *ownTorrentEngine) AdoptTorrent(_ context.Context, infoHash, jobID string) error {
+	e.note("adopt " + infoHash + " " + jobID)
+	return nil
+}
+
 func (e *ownTorrentEngine) Cancel(_ context.Context, j *Job) error {
 	e.note("cancel " + j.EngineID)
 	return nil
 }
 
-func (e *ownTorrentEngine) RemoveTorrent(_ context.Context, infoHash string, _ bool) error {
+func (e *ownTorrentEngine) RemoveTorrent(_ context.Context, infoHash string, deleteFiles bool) error {
+	if deleteFiles {
+		infoHash += " with files"
+	}
 	e.note("remove " + infoHash)
 	return nil
 }
@@ -192,7 +202,7 @@ func TestMetadataLookupGoesOnAfterARestart(t *testing.T) {
 		}
 		want := []string{"policy a", "resume " + hash}
 		if known {
-			want = want[:1]
+			want = []string{"policy a", "adopt " + hash + " a"}
 		}
 		if calls := own.noted(); !slices.Equal(calls, want) {
 			t.Fatalf("known %v: calls %v", known, calls)
@@ -238,6 +248,130 @@ func TestRecoveryStartsTorrentsOfTheBuiltInEngineAgain(t *testing.T) {
 	}
 	if j, _ := recovered(t, StatusDownloading, func(e *ownTorrentEngine) { e.resumeErr = errors.New("torrent not found") }); j.Status != StatusFailed || !strings.Contains(j.Error, "torrent not found") {
 		t.Fatalf("got %s %q", j.Status, j.Error)
+	}
+	if j, _ := recovered(t, StatusDownloading, func(e *ownTorrentEngine) { e.resumeErr = errors.New("connect its drive") }); j.Status != StatusPaused || !strings.Contains(j.Error, "connect its drive") {
+		t.Fatalf("a drive that is not connected must pause the job: %s %q", j.Status, j.Error)
+	}
+}
+
+// What a torrent has loaded stays when a retry fails before its download starts.
+func TestFailedRetryKeepsTheData(t *testing.T) {
+	ctx := context.Background()
+	m, own, _, _ := setupTwoTorrentEngines(t)
+	own.getOwnershipFunc = func(string) (*TorrentOwnership, error) {
+		return &TorrentOwnership{Category: "godownloader", Tags: []string{"a"}}, nil
+	}
+	own.statusFunc = func(context.Context, *Job) (*EngineStatus, error) {
+		return &EngineStatus{Status: StatusFailed, RawState: "error", Error: "drive"}, nil
+	}
+	own.getTorrentInfoFunc = func(string) (*TorrentInfo, error) { return nil, errors.New("drive") }
+	_ = m.repo.Create(ctx, &Job{ID: "a", Type: TypeTorrent, Engine: "torrent", Status: StatusAnalyzing, Source: testMagnet})
+	m.acquireTorrentMetadata("a", testMagnet, "")
+	if j, _ := m.repo.GetByID(ctx, "a"); j.Status != StatusFailed {
+		t.Fatalf("got %s %q", j.Status, j.Error)
+	}
+	for _, call := range own.noted() {
+		if strings.HasPrefix(call, "remove") {
+			t.Fatalf("the data was removed: %v", own.noted())
+		}
+	}
+}
+
+// The space that a torrent already uses is not needed again.
+func TestRetryNeedsOnlyTheMissingSpace(t *testing.T) {
+	ctx := context.Background()
+	m, own, _, _ := setupTwoTorrentEngines(t)
+	drive := &regressionMockStorage{}
+	m.storageService = drive
+	own.getFilesFunc = func(string) ([]TorrentFile, error) {
+		return []TorrentFile{{Index: 0, Path: "a", Size: 1000, Progress: 90, Selected: true}, {Index: 1, Path: "b", Size: 500, Progress: 100, Selected: true}}, nil
+	}
+	_ = m.repo.Create(ctx, &Job{ID: "a", Type: TypeTorrent, Engine: "torrent", EngineID: "h", Status: StatusAwaitingSelection})
+	drive.preflightErrToReturn = errors.New("stop here")
+	_, _ = m.StartTorrentWithPolicy(ctx, "a", []TorrentFileSelection{{Index: 0, Priority: PriorityNormal}, {Index: 1, Priority: PrioritySkip}},
+		networkpolicy.SeedingPolicy{Mode: networkpolicy.SeedingModeNone})
+	if drive.lastPreflightTotal != 1000 || drive.lastPreflightComp != 900 {
+		t.Fatalf("total %d, loaded %d", drive.lastPreflightTotal, drive.lastPreflightComp)
+	}
+}
+
+func TestDeleteTouchesOnlyTheTorrentOfTheJob(t *testing.T) {
+	ctx := context.Background()
+	for _, c := range []struct {
+		name           string
+		status         JobStatus
+		loaded         int64
+		owner          string // job that the torrent in the engine belongs to
+		other          JobStatus
+		withFiles      bool
+		calls          []string
+		fileMustRemain bool
+	}{
+		{"torrent of another job", StatusFailed, 0, "b", StatusDownloading, false, nil, true},
+		{"torrent and files of another job", StatusFailed, 10, "b", StatusDownloading, true, nil, true},
+		{"finished files of another job", StatusCancelled, 10, "", StatusCompleted, true, []string{"remove h"}, true},
+		{"own torrent, the engine deletes", StatusFailed, 0, "a", "", true, []string{"remove h with files"}, true},
+		{"own torrent, files also of another job", StatusFailed, 10, "a", StatusDownloading, true, []string{"remove h"}, true},
+		{"own torrent, files stay", StatusFailed, 10, "a", "", false, []string{"remove h"}, true},
+		{"never written", StatusCancelled, 0, "", "", true, []string{"remove h"}, true},
+		{"finished file of a cancelled torrent", StatusCancelled, 10, "", "", true, []string{"remove h"}, false},
+		{"completed", StatusCompleted, 4, "", "", true, []string{"remove h"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			m, own, _, _ := setupTwoTorrentEngines(t)
+			own.getOwnershipFunc = func(string) (*TorrentOwnership, error) {
+				if c.owner == "" {
+					return nil, nil
+				}
+				return &TorrentOwnership{Category: "godownloader", Tags: []string{c.owner}}, nil
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "film.mkv")
+			if err := os.WriteFile(path, []byte("film"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			repo := m.torrentRepo.(*fakeTorrentRepository)
+			add := func(id string, status JobStatus) {
+				_ = m.repo.Create(ctx, &Job{ID: id, Type: TypeTorrent, Engine: "torrent", EngineID: "h", Status: status, DestinationDir: dir, CompletedBytes: c.loaded})
+				repo.torrentJobs[id] = &TorrentJobRecord{JobID: id, InfoHash: "h"}
+				repo.torrentFiles[id] = []TorrentFileRecord{{JobID: id, Path: "film.mkv", Size: 4, Selected: true}}
+			}
+			add("a", c.status)
+			if c.other != "" {
+				add("b", c.other)
+			}
+			if err := m.Delete(ctx, "a", DeleteJobOptions{DeleteFiles: c.withFiles}); err != nil {
+				t.Fatal(err)
+			}
+			if calls := own.noted(); !slices.Equal(calls, c.calls) {
+				t.Errorf("calls %v, want %v", calls, c.calls)
+			}
+			if _, err := os.Stat(path); (err == nil) != c.fileMustRemain {
+				t.Errorf("the file: %v", err)
+			}
+		})
+	}
+}
+
+func TestDeleteWaitsUntilTheOwnerIsKnown(t *testing.T) {
+	ctx := context.Background()
+	m, own, _, _ := setupTwoTorrentEngines(t)
+	own.getOwnershipFunc = func(string) (*TorrentOwnership, error) { return nil, errors.New("no answer") }
+	_ = m.repo.Create(ctx, &Job{ID: "a", Type: TypeTorrent, Engine: "torrent", EngineID: "h", Status: StatusFailed})
+	if err := m.Delete(ctx, "a", DeleteJobOptions{}); err == nil || len(own.noted()) != 0 {
+		t.Fatalf("got %v, calls %v", err, own.noted())
+	}
+	if j, _ := m.repo.GetByID(ctx, "a"); j == nil {
+		t.Fatal("the job is gone")
+	}
+}
+
+func TestRetryRemembersWhatTheTorrentHas(t *testing.T) {
+	own, other := &Job{Type: TypeTorrent, Engine: "torrent", CompletedBytes: 5}, &Job{Type: TypeTorrent, Engine: "qbittorrent", CompletedBytes: 5}
+	resetForRetry(own)
+	resetForRetry(other)
+	if own.CompletedBytes != 5 || other.CompletedBytes != 0 {
+		t.Fatalf("built-in %d, qBittorrent %d", own.CompletedBytes, other.CompletedBytes)
 	}
 }
 

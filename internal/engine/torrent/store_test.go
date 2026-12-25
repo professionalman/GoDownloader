@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/anacrolix/torrent/metainfo"
 )
@@ -262,5 +263,79 @@ func TestManyFilesStayWithinTheLimit(t *testing.T) {
 	}
 	if _, err := s.close(); err != nil || s.openFiles.Load() != 0 {
 		t.Errorf("%d files are still open, %v", s.openFiles.Load(), err)
+	}
+}
+
+// When data did not reach the drive nobody knows which pieces are good: the last list stays valid, not a newer one.
+func TestDataThatDidNotReachTheDrive(t *testing.T) {
+	data := make([]byte, 100)
+	info := multi("T", file(100, "a"))
+	s, err := newStore(t.TempDir(), filepath.Join(t.TempDir(), "hash"), info, layout(info, free), []bool{true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePieces(t, s, data, 0, 1)
+	for _, f := range s.files {
+		if f.f != nil {
+			f.f.Close() // the next flush fails
+		}
+	}
+	for range 2 {
+		if _, err := s.checkpoint(); err == nil {
+			t.Fatal("the pieces were reported as stored")
+		}
+	}
+	if _, err := s.close(); err == nil {
+		t.Fatal("the pieces were reported as stored at the end")
+	}
+}
+
+func TestOddTorrentsAreRefused(t *testing.T) {
+	deep := make([]string, 5000)
+	for i := range deep {
+		deep[i] = "d"
+	}
+	var inner, tree metainfo.FileTree
+	inner.File.Length, inner.File.PiecesRoot = 1, strings.Repeat("x", 32)
+	folder := metainfo.FileTree{Dir: map[string]metainfo.FileTree{"a": inner}}
+	folder.File.Length = 1 << 62
+	tree.Dir = map[string]metainfo.FileTree{"x": folder}
+	v2 := &metainfo.Info{MetaVersion: 2, PieceLength: 3 << 14, FileTree: metainfo.FileTree{}}
+	for name, info := range map[string]*metainfo.Info{
+		"no piece size":        {Name: "x", Length: 5},
+		"huge piece size":      {Name: "x", Length: 5, PieceLength: 1 << 40, Pieces: make([]byte, 20)},
+		"huge file":            {Name: "x", Length: 1 << 60, PieceLength: 1, Pieces: make([]byte, 20)},
+		"sum too large":        {Name: "x", PieceLength: 1 << 30, Files: []metainfo.FileInfo{file(1<<50, "a"), file(1<<50, "b")}},
+		"negative":             {Name: "x", Length: -1, PieceLength: 16},
+		"too few pieces":       {Name: "x", Length: 100, PieceLength: 16, Pieces: make([]byte, 20)},
+		"too many pieces":      {Name: "x", Length: 5, PieceLength: 16, Pieces: make([]byte, 40)},
+		"half a hash":          {Name: "x", Length: 5, PieceLength: 16, Pieces: make([]byte, 21)},
+		"folders without end":  multi("x", file(1, deep...)),
+		"piece size of 48 KiB": v2,
+		"folder with a size":   {MetaVersion: 2, PieceLength: 16 << 10, FileTree: tree},
+	} {
+		if check(info) == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := check(multi("x", file(20, "a"), file(0, "b"), file(1, "c"))); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestManyEqualNames(t *testing.T) {
+	files := make([]metainfo.FileInfo, 30000)
+	for i := range files {
+		files[i] = file(1, "Same", "name.txt")
+	}
+	seen := map[string]bool{}
+	for start, f := time.Now(), layout(multi("T", files...), free); len(f) > 0; f = f[1:] {
+		if seen[f[0].rel] {
+			t.Fatalf("%q is used twice", f[0].rel)
+		}
+		seen[f[0].rel] = true
+		if time.Since(start) > 10*time.Second {
+			t.Fatal("this takes too long")
+		}
 	}
 }

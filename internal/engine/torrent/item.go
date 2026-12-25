@@ -61,6 +61,7 @@ type run struct {
 	conn     connection
 	client   *lib.Client
 	torrent  *lib.Torrent
+	gate     *gate
 	store    *store // nil while the content of a magnet link is looked up
 	down, up *rate.Limiter
 
@@ -124,6 +125,24 @@ func (it *item) have(f fileEntry) (n int64) {
 	return n
 }
 
+// onDrive is have without a file that the user deleted. While the drive is not connected nobody knows. It needs mu.
+func (it *item) onDrive(f fileEntry) int64 {
+	n := it.have(f)
+	if n == 0 || it.run != nil {
+		return n
+	}
+	path := filepath.Join(it.rec.SavePath, filepath.FromSlash(f.rel))
+	for _, path := range []string{path, path + partSuffix} {
+		if size, err := sizeOf(path); err != nil || size >= 0 {
+			return n
+		}
+	}
+	if _, err := os.Stat(it.rec.SavePath); err != nil {
+		return n
+	}
+	return 0
+}
+
 // recount works out the progress of a torrent that does not run. It needs mu.
 func (it *item) recount() {
 	it.done, it.complete = 0, it.info != nil && it.rec.Started
@@ -131,9 +150,10 @@ func (it *item) recount() {
 		if it.rec.Priorities[i] == job.PrioritySkip {
 			continue
 		}
-		it.done += it.have(f)
-		if it.complete && sizeOf(filepath.Join(it.rec.SavePath, filepath.FromSlash(f.rel))) != f.length {
-			it.complete = false
+		it.done += it.onDrive(f)
+		if it.complete {
+			size, err := sizeOf(filepath.Join(it.rec.SavePath, filepath.FromSlash(f.rel)))
+			it.complete = err == nil && size == f.length
 		}
 	}
 	it.complete = it.complete && it.done == it.size()
@@ -167,6 +187,10 @@ func (it *item) stop() error {
 	it.op.Lock()
 	defer it.op.Unlock()
 	it.mu.Lock()
+	if it.removed {
+		it.mu.Unlock()
+		return nil
+	}
 	it.rec.Stopped = true
 	err := it.save()
 	it.mu.Unlock()
@@ -195,10 +219,17 @@ func (it *item) connect() error {
 	if err != nil {
 		return err
 	}
+	conn.local = it.e.local
 	r := &run{
-		conn: conn, down: rate.NewLimiter(rate.Inf, burst), up: rate.NewLimiter(rate.Inf, 1<<20),
+		conn: conn, gate: newGate(conn, rec.Trackers), down: rate.NewLimiter(rate.Inf, burst), up: rate.NewLimiter(rate.Inf, 1<<20),
 		quit: make(chan struct{}), stopped: make(chan struct{}), last: time.Now(), saved: time.Now(),
 	}
+	connected := false
+	defer func() {
+		if !connected {
+			r.gate.close()
+		}
+	}()
 	setLimit(r.down, rec.DownloadLimit)
 	setLimit(r.up, rec.UploadLimit)
 	spec, err := it.spec(conn)
@@ -212,6 +243,9 @@ func (it *item) connect() error {
 		if err := it.claimNames(); err != nil {
 			return err
 		}
+		if err := it.checkDrive(); err != nil {
+			return err
+		}
 		if r.store, err = newStore(rec.SavePath, it.e.restPath(rec.Hash), info, it.files, it.wanted(), rec.Pieces); err != nil {
 			return err
 		}
@@ -221,10 +255,14 @@ func (it *item) connect() error {
 		return errors.New("GoDownloader is closing")
 	}
 	cfg := conn.config(private, r.down, r.up)
+	r.gate.apply(cfg)
 	if it.e.adjust != nil {
 		it.e.adjust(cfg)
 	}
 	if r.client, err = conn.open(cfg); err != nil {
+		if r.store != nil {
+			_, _ = r.store.close()
+		}
 		return err
 	}
 	if r.torrent, _, err = r.client.AddTorrentSpec(spec); err == nil && info != nil && r.torrent.Info() == nil {
@@ -247,8 +285,10 @@ func (it *item) connect() error {
 	if !private {
 		r.torrent.AddPeers(it.peers)
 	}
+	connected = true
 	it.mu.Lock()
 	it.run = r
+	it.complete = it.complete && r.store != nil && r.store.finished() // files can be gone since the last look
 	it.mu.Unlock()
 	go it.loop(r)
 	return nil
@@ -286,6 +326,34 @@ func (it *item) claimNames() error {
 	return it.save()
 }
 
+// checkDrive makes sure that files which seem to be gone really are. A drive can be connected later than GoDownloader starts;
+// without this check the torrent would forget what it has and load everything again.
+func (it *item) checkDrive() error {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	if _, err := os.Stat(it.rec.SavePath); err != nil && slices.ContainsFunc(it.rec.Pieces, func(b byte) bool { return b != 0 }) {
+		return fmt.Errorf("the folder %s cannot be reached. Connect its drive or create the folder again, then try again", it.rec.SavePath)
+	}
+	if !it.rec.Done {
+		return nil
+	}
+	for i, f := range it.files {
+		if it.rec.Priorities[i] == job.PrioritySkip {
+			continue
+		}
+		if size, err := sizeOf(filepath.Join(it.rec.SavePath, filepath.FromSlash(f.rel))); err != nil {
+			return err
+		} else if size >= 0 && size != f.length {
+			return errChanged(f.rel)
+		} else if size != f.length {
+			it.rec.Done = false
+			it.recount()
+			return errors.New("its files were moved or deleted, so they are not shared any more. Continue the torrent to download them again")
+		}
+	}
+	return nil
+}
+
 // spec describes the torrent for the library.
 func (it *item) spec(conn connection) (*lib.TorrentSpec, error) {
 	it.mu.Lock()
@@ -312,11 +380,12 @@ func (it *item) spec(conn connection) (*lib.TorrentSpec, error) {
 		}
 		spec = known
 	}
+	spec.Trackers = conn.trackers(spec.Trackers, false)
 	if len(it.rec.Trackers) > 0 {
-		spec.Trackers = append(spec.Trackers, it.rec.Trackers)
+		spec.Trackers = append(spec.Trackers, conn.trackers([][]string{it.rec.Trackers}, true)...)
 	}
-	spec.Trackers = conn.trackers(spec.Trackers)
-	spec.Webseeds = webSeeds(spec.Webseeds)
+	spec.Webseeds = conn.webSeeds(spec.Webseeds)
+	spec.PeerAddrs = peerAddresses(spec.PeerAddrs)
 	if conn.proxy != nil {
 		spec.DhtNodes = nil
 	}
@@ -335,6 +404,7 @@ func (it *item) shut() {
 	<-r.stopped
 	peers := r.torrent.KnownSwarm()
 	r.client.Close()
+	r.gate.close()
 	var have bitmap
 	var err error
 	if r.store != nil {
@@ -495,9 +565,9 @@ func (it *item) advance(r *run) {
 	done := it.loaded(r)
 	it.mu.Lock()
 	it.done = done
-	finished := !it.complete && r.store.finished()
+	finished := !(it.complete && it.rec.Done) && r.store.finished()
 	if finished {
-		it.complete, it.done = true, it.size()
+		it.complete, it.rec.Done, it.done = true, true, it.size()
 	}
 	enough := it.complete && it.enoughSeeded()
 	if enough {
@@ -557,11 +627,18 @@ func (it *item) choose(selections []job.TorrentFileSelection) error {
 	it.op.Lock()
 	defer it.op.Unlock()
 	it.mu.Lock()
+	if it.removed {
+		it.mu.Unlock()
+		return errNotFound
+	}
 	if it.info == nil {
 		it.mu.Unlock()
 		return errors.New("the files of the torrent are not known yet")
 	}
 	priorities := slices.Clone(it.rec.Priorities)
+	if it.run == nil {
+		it.recount() // the manager asks next how much is missing
+	}
 	it.mu.Unlock()
 	for _, s := range selections {
 		if s.Index < 0 || s.Index >= len(priorities) || !job.ValidPriority(s.Priority) {
@@ -588,7 +665,7 @@ func (it *item) choose(selections []job.TorrentFileSelection) error {
 			}
 		}
 	}
-	it.rec.Priorities = priorities
+	it.rec.Priorities, it.rec.Done = priorities, false
 	it.recount()
 	err := it.save()
 	it.mu.Unlock()
@@ -598,15 +675,14 @@ func (it *item) choose(selections []job.TorrentFileSelection) error {
 	return it.open()
 }
 
-// remove forgets the torrent. Finished files stay unless deleteFiles is set.
+// remove forgets the torrent. Finished files stay unless deleteFiles is set; when they cannot be deleted, the torrent stays too.
 func (it *item) remove(deleteFiles bool) error {
 	it.op.Lock()
 	defer it.op.Unlock()
 	it.shut()
 	it.mu.Lock()
 	defer it.mu.Unlock()
-	it.removed = true
-	if it.rec.Started {
+	if it.rec.Started && !it.removed {
 		var err error
 		for attempt := 0; attempt < 10; attempt++ {
 			if err = removeUnfinished(it.rec.SavePath, it.files, deleteFiles); err == nil {
@@ -614,10 +690,15 @@ func (it *item) remove(deleteFiles bool) error {
 			}
 			time.Sleep(100 * time.Millisecond) // a virus scanner can hold a file for a moment
 		}
-		if err != nil {
+		if err != nil && deleteFiles {
+			it.rec.Stopped = true
+			it.recount()
+			return errors.Join(fmt.Errorf("the files could not be deleted: %w", err), it.save())
+		} else if err != nil {
 			log.Printf("torrent %s: some unfinished files could not be deleted: %v", it.rec.Hash, err)
 		}
 	}
+	it.removed = true
 	it.e.forget(it)
 	for _, path := range []string{it.e.restPath(it.rec.Hash) + partSuffix, it.e.infoPath(it.rec.Hash)} {
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {

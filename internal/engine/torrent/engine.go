@@ -47,7 +47,8 @@ var (
 type Engine struct {
 	dir      string
 	interval time.Duration
-	adjust   func(*lib.ClientConfig) // tests stay on this PC
+	adjust   func(*lib.ClientConfig) // for tests
+	local    bool                    // see connection
 	closed   atomic.Bool
 
 	mu       sync.Mutex
@@ -241,6 +242,10 @@ func (e *Engine) AdoptTorrent(_ context.Context, hash, jobID string) error {
 		return err
 	}
 	it.mu.Lock()
+	if it.removed {
+		it.mu.Unlock()
+		return errNotFound
+	}
 	it.rec.JobID = jobID
 	it.rec.Failure = ""
 	lookUp := it.info == nil && it.run == nil
@@ -269,8 +274,8 @@ func (e *Engine) GetFiles(_ context.Context, hash string) ([]job.TorrentFile, er
 		if !it.complete || it.rec.Priorities[i] == job.PrioritySkip {
 			if live != nil {
 				done = live[f.index].BytesCompleted()
-			} else {
-				done = it.have(f)
+			} else if done = it.have(f); it.rec.Priorities[i] != job.PrioritySkip {
+				done = it.onDrive(f)
 			}
 		}
 		files[i] = job.TorrentFile{
@@ -472,6 +477,9 @@ func (e *Engine) setLimits(hash string, set func(*item)) error {
 	}
 	it.mu.Lock()
 	defer it.mu.Unlock()
+	if it.removed {
+		return errNotFound
+	}
 	set(it)
 	return it.save()
 }
@@ -540,7 +548,8 @@ func (e *Engine) AddTrackers(_ context.Context, j *job.Job, trackers []string) e
 		}
 		it.rec.Trackers = append(it.rec.Trackers, added...)
 		if r := it.run; r != nil && len(added) > 0 {
-			r.torrent.AddTrackers(r.conn.trackers([][]string{added}))
+			r.gate.allow(added...)
+			r.torrent.AddTrackers(r.conn.trackers([][]string{added}, true))
 		}
 	})
 }

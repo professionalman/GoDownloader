@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -1901,7 +1902,7 @@ loop:
 		j.EngineID = infoHash
 		fail(normErr)
 
-		if infoHash != "" {
+		if infoHash != "" && !keepsTorrentData(ctx, torrentEng, infoHash) {
 			_ = torrentEng.RemoveTorrent(ctx, infoHash, false)
 		}
 		return
@@ -2057,10 +2058,23 @@ func (m *Manager) StartTorrentWithPolicy(ctx context.Context, id string, selecti
 		fileSizeMap[f.Index] = f.Size
 	}
 
-	selectedBytes := int64(0)
+	selectedBytes, loadedBytes := int64(0), int64(0) // a torrent can go on after an error
 	for _, s := range selections {
 		if s.Priority != PrioritySkip {
 			selectedBytes += fileSizeMap[s.Index]
+		}
+	}
+	if keepsTorrentData(ctx, torrentEng, j.EngineID) {
+		loaded := make(map[int]int64)
+		for _, f := range existingFiles {
+			if f.Selected { // the data of another one is loaded again
+				loaded[f.Index] = int64(float64(f.Size) * min(f.Progress, 100) / 100)
+			}
+		}
+		for _, s := range selections {
+			if s.Priority != PrioritySkip {
+				loadedBytes += loaded[s.Index]
+			}
 		}
 	}
 
@@ -2070,7 +2084,7 @@ func (m *Manager) StartTorrentWithPolicy(ctx context.Context, id string, selecti
 		targetDir = m.downloadDir
 	}
 	if m.storageService != nil {
-		if preflightErr := m.storageService.Preflight(ctx, targetDir, j.WorkDir, selectedBytes, 0); preflightErr != nil {
+		if preflightErr := m.storageService.Preflight(ctx, targetDir, j.WorkDir, selectedBytes, loadedBytes); preflightErr != nil {
 			return nil, mapStorageError(preflightErr)
 		}
 	}
@@ -2858,7 +2872,15 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 		}
 	}
 
+	var filesInUse map[string]bool
+	if opts.DeleteFiles && len(torrentFiles) > 0 {
+		if filesInUse, err = m.torrentFilesInUse(ctx, j); err != nil {
+			return &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to check the files of other torrents: %v", err)}
+		}
+	}
+
 	// 4. External engine cleanup
+	filesDeleted := false
 	if isTorrentJob(j) {
 		if engineID != "" {
 			eng, ok := m.engines.Get(torrentEngineOf(j))
@@ -2877,7 +2899,18 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 					Message: "registered engine does not implement torrent interface",
 				}
 			}
-			err := torrentEng.RemoveTorrent(ctx, engineID, false)
+			own, foreign, err := m.torrentOwner(ctx, torrentEng, engineID, id)
+			if err != nil {
+				log.Printf("Delete: could not check who owns torrent %s: %v", engineID, err)
+			} else if foreign {
+				log.Printf("Delete: torrent %s belongs to another job than %s, left in its engine", engineID, id)
+			} else {
+				// The built-in engine knows which files it made. Any other one is never asked to delete files.
+				_, keepsRecord := eng.(ITorrentPolicyReceiver)
+				shared := slices.ContainsFunc(torrentFiles, func(f TorrentFileRecord) bool { return filesInUse[torrentPathKey(j.DestinationDir, f.Path)] })
+				filesDeleted = opts.DeleteFiles && own && keepsRecord && !shared
+				err = torrentEng.RemoveTorrent(ctx, engineID, filesDeleted)
+			}
 			if err != nil {
 				errLower := strings.ToLower(err.Error())
 				if !strings.Contains(errLower, "not found") && !strings.Contains(errLower, "torrent_not_found") {
@@ -2894,13 +2927,18 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 
 	// 5. Safe user file deletion (if opts.DeleteFiles == true)
 	if opts.DeleteFiles {
-		if isTorrentJob(j) {
+		if isTorrentJob(j) && filesDeleted {
+			log.Printf("Delete: the engine deleted the files of job %s", id)
+		} else if isTorrentJob(j) {
 			if len(torrentFiles) > 0 && j.DestinationDir != "" {
 				for _, f := range torrentFiles {
 					if !f.Selected || f.Path == "" {
 						continue
 					}
 					fullPath := filepath.Join(j.DestinationDir, f.Path)
+					if filesInUse[torrentPathKey(j.DestinationDir, f.Path)] || !madeByTorrent(j, fullPath, f.Size) {
+						continue
+					}
 					if err := os.Remove(fullPath); err != nil && !os.IsNotExist(err) {
 						log.Printf("Delete: failed to delete torrent file %q for job %s: %v", fullPath, id, err)
 						return &AppError{
@@ -2918,7 +2956,8 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 					}
 				}
 			}
-			if j.FinalPath != "" && filepath.Clean(j.FinalPath) != filepath.Clean(j.DestinationDir) && isPathInsideDir(j.FinalPath, j.DestinationDir) {
+			if j.FinalPath != "" && filepath.Clean(j.FinalPath) != filepath.Clean(j.DestinationDir) && isPathInsideDir(j.FinalPath, j.DestinationDir) &&
+				!filesInUse[torrentPathKey(j.FinalPath, "")] && j.Status == StatusCompleted {
 				_ = os.Remove(j.FinalPath)
 			}
 		} else if j.Type == TypeDownload || j.Engine == "aria2" {
@@ -3203,7 +3242,7 @@ func (m *Manager) dropUnusedQueueEntry(ctx context.Context, id string, cause err
 // after it, and until then the user must be asked before Cancel deletes it.
 func resetForRetry(j *Job) {
 	j.Error = ""
-	if j.Type != TypeDownload {
+	if j.Type != TypeDownload && !(j.Type == TypeTorrent && j.Engine == string(EngineFamilyTorrent)) { // these two go on with what is there
 		j.Progress = 0
 		j.CompletedBytes = 0
 	}
@@ -4410,6 +4449,12 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		if qj.Action == QueueActionStart || preflightCompleted > preflightTotal {
 			preflightCompleted = 0
 		}
+		if _, ok := eng.(ITorrentPolicyReceiver); ok {
+			// A retry goes on with what is on the drive, and files can be gone since the last time.
+			if st, statusErr := eng.Status(ctx, j); statusErr == nil && st != nil {
+				preflightCompleted = min(max(st.CompletedBytes, 0), preflightTotal)
+			}
+		}
 	}
 
 	if m.storageService != nil {
@@ -5026,7 +5071,14 @@ func (m *Manager) removeCompletedTorrent(ctx context.Context, j *Job) error {
 		return fmt.Errorf("engine %q does not support torrent operations", j.Engine)
 	}
 
-	err := torrentEng.RemoveTorrent(ctx, j.EngineID, false)
+	_, foreign, err := m.torrentOwner(ctx, torrentEng, j.EngineID, j.ID)
+	if err != nil {
+		return fmt.Errorf("could not check who owns the torrent: %w", err)
+	}
+	if foreign {
+		return nil
+	}
+	err = torrentEng.RemoveTorrent(ctx, j.EngineID, false)
 	if err != nil {
 		errStr := strings.ToLower(err.Error())
 		if strings.Contains(errStr, "not found") || strings.Contains(errStr, "404") || strings.Contains(errStr, "already") {

@@ -24,6 +24,8 @@ updates. GoDownloader does not control that.
   - While a torrent is downloaded or shared, the built-in engine connects to its trackers, to web servers named in it, to the
     public network for finding other people (DHT), and to the PCs of those people. **All of them see your IP address and which
     torrent it is.** You also upload to those people while you download.
+  - The addresses in a torrent come from strangers. The engine does not use trackers and web servers that are on your PC or in
+    your own network, except for trackers that you add yourself or with a tracker list. With your own proxy, the proxy looks up the names.
   - A torrent marked as private uses only its trackers, not the public network.
   - With a proxy that you enter in GoDownloader, everything goes through the proxy. What a proxy cannot carry is left out: the
     public network and some trackers. If the proxy does not work, nothing is connected directly.

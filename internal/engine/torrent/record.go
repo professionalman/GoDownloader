@@ -30,6 +30,7 @@ type record struct {
 	Stopped bool   `json:"stopped"`
 	Started bool   `json:"started"` // files or folders of this torrent can exist
 	Pieces  []byte `json:"pieces,omitempty"`
+	Done    bool   `json:"done,omitempty"` // every chosen file was complete
 
 	DownloadLimit int64    `json:"downloadLimit,omitempty"`
 	UploadLimit   int64    `json:"uploadLimit,omitempty"`
@@ -48,6 +49,9 @@ func (e *Engine) restPath(hash string) string   { return filepath.Join(e.dir, ha
 
 // save writes the record. It needs it.mu.
 func (it *item) save() error {
+	if it.removed {
+		return nil // somebody waited while the torrent was removed
+	}
 	data, err := json.Marshal(it.rec)
 	if err != nil {
 		return err
@@ -103,13 +107,8 @@ func (it *item) setMetainfo(mi *metainfo.MetaInfo) error {
 	if err != nil {
 		return fmt.Errorf("the torrent is damaged: %w", err)
 	}
-	if info.PieceLength <= 0 || info.NumPieces() == 0 && info.TotalLength() > 0 {
-		return errors.New("the torrent is damaged: it has no pieces")
-	}
-	for _, fi := range info.UpvertedFiles() {
-		if fi.Length < 0 {
-			return errors.New("the torrent is damaged: a file has a negative size")
-		}
+	if err := check(&info); err != nil {
+		return fmt.Errorf("the torrent is damaged: %w", err)
 	}
 	it.e.names.Lock()
 	defer it.e.names.Unlock()
@@ -133,6 +132,69 @@ func (it *item) setMetainfo(mi *metainfo.MetaInfo) error {
 	}
 	it.e.claimed[claim(it.rec.SavePath, it.rec.top())] = it.rec.Hash
 	it.mi, it.info, it.files = mi, &info, files
+	return nil
+}
+
+const (
+	maxPieces  = 1 << 21 // 2 TB with pieces of 1 MB
+	maxFolders = 100     // inside each other
+)
+
+// check refuses a torrent whose numbers do not fit together. It comes from strangers, and calculating with them could take
+// for ever or use up the memory.
+func check(info *metainfo.Info) error {
+	size := info.PieceLength
+	if size <= 0 || size > 1<<30 {
+		return errors.New("its piece size is not valid")
+	}
+	if info.HasV2() && (size < 16<<10 || size&(size-1) != 0) {
+		return errors.New("its piece size is not valid")
+	}
+	if info.HasV2() {
+		if err := info.FileTree.Validate(); err != nil {
+			return err
+		}
+	}
+	var total, pieces int64
+	add := func(fi metainfo.FileInfo) error {
+		if fi.Length < 0 || fi.Length > 1<<50 {
+			return errors.New("the size of a file is not valid")
+		}
+		if len(fi.BestPath()) > maxFolders {
+			return errors.New("it has too many folders inside each other")
+		}
+		total += fi.Length
+		pieces += (fi.Length + size - 1) / size
+		if total > 1<<50 {
+			return errors.New("its size is not valid")
+		}
+		return nil
+	}
+	for _, fi := range info.UpvertedFiles() {
+		if err := add(fi); err != nil {
+			return err
+		}
+	}
+	if info.HasV1() {
+		// A torrent of both versions has two lists of its files. Only the first has padding between them.
+		inV2 := pieces
+		total = 0
+		for fi := range info.UpvertedV1Files() {
+			if err := add(fi); err != nil {
+				return err
+			}
+		}
+		pieces = (total + size - 1) / size
+		if int64(len(info.Pieces)) != pieces*20 || info.HasV2() && inV2 != pieces {
+			return errors.New("the number of pieces does not fit its size")
+		}
+	}
+	if int64(info.NumPieces()) != pieces {
+		return errors.New("the number of pieces does not fit its size")
+	}
+	if pieces > maxPieces || pieces == 0 && total > 0 {
+		return errors.New("it has too many pieces")
+	}
 	return nil
 }
 
