@@ -316,6 +316,10 @@ func (s *StorageService) CleanupWorkDir(ctx context.Context, jobID, workDir stri
 		return err
 	}
 	if err := removeAllFunc(workDir); err != nil {
+		// A download that is being stopped can have added a file since then.
+		if _, statErr := os.Stat(workDir); statErr == nil {
+			err = errors.Join(err, os.WriteFile(filepath.Join(workDir, WorkDirMarkerFilename), []byte(jobID+"\n"), 0o644))
+		}
 		return err
 	}
 	s.removeEmptyStagingFolder(workDir)

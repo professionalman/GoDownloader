@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -92,6 +93,38 @@ func TestFolderThatCannotBeDeletedKeepsItsMarker(t *testing.T) {
 	}
 	if err := open.Close(); err != nil {
 		t.Fatal(err)
+	}
+	if err := s.CleanupWorkDir(t.Context(), "job", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error(err)
+	}
+}
+
+// A download that is being stopped creates its file while the folder is being deleted.
+func TestFolderThatGetsAFileDuringTheCleanup(t *testing.T) {
+	dir := partialDir(t)
+	late := filepath.Join(dir, "late.part")
+	restore := SetRemoveAllFuncForTest(func(path string) error {
+		if err := os.WriteFile(late, nil, 0o644); err != nil {
+			return err
+		}
+		open, err := os.OpenFile(late, os.O_RDWR, 0)
+		if err != nil {
+			return err
+		}
+		defer open.Close()
+		if err := os.Remove(filepath.Join(dir, WorkDirMarkerFilename)); err != nil {
+			return err
+		}
+		return errors.New("late.part is in use")
+	})
+	s := &StorageService{}
+	err := s.CleanupWorkDir(t.Context(), "job", dir)
+	restore()
+	if err == nil {
+		t.Fatal("no error")
 	}
 	if err := s.CleanupWorkDir(t.Context(), "job", dir); err != nil {
 		t.Fatal(err)
