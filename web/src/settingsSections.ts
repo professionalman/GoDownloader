@@ -9,5 +9,6 @@ export type SettingsSection =
   | 'torrents'
   | 'trackers'
   | 'dependencies'
+  | 'browser'
   | 'diagnostics'
   | 'about';

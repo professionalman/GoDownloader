@@ -20,7 +20,7 @@ vi.mock('../bindings/downloader/cmd/desktop/desktopservice', () => {
     'DeleteMediaCookies', 'GetSyncSnapshot', 'GetEventsAfter', 'GetYtdlpToolStatus', 'GetMediaDependencyStatus',
     'InstallYtdlp', 'UpdateYtdlp', 'CheckYtdlpUpdate', 'GetDesktopPreferences', 'SetCloseToTray', 'SetAutostart',
     'ExportSupportBundle', 'GetAppVersion', 'RecordDiagnosticDelivery', 'RecordStateSyncCompleted',
-    'PickFolder', 'ShowJobFile',
+    'PickFolder', 'ShowJobFile', 'GetBrowserSettings', 'SetBrowserConnected', 'OpenExtensionFolder',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -40,6 +40,9 @@ describe('DesktopBackendClient IPC mapping', () => {
 
   type Case = { name: string; ipc: string; call: () => Promise<unknown>; args: unknown[] };
   const cases: Case[] = [
+    { name: 'browsers.getSettings', ipc: 'GetBrowserSettings', call: () => client.browsers.getSettings(), args: [] },
+    { name: 'browsers.setConnected', ipc: 'SetBrowserConnected', call: () => client.browsers.setConnected('edge', true), args: ['edge', true] },
+    { name: 'browsers.openExtensionFolder', ipc: 'OpenExtensionFolder', call: () => client.browsers.openExtensionFolder(), args: [] },
     { name: 'jobs.pauseJob', ipc: 'PauseJob', call: () => client.jobs.pauseJob('j'), args: ['j'] },
     { name: 'jobs.resumeJob', ipc: 'ResumeJob', call: () => client.jobs.resumeJob('j'), args: ['j'] },
     { name: 'jobs.retryJob', ipc: 'RetryJob', call: () => client.jobs.retryJob('j'), args: ['j'] },

@@ -3,6 +3,7 @@ import {
   ArrowDownToLine,
   FileArchive,
   FolderTree,
+  Globe,
   HardDrive,
   Info,
   KeyRound,
@@ -17,6 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { AboutPanel } from './AboutPanel';
+import { BrowserPanel } from './BrowserPanel';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createCategory,
@@ -29,6 +31,7 @@ import {
   hasSupportBundle,
   exportSupportBundle,
   hasManagedToolSupport,
+  hasBrowserConnections,
   type DesktopPreferences,
 } from '../api';
 import type { AppSettings, Category, FilenameConflictPolicy, UpdateSettingsPayload } from '../types';
@@ -101,6 +104,7 @@ const baseSections: Array<{ id: SettingsSection; label: string; icon: typeof Set
   { id: 'torrents', label: 'Torrents', icon: Magnet },
   { id: 'trackers', label: 'Tracker Sources', icon: Radio },
   { id: 'dependencies', label: 'Dependencies', icon: Activity },
+  { id: 'browser', label: 'Browser', icon: Globe },
   { id: 'about', label: 'About', icon: Info },
 ];
 
@@ -131,9 +135,10 @@ function NotLoaded() {
 
 export function SettingsPanel({ settings, onSave, onClose, initialSection = 'general', onCategoriesChanged }: SettingsPanelProps) {
   const supportBundleSupported = hasSupportBundle();
+  const availableSections = baseSections.filter((item) => item.id !== 'browser' || hasBrowserConnections());
   const effectiveSections = supportBundleSupported
-    ? [...baseSections, { id: 'diagnostics' as SettingsSection, label: 'Diagnostics', icon: FileArchive }]
-    : baseSections;
+    ? [...availableSections, { id: 'diagnostics' as SettingsSection, label: 'Diagnostics', icon: FileArchive }]
+    : availableSections;
   const [section, setSection] = useState<SettingsSection>(() =>
     effectiveSections.some((item) => item.id === initialSection) ? initialSection : 'general',
   );
@@ -479,6 +484,12 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
               <div className="space-y-4">
                 <SectionTitle title="About" description="Open-source licences and notices." />
                 <AboutPanel />
+              </div>
+            )}
+            {section === 'browser' && (
+              <div className="space-y-4">
+                <SectionTitle title="Browser" description="Download links, pictures and videos with a right-click in your browser. Choose the browsers that may pass them to GoDownloader." />
+                <BrowserPanel />
               </div>
             )}
             {section === 'dependencies' && (

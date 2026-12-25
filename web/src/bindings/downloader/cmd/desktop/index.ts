@@ -7,6 +7,8 @@ export {
 };
 
 export type {
+    BrowserConnection,
+    BrowserSettings,
     DataRootInfo,
     DesktopPreferences,
     EventsReplayResult,

@@ -26,6 +26,18 @@ updates. GoDownloader does not control that.
 Update checks and the downloads of these programs use the proxy that is set in Windows, not the one in the settings of
 GoDownloader.
 
+## The browser extension
+
+The extension is optional and off until you add it. It works only when you choose one of its entries in the right-click menu
+or click its icon.
+
+- **Menu entry:** it passes on the address you clicked and the address of the page you were on, only to GoDownloader on this
+  PC. GoDownloader then asks the server of the file for it, like a browser: a server gets the full address of the page only
+  if the page is its own, and otherwise only the name of the site. This is the usual rule of browsers. If a page asks browsers
+  for a stricter one, the extension cannot see that.
+- **Icon:** it asks GoDownloader for its version.
+- It cannot read pages, cookies, passwords or your history, and it sends nothing over the internet.
+
 ## What is stored on your PC
 
 Everything is in `%APPDATA%\GoDownloader`, in your Windows profile. In some companies this folder is copied to a server when

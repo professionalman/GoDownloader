@@ -1,0 +1,151 @@
+// Package browserhost connects the browser extension with the running GoDownloader.
+//
+// The browser starts GoDownloader.exe as a "native messaging host" and gives it one message on its standard input (Host).
+// The host passes it on through a named pipe to the running GoDownloader (Listen), which it starts when necessary.
+// Integration tells the browsers where the host is.
+package browserhost
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/url"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"downloader/extension"
+)
+
+// Origin is the only caller the host accepts.
+const Origin = "chrome-extension://" + extension.ID + "/"
+
+const (
+	protocolVersion = 1
+	maxMessageSize  = 64 << 10
+	maxAddressSize  = 8 << 10
+)
+
+// Types of a Request.
+const (
+	TypePing = "ping"
+	TypeAdd  = "add"
+)
+
+// What was clicked in the browser.
+const (
+	KindLink  = "link"
+	KindMedia = "media"
+	KindPage  = "page"
+)
+
+// Request is a message of the extension.
+type Request struct {
+	Version  int    `json:"v"`
+	Type     string `json:"type"`
+	URL      string `json:"url,omitempty"`
+	Referrer string `json:"referrer,omitempty"` // the page the click was made on
+	Kind     string `json:"kind,omitempty"`
+}
+
+// Response is the answer to a Request. Error is a text for the user.
+type Response struct {
+	OK      bool   `json:"ok"`
+	App     string `json:"app,omitempty"`     // version of GoDownloader
+	Running bool   `json:"running,omitempty"` // whether GoDownloader is open, or only installed
+	Error   string `json:"error,omitempty"`
+}
+
+func failure(text string) Response { return Response{Error: text} }
+
+var (
+	errNotUnderstood  = errors.New("The browser extension and GoDownloader do not fit together. Update GoDownloader, then restart the browser.")
+	errAddressMissing = errors.New("The address to download is missing.")
+	errAddressTooLong = errors.New("This address is too long for GoDownloader.")
+	errAddressScheme  = errors.New("GoDownloader can download only web addresses (http and https) and magnet links.")
+	errAddressInvalid = errors.New("This address is not valid.")
+)
+
+// parseRequest reads and checks a message. The error is a text for the user.
+func parseRequest(data []byte) (Request, error) {
+	var req Request
+	if json.Unmarshal(data, &req) != nil || req.Version != protocolVersion {
+		return Request{}, errNotUnderstood
+	}
+	switch req.Type {
+	case TypePing:
+		return Request{Version: req.Version, Type: TypePing}, nil
+	case TypeAdd:
+	default:
+		return Request{}, errNotUnderstood
+	}
+	if req.Kind != KindLink && req.Kind != KindMedia && req.Kind != KindPage {
+		return Request{}, errNotUnderstood
+	}
+	req.URL = strings.TrimSpace(req.URL)
+	switch {
+	case req.URL == "":
+		return Request{}, errAddressMissing
+	case len(req.URL) > maxAddressSize:
+		return Request{}, errAddressTooLong
+	case !utf8.ValidString(req.URL) || strings.ContainsFunc(req.URL, unicode.IsControl):
+		return Request{}, errAddressInvalid
+	}
+	if len(req.URL) >= len("magnet:") && strings.EqualFold(req.URL[:len("magnet:")], "magnet:") {
+		if req.Kind != KindLink {
+			return Request{}, errAddressScheme
+		}
+	} else if u, err := url.Parse(req.URL); err != nil {
+		return Request{}, errAddressInvalid
+	} else if u.Scheme != "http" && u.Scheme != "https" {
+		return Request{}, errAddressScheme
+	} else if u.Host == "" {
+		return Request{}, errAddressInvalid
+	}
+	req.Referrer = cleanReferrer(req.Referrer)
+	return req, nil
+}
+
+// cleanReferrer returns the address of a page as a browser would pass it on: without a fragment, a user name and a
+// password. Anything that is not the address of a web page becomes "": the download works without it.
+func cleanReferrer(address string) string {
+	if len(address) > maxAddressSize || strings.ContainsFunc(address, unicode.IsControl) {
+		return ""
+	}
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	u.User, u.Fragment, u.RawFragment = nil, "", ""
+	return u.String()
+}
+
+var errMessageSize = errors.New("message is empty or too long")
+
+// readMessage reads one message: its length as a 32-bit little-endian number, then as many bytes.
+func readMessage(r io.Reader) ([]byte, error) {
+	var size uint32
+	if err := binary.Read(r, binary.LittleEndian, &size); err != nil {
+		return nil, err
+	}
+	if size == 0 || size > maxMessageSize {
+		return nil, errMessageSize
+	}
+	data := make([]byte, size)
+	_, err := io.ReadFull(r, data)
+	return data, err
+}
+
+// writeMessage writes length and content in one call.
+func writeMessage(w io.Writer, message any) error {
+	data, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	if len(data) > maxMessageSize {
+		return errMessageSize
+	}
+	_, err = w.Write(append(binary.LittleEndian.AppendUint32(nil, uint32(len(data))), data...))
+	return err
+}

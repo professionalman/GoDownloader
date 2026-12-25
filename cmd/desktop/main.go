@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"downloader/build"
+	"downloader/internal/browserhost"
 	"downloader/internal/config"
 	"downloader/web"
 
@@ -145,6 +146,12 @@ func runDesktop(args []string) int {
 	service.setLifecycle(lifecycle)
 	service.updates = newUpdateService(dataRoot, dbPath, lifecycle.RequestQuit)
 	go service.updates.Run(context.Background(), time.Minute, 24*time.Hour) // notify only; installing needs a click
+	if self, err := os.Executable(); err == nil {
+		service.browsers = browserhost.NewIntegration(dataRoot, self, browserhost.UserRegistry{})
+		if err := service.browsers.Repair(); err != nil {
+			log.Printf("Desktop: the files for the browser extension were not renewed: %v", err)
+		}
+	}
 	wailsApp.RegisterService(application.NewService(service))
 
 	// Wire application event bus to Wails native events
@@ -170,6 +177,11 @@ func runDesktop(args []string) int {
 	running.Store(service)
 
 	mainWindow.OnWindowEvent(events.Common.WindowRuntimeReady, func(*application.WindowEvent) { wailsErrs.started.Store(true) })
+
+	// Not before the application runs: a request may show the window.
+	wailsApp.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		lifecycle.ListenToBrowsers(dataRoot, service.answerBrowser)
+	})
 
 	// Intercept window close to keep background backend running (Close-to-tray)
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
@@ -235,6 +247,7 @@ func runDesktop(args []string) int {
 	}
 
 	runErr := wailsApp.Run()
+	lifecycle.stopListeningToBrowsers()
 
 	// Shutdown application runtime upon exit (idempotent with the tray Quit path) and end the worker lifetime.
 	_ = core.Shutdown(5 * time.Second)

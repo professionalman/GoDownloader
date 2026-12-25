@@ -29,6 +29,9 @@ func init() { testChild = runTestChild }
 // runTestChild is a process of its own: "start" is a start of the program with the given arguments, the other modes are
 // a running copy without a window, a core or user data.
 func runTestChild(mode string) int {
+	if mode == "browser" {
+		return runBrowserTestChild()
+	}
 	singleInstanceID = os.Getenv(testInstanceEnv)
 	if singleInstanceID == "" {
 		panic("a test must not use the real instance ID")
