@@ -221,6 +221,9 @@ func (s *soak) refused(action string, err error) {
 		reason = fmt.Sprint(appErr.Code)
 	}
 	log.Printf("soak: %s refused: %v", action, err)
+	if reason != job.ErrInvalidJobState && reason != job.ErrJobNotFound {
+		s.problem("%s: %v", action, err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refusals[action+"/"+reason]++
