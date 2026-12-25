@@ -8,22 +8,45 @@ import (
 	"time"
 )
 
-// continueSaving finishes the interrupted saving of one job.
-func (m *Manager) continueSaving(ctx context.Context, jobID string, rec *FinalizationRecord) {
+// interruptedSaving is a finished file that was not in its folder yet, or not stored as completed, when GoDownloader ended.
+type interruptedSaving struct {
+	rec    *FinalizationRecord
+	status JobStatus // of the job at the start
+}
+
+// deferSaving leaves the saving of j to the time after the start.
+func (m *Manager) deferSaving(j *Job, rec *FinalizationRecord) {
+	m.saveLater[j.ID] = interruptedSaving{rec: rec, status: j.Status}
+	if engineObservable(j.Status) {
+		m.addActive(j)
+	}
+}
+
+// continueSaving finishes the interrupted saving of one job. It returns false when that has to be tried again.
+func (m *Manager) continueSaving(ctx context.Context, jobID string, saving interruptedSaving) bool {
 	stateLock := m.jobStateLock(jobID)
 	stateLock.Lock()
 	defer stateLock.Unlock()
 	j, err := m.repo.GetByID(ctx, jobID)
 	if err != nil {
-		log.Printf("recovery: the saving of job %s does not go on: %v", jobID, err)
-		return // the record stays open for the next start
+		log.Printf("recovery: the saving of job %s does not go on yet: %v", jobID, err)
+		return false
 	}
-	if j == nil || !engineObservable(j.Status) { // the user was faster
-		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "job state changed before the file was saved")
-		return
+	if j == nil {
+		return true // deleted, and its record with it
 	}
-	m.announceSaving(j, rec.StagingPath)
-	m.reconcileFinalizationRecord(ctx, rec, nil)
+	if j.Status != saving.status && j.Status != StatusCompleted { // the user was faster
+		return m.execRepo.UpdateFinalizationPhase(ctx, saving.rec.ID, FinalizationPhaseFailed, "job state changed before the file was saved") == nil
+	}
+	if fileExists(saving.rec.StagingPath) {
+		m.announceSaving(j, saving.rec.StagingPath)
+	}
+	m.reconcileFinalizationRecord(ctx, saving.rec, nil)
+	rec, err := m.execRepo.GetFinalizationByJobID(ctx, jobID)
+	if err != nil {
+		return false
+	}
+	return rec == nil || rec.ID != saving.rec.ID || rec.Phase == FinalizationPhaseComplete || rec.Phase == FinalizationPhaseFailed
 }
 
 // completeSavedDownloads completes downloads whose file was already saved but which are stored as unfinished. Up to

@@ -74,7 +74,7 @@ type Manager struct {
 
 	fallbackCursor int64
 	// saveLater collects, during the start only, the files whose copy to another drive goes on after the start, by job.
-	saveLater       map[string]*FinalizationRecord
+	saveLater       map[string]interruptedSaving
 	recoverySummary RecoverySummary
 }
 
@@ -231,7 +231,7 @@ func (m *Manager) GetRecoverySummary() RecoverySummary {
 func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 	// 1. Run recovery first
 	m.completeSavedDownloads(ctx)
-	m.saveLater = make(map[string]*FinalizationRecord)
+	m.saveLater = make(map[string]interruptedSaving)
 	m.recover(ctx)
 	if gov := m.GetResourceGovernor(); gov != nil {
 		m.mu.RLock()

@@ -43,7 +43,7 @@ func (m *Manager) recover(ctx context.Context) {
 
 	for i := range jobs {
 		j := &jobs[i]
-		if m.saveLater[j.ID] != nil {
+		if _, later := m.saveLater[j.ID]; later {
 			continue
 		}
 		if j.Type == TypeTorrent {

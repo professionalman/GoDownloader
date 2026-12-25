@@ -632,10 +632,9 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 	}
 
 	srcExists := fileExists(rec.StagingPath)
-	if srcExists && !saved && m.saveLater != nil && engineObservable(j.Status) {
+	if srcExists && !saved && m.saveLater != nil {
 		if s, ok := m.storageService.(driveAwareStorage); ok && s.NeedsCopy(rec.StagingPath, j.DestinationDir) {
-			m.saveLater[j.ID] = rec
-			m.addActive(j)
+			m.deferSaving(j, rec)
 			return
 		}
 	}
@@ -854,8 +853,13 @@ func (m *Manager) commitAndCleanupFinalization(ctx context.Context, j *Job, rec 
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()
 	if err := m.repo.Update(ctx, j); err != nil {
-		// The record stays open, so that the next start tries again.
+		// The record stays open, so that it is tried again: soon by the background saving, or at the next start.
 		log.Printf("commitAndCleanupFinalization: failed to update job %s to COMPLETED: %v", j.ID, err)
+		if m.saveLater != nil {
+			if stored, readErr := m.repo.GetByID(ctx, j.ID); readErr == nil && stored != nil {
+				m.deferSaving(stored, rec)
+			}
+		}
 		if summary != nil {
 			summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 		}

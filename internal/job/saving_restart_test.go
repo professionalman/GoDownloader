@@ -37,6 +37,13 @@ type failingCompletion struct {
 	failed atomic.Bool
 }
 
+func (r *failingCompletion) Update(ctx context.Context, j *job.Job) error {
+	if j.Status == job.StatusCompleted && r.failed.CompareAndSwap(false, true) {
+		return errors.New("database is locked")
+	}
+	return r.IJobRepository.Update(ctx, j)
+}
+
 func (r *failingCompletion) UpdateIfStatus(ctx context.Context, j *job.Job, expected job.JobStatus) (bool, error) {
 	if j.Status == job.StatusCompleted && r.failed.CompareAndSwap(false, true) {
 		return false, errors.New("database is locked")
@@ -305,4 +312,69 @@ func TestVideoOfTheSecondAttemptIsSaved(t *testing.T) {
 	if content, err := os.ReadFile(done.FinalPath); err != nil || string(content) != "second" {
 		t.Fatalf("%s contains %q, %v", done.FinalPath, content, err)
 	}
+}
+
+// knownVideoEngine is a videoEngine that, like yt-dlp, knows only what it started itself.
+type knownVideoEngine struct{ *videoEngine }
+
+func (v knownVideoEngine) Status(ctx context.Context, j *job.Job) (*job.EngineStatus, error) {
+	if len(v.started()) == 0 {
+		return nil, errors.New("no active download")
+	}
+	return v.videoEngine.Status(ctx, j)
+}
+
+// The database is busy when a file that was saved after the start is stored as completed. That is tried again, and the video
+// is neither failed nor downloaded again. It makes no difference whether the file had to be copied.
+func TestSavingAfterTheStartSurvivesABusyDatabase(t *testing.T) {
+	for name, copied := range map[string]bool{"another drive": true, "same drive": false} {
+		t.Run(name, func(t *testing.T) {
+			e := newNetworkEnv(t, false)
+			engine := &videoEngine{content: "again"}
+			e.registry.Register("ytdlp", knownVideoEngine{engine})
+			repo := &failingCompletion{IJobRepository: e.jobs}
+			j, _ := e.waitingVideo(t, "video-1")
+			downloads := filepath.Join(e.dir, "downloads")
+			e.manager = job.NewManager(repo, e.registry, e.bus, downloads, nil, e.dir)
+			e.manager.SetQueueRepository(e.queue)
+			e.manager.SetExecutionRepository(e.history)
+			e.manager.SetSettingsService(e.settings)
+			e.manager.SetStorageService(e.storage())
+			if copied {
+				e.manager.SetStorageService(slowOtherDrive{slowDrive{StorageService: e.storage()}})
+			}
+			e.manager.SetScheduler(job.NewScheduler(repo, e.queue, e.settings.EffectiveMaxConcurrentDownloads, e.manager.DispatchQueuedJob))
+			e.run(t)
+			done := e.waitStatus(t, j.ID, job.StatusCompleted)
+			if !repo.failed.Load() {
+				t.Fatal("the test did not reach the busy database")
+			}
+			if content, err := os.ReadFile(done.FinalPath); err != nil || string(content) != "video" {
+				t.Errorf("%s contains %q, %v", done.FinalPath, content, err)
+			}
+			if starts, names := engine.started(), fileNames(t, downloads); len(starts) != 0 || len(names) != 1 {
+				t.Errorf("started %q, saved %v", starts, names)
+			}
+		})
+	}
+}
+
+// A paused job whose file still has to be copied does not hold up the start either.
+func TestPausedJobIsSavedInTheBackgroundAfterTheStart(t *testing.T) {
+	e := newNetworkEnv(t, false)
+	drive := slowOtherDrive{slowDrive{StorageService: e.storage(), folder: filepath.Join(e.dir, "downloads"),
+		entered: make(chan struct{}), once: new(sync.Once), release: make(chan struct{})}}
+	e.manager.SetStorageService(drive)
+	j, _ := e.waitingVideo(t, "video-1")
+	j.Status = job.StatusPaused
+	if err := e.jobs.Update(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(8*time.Second, func() { close(drive.release) })
+	began := time.Now()
+	e.run(t)
+	if took := time.Since(began); took > 5*time.Second {
+		t.Errorf("the start took %s", took)
+	}
+	e.waitStatus(t, j.ID, job.StatusCompleted)
 }
