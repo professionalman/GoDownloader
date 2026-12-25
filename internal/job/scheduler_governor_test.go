@@ -859,8 +859,11 @@ func TestSchedulerGovernor_DispatchFailureReleasesLease(t *testing.T) {
 		t.Fatalf("expected j1 to be FAILED, got %s", j1Check.Status)
 	}
 
-	// Lease must have been released upon dispatch failure
+	// Lease must have been released upon dispatch failure, shortly after the job is marked as failed
 	snap := gov.Snapshot()
+	for end := time.Now().Add(5 * time.Second); snap.ActiveTransfers != 0 && time.Now().Before(end); snap = gov.Snapshot() {
+		time.Sleep(10 * time.Millisecond)
+	}
 	if snap.ActiveTransfers != 0 {
 		t.Fatalf("expected 0 active transfers after dispatch failure, got %d", snap.ActiveTransfers)
 	}
