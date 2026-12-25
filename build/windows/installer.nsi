@@ -226,6 +226,14 @@ un_lock_held:
 un_lock_not_found:
 FunctionEnd
 
+; Removes the entry that tells a browser where GoDownloader is, unless it belongs to something else.
+!macro un.DisconnectBrowser KEY
+    ReadRegStr $0 HKCU "${KEY}\com.godownloader.browser" ""
+    ${If} $0 == "$APPDATA\GoDownloader\browser\com.godownloader.browser.json"
+        DeleteRegKey HKCU "${KEY}\com.godownloader.browser"
+    ${EndIf}
+!macroend
+
 Section "Uninstall"
     SetShellVarContext current
 
@@ -255,7 +263,14 @@ Section "Uninstall"
         ${EndIf}
     ${EndIf}
 
-    ; 4. Remove uninstall registry entry
+    ; 4. End the connection to the browsers (internal/browserhost/integration.go). The folder of the extension stays with
+    ; the user's data: a browser that still has the extension would complain about missing files.
+    !insertmacro un.DisconnectBrowser "Software\Google\Chrome\NativeMessagingHosts"
+    !insertmacro un.DisconnectBrowser "Software\Microsoft\Edge\NativeMessagingHosts"
+    !insertmacro un.DisconnectBrowser "Software\Chromium\NativeMessagingHosts"
+    Delete "$APPDATA\GoDownloader\browser\com.godownloader.browser.json"
+
+    ; 5. Remove uninstall registry entry
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader"
 
     ; NOTE: %APPDATA%\GoDownloader and user download destinations are strictly PRESERVED!
