@@ -12,7 +12,7 @@ import App from './App';
 const props: Record<string, any> = {};
 
 vi.mock('./components/AppShell', () => ({
-  AppShell: (p: { children: ReactNode; connectionState: string; appVersion: string | null; downloadCount: number; queueCount: number }) => {
+  AppShell: (p: { children: ReactNode; connectionState: string; appVersion: string | null; downloadCount: number; queueCount: number; error?: string; onDismissError: () => void }) => {
     props.AppShell = p;
     return (
       <div>
@@ -20,6 +20,12 @@ vi.mock('./components/AppShell', () => ({
         <span data-testid="version">{p.appVersion ?? 'none'}</span>
         <span data-testid="count">{p.downloadCount}</span>
         <span data-testid="qcount">{p.queueCount}</span>
+        {p.error && (
+          <div role="alert">
+            <span>{p.error}</span>
+            <button aria-label="Dismiss error" onClick={p.onDismissError} />
+          </div>
+        )}
         {p.children}
       </div>
     );
@@ -95,7 +101,8 @@ vi.mock('./api', () => {
     'getJobs', 'getSyncSnapshot', 'getAppVersion', 'getRecoverySummary', 'createJob', 'createBatchJobs', 'bulkAction',
     'cancelJob', 'deleteJob', 'pauseJob', 'resumeJob', 'retryJob', 'getSettings', 'updateSettings', 'getQueueSnapshot',
     'reorderQueue', 'startTorrent', 'stopSeeding', 'openFolder', 'selectFormat', 'uploadTorrent', 'setJobPriority',
-    'subscribeEvents',
+    'subscribeEvents', 'getCategories', 'hasDesktopFiles', 'pickFolder', 'showJobFile', 'hasAppUpdates',
+    'getAppUpdateStatus',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -147,10 +154,15 @@ beforeEach(() => {
     issues: [],
   } as never);
   m.getQueueSnapshot.mockResolvedValue(queue(5));
+  m.getCategories.mockResolvedValue([]);
+  m.hasDesktopFiles.mockReturnValue(false);
+  m.hasAppUpdates.mockReturnValue(false);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe('App initial load', () => {
@@ -175,11 +187,13 @@ describe('App initial load', () => {
     expect(subs.slice(0, -1).every((s) => s.close.mock.calls.length > 0)).toBe(true);
   });
 
-  it('falls back to getJobs and shows the snapshot error when the snapshot fails', async () => {
+  it('falls back to getJobs and says in plain words that the list could not be loaded', async () => {
     m.getSyncSnapshot.mockRejectedValue(new Error('snapshot unavailable'));
     m.getJobs.mockResolvedValue([job('z')]);
     await renderApp();
-    expect(screen.getByRole('alert')).toHaveTextContent('snapshot unavailable');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Your downloads could not be loaded. GoDownloader tries again by itself.',
+    );
     await waitFor(() => expect(screen.getByTestId('job-z')).toBeInTheDocument());
 
     fireEvent.click(screen.getByLabelText('Dismiss error'));
@@ -190,7 +204,7 @@ describe('App initial load', () => {
     m.getSyncSnapshot.mockRejectedValue(new Error('down'));
     m.getJobs.mockRejectedValue(new Error('also down'));
     await renderApp();
-    expect(screen.getByRole('alert')).toHaveTextContent('down');
+    expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
     expect(screen.getByTestId('count').textContent).toBe('0');
   });
 
@@ -279,7 +293,6 @@ describe('App live events', () => {
   });
 
   it('ignores a superseded rehydration and logs a failed one', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await renderApp();
     const { onSyncRequired } = latestSub().options;
 
@@ -300,11 +313,12 @@ describe('App live events', () => {
     expect(screen.queryByTestId('job-stale')).toBeNull();
 
     m.getSyncSnapshot.mockRejectedValueOnce(new Error('rehydrate failed'));
+    vi.useFakeTimers();
     await act(async () => {
       await latestSub().options.onSyncRequired!({ cursor: 0, reason: 'z' });
+      await vi.advanceTimersByTimeAsync(5_000);
     });
-    expect(error).toHaveBeenCalledWith('Failed to rehydrate state from sync snapshot:', expect.any(Error));
-    error.mockRestore();
+    expect(console.error).toHaveBeenCalledWith('Failed to rehydrate state from sync snapshot:', expect.any(Error));
   });
 });
 
@@ -325,15 +339,19 @@ describe('App download submission', () => {
     expect(m.createJob).toHaveBeenCalledWith('https://e/x', 'high', 'c', 'd', 'rename', undefined, undefined, ['t']);
     expect(screen.getByTestId('job-x')).toBeInTheDocument();
     expect(screen.getByTestId('form-disabled').textContent).toBe('false');
-    expect(m.getQueueSnapshot).toHaveBeenCalled();
+    await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalled());
   });
 
   it('creates a batch and keeps only items that produced a job', async () => {
-    m.createBatchJobs.mockResolvedValue({ items: [{ job: job('p') }, { error: { message: 'bad' } }, { job: job('q') }] } as never);
+    m.createBatchJobs.mockResolvedValue({
+      items: [{ index: 0, job: job('p') }, { index: 1, error: { message: 'bad' } }, { index: 2, job: job('q') }],
+    } as never);
     await renderApp();
+    let result: unknown;
     await act(async () => {
-      await props.DownloadForm.onSubmit(['s1', 's2', 's3'], 'normal');
+      result = await props.DownloadForm.onSubmit(['s1', 's2', 's3'], 'normal');
     });
+    expect(result).toEqual({ failures: [{ index: 1, source: 's2', message: 'bad' }] });
     expect(m.createBatchJobs).toHaveBeenCalledWith([
       expect.objectContaining({ source: 's1', priority: 'normal' }),
       expect.objectContaining({ source: 's2' }),
@@ -345,8 +363,8 @@ describe('App download submission', () => {
 
   it.each([
     { label: 'Error', thrown: new Error('quota exceeded'), message: 'quota exceeded' },
-    { label: 'non-Error', thrown: 'weird', message: 'Failed to start download' },
-  ])('surfaces and rethrows a $label from job creation', async ({ thrown, message }) => {
+    { label: 'non-Error', thrown: 'weird', message: 'The download could not be added. Try again.' },
+  ])('gives a $label from job creation back to the form and leaves the error bar empty', async ({ thrown, message }) => {
     m.createJob.mockRejectedValue(thrown);
     await renderApp();
     let caught: unknown;
@@ -354,11 +372,11 @@ describe('App download submission', () => {
       await props.DownloadForm.onSubmit(['s'], 'normal').catch((e: unknown) => { caught = e; });
     });
     expect((caught as Error).message).toBe(message);
-    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByTestId('form-disabled').textContent).toBe('false');
   });
 
-  it('uploads a torrent and surfaces upload failures', async () => {
+  it('uploads a torrent and gives upload failures back to the form', async () => {
     const file = new File(['x'], 'a.torrent');
     m.uploadTorrent.mockResolvedValueOnce(job('t1'));
     await renderApp();
@@ -373,8 +391,8 @@ describe('App download submission', () => {
     await act(async () => {
       await props.DownloadForm.onUploadTorrent(file, 'low').catch((e: unknown) => { caught = e; });
     });
-    expect((caught as Error).message).toBe('Failed to upload torrent');
-    expect(screen.getByRole('alert')).toHaveTextContent('Failed to upload torrent');
+    expect((caught as Error).message).toBe('The torrent file could not be added. Try again.');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 
@@ -387,11 +405,11 @@ describe('App job actions', () => {
     from?: 'DownloadsPanel' | 'QueueSection';
   };
   const actions: ActionCase[] = [
-    { name: 'cancel', prop: 'onCancel', api: 'cancelJob', fallback: 'Failed to cancel download' },
-    { name: 'pause', prop: 'onPause', api: 'pauseJob', fallback: 'Failed to pause download' },
-    { name: 'resume', prop: 'onResume', api: 'resumeJob', fallback: 'Failed to resume download' },
-    { name: 'retry', prop: 'onRetry', api: 'retryJob', fallback: 'Failed to retry download' },
-    { name: 'stop seeding', prop: 'onStopSeeding', api: 'stopSeeding', fallback: 'Failed to stop seeding' },
+    { name: 'cancel', prop: 'onCancel', api: 'cancelJob', fallback: 'The download could not be cancelled. Try again.' },
+    { name: 'pause', prop: 'onPause', api: 'pauseJob', fallback: 'The download could not be paused. Try again.' },
+    { name: 'resume', prop: 'onResume', api: 'resumeJob', fallback: 'The download could not be resumed. Try again.' },
+    { name: 'retry', prop: 'onRetry', api: 'retryJob', fallback: 'The download could not be started again. Try again.' },
+    { name: 'stop seeding', prop: 'onStopSeeding', api: 'stopSeeding', fallback: 'Seeding could not be stopped. Try again.' },
   ];
 
   it.each(actions)('$name applies the updated job', async ({ prop, api: fn }) => {
@@ -403,7 +421,7 @@ describe('App job actions', () => {
     });
     expect(m[fn]).toHaveBeenCalledWith('a');
     expect(screen.getByTestId('job-a').textContent).toBe('a:paused');
-    expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1));
   });
 
   it.each(actions)('$name surfaces Error messages and falls back for non-Errors', async ({ prop, api: fn, fallback }) => {
@@ -420,11 +438,15 @@ describe('App job actions', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(fallback);
   });
 
-  it('updates a job in place via onJobUpdated and passes openFolder through', async () => {
+  it('updates a job in place via onJobUpdated and says when the folder cannot be opened', async () => {
     await renderApp();
     act(() => props.DownloadsPanel.onJobUpdated(job('b', 'failed')));
     expect(screen.getByTestId('job-b').textContent).toBe('b:failed');
-    expect(props.DownloadsPanel.onOpenFolder).toBe(m.openFolder);
+    m.openFolder.mockRejectedValueOnce(new Error('The folder is gone.'));
+    await act(async () => {
+      await props.DownloadsPanel.onOpenFolder();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('The folder is gone.');
   });
 
   it('opens the delete dialog, deletes the job, and rethrows delete failures', async () => {
@@ -444,14 +466,15 @@ describe('App job actions', () => {
     expect(screen.queryByTestId('delete-dialog')).toBeNull();
 
     act(() => props.DownloadsPanel.onDelete('b'));
-    for (const [thrown, msg] of [[new Error('locked'), 'locked'], ['x', 'Failed to delete download']] as const) {
+    for (const thrown of [new Error('locked'), 'x']) {
       m.deleteJob.mockRejectedValueOnce(thrown);
       let caught: unknown;
       await act(async () => {
         await props.DeleteConfirmDialog.onConfirm('b', false).catch((e: unknown) => { caught = e; });
       });
       expect(caught).toBe(thrown);
-      expect(screen.getByRole('alert')).toHaveTextContent(msg);
+      // The dialog is still open and shows the problem itself.
+      expect(screen.queryByRole('alert')).toBeNull();
     }
     expect(screen.getByTestId('job-b')).toBeInTheDocument();
   });
@@ -472,14 +495,15 @@ describe('App job actions', () => {
     expect(screen.queryByTestId('format-selector')).toBeNull();
 
     act(() => props.DownloadsPanel.onSelectFormat('a'));
-    for (const [thrown, msg] of [[new Error('format gone'), 'format gone'], [null, 'Failed to select format']] as const) {
+    for (const thrown of [new Error('format gone'), null]) {
       m.selectFormat.mockRejectedValueOnce(thrown);
       let caught: unknown = 'unset';
       await act(async () => {
         await props.FormatSelector.onSelect('a', 'f1').catch((e: unknown) => { caught = e; });
       });
       expect(caught).toBe(thrown);
-      expect(screen.getByRole('alert')).toHaveTextContent(msg);
+      // The dialog is still open and shows the problem itself.
+      expect(screen.queryByRole('alert')).toBeNull();
     }
     expect(screen.getByTestId('format-selector')).toBeInTheDocument();
   });
@@ -561,15 +585,15 @@ describe('App bulk actions', () => {
     await act(async () => {
       await props.DownloadsPanel.onBulkAction('pause', ['a', 'b', 'ghost']);
     });
-    expect(screen.getByRole('alert').textContent).toContain(
-      '1 succeeded, 2 failed. name-a: not pausable | ghost: Action failed',
+    expect(screen.getByRole('alert').textContent).toBe(
+      '2 of 3 downloads could not be paused.\nname-a: not pausable\nA download that is no longer in the list: Try again.',
     );
     expect(screen.getByTestId('selected').textContent).toBe('a');
   });
 
   it.each([
-    { thrown: new Error('bulk broke'), msg: 'bulk broke' },
-    { thrown: 'nope', msg: 'Failed to retry selected jobs' },
+    { thrown: new Error('bulk broke'), msg: 'The download could not be started again. name-a: bulk broke' },
+    { thrown: 'nope', msg: 'name-a: GoDownloader did not answer. Try again.' },
   ])('surfaces a thrown bulk error ($msg)', async ({ thrown, msg }) => {
     m.bulkAction.mockRejectedValue(thrown);
     await renderApp();
@@ -610,28 +634,24 @@ describe('App queue view and settings', () => {
       await props.QueueSection.onReorder('high', ['b', 'a']);
     });
     expect(m.reorderQueue).toHaveBeenCalledWith('high', ['b', 'a']);
-    expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1));
 
-    // Errors are stored and become visible once back in the downloads view.
     m.setJobPriority.mockRejectedValueOnce(new Error('priority locked'));
     await act(async () => {
       await props.QueueSection.onSetPriority('a', 'low');
     });
-    act(() => props.AppShell.onViewModeChange('downloads'));
+    expect(screen.getByTestId('queue-section')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('priority locked');
 
-    act(() => props.AppShell.onViewModeChange('queue'));
     for (const [call, msg] of [
-      [() => { m.setJobPriority.mockRejectedValueOnce(1); return props.QueueSection.onSetPriority('a', 'low'); }, 'Failed to change priority'],
+      [() => { m.setJobPriority.mockRejectedValueOnce(1); return props.QueueSection.onSetPriority('a', 'low'); }, 'The priority could not be changed. Try again.'],
       [() => { m.reorderQueue.mockRejectedValueOnce(new Error('reorder broke')); return props.QueueSection.onReorder('low', []); }, 'reorder broke'],
-      [() => { m.reorderQueue.mockRejectedValueOnce(1); return props.QueueSection.onReorder('low', []); }, 'Failed to reorder queue'],
+      [() => { m.reorderQueue.mockRejectedValueOnce(1); return props.QueueSection.onReorder('low', []); }, 'The order could not be changed. Try again.'],
     ] as const) {
       await act(async () => {
         await call();
       });
-      act(() => props.AppShell.onViewModeChange('downloads'));
       expect(screen.getByRole('alert')).toHaveTextContent(msg);
-      act(() => props.AppShell.onViewModeChange('queue'));
     }
   });
 

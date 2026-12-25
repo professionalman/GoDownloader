@@ -3,7 +3,6 @@ import {
   ArrowDownToLine,
   FileArchive,
   FolderTree,
-  Gauge,
   HardDrive,
   Info,
   KeyRound,
@@ -18,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AboutPanel } from './AboutPanel';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   createCategory,
   deleteCategory,
@@ -34,6 +33,9 @@ import {
 } from '../api';
 import type { AppSettings, Category, FilenameConflictPolicy, UpdateSettingsPayload } from '../types';
 import { cx } from '../downloadUi';
+import { useDialogFocus } from '../hooks/useDialogFocus';
+import { ConfirmDialog } from './ConfirmDialog';
+import { FolderInput } from './FolderInput';
 import { PowerSettingsPanel } from './PowerSettingsPanel';
 import { MediaAuthPanel } from './MediaAuthPanel';
 import { YtdlpToolPanel } from './YtdlpToolPanel';
@@ -44,8 +46,50 @@ interface SettingsPanelProps {
   settings: AppSettings | null;
   onSave: (payload: UpdateSettingsPayload) => Promise<void>;
   onClose: () => void;
+  initialSection?: SettingsSection;
+  /** Called after a category was added, changed or removed. */
+  onCategoriesChanged?: () => void;
 }
 
+/** The settings that General and Storage save together. */
+interface CoreSettings {
+  maxConcurrent: number;
+  downloadDir: string;
+  tempDir: string;
+  minFreeSpaceGiB: number;
+  conflictPolicy: FilenameConflictPolicy;
+}
+
+const CORE_FIELDS = ['maxConcurrent', 'downloadDir', 'tempDir', 'minFreeSpaceGiB', 'conflictPolicy'] as const;
+
+function coreSettings(settings: AppSettings | null): CoreSettings {
+  return {
+    maxConcurrent: settings?.queue?.maxConcurrentDownloads || settings?.maxConcurrentDownloads || 3,
+    downloadDir: settings?.storage?.defaultDownloadDirectory || '',
+    tempDir: settings?.storage?.temporaryDirectory || '',
+    minFreeSpaceGiB: (settings?.storage?.minimumFreeSpaceBytes ?? 1024 ** 3) / 1024 ** 3,
+    conflictPolicy: settings?.storage?.defaultConflictPolicy || 'rename',
+  };
+}
+
+function takeOverUnedited(current: CoreSettings, before: CoreSettings, next: CoreSettings): CoreSettings {
+  const edited = CORE_FIELDS.filter((field) => current[field] !== before[field]);
+  return { ...next, ...Object.fromEntries(edited.map((field) => [field, current[field]])) };
+}
+
+/** Windows hides this folder, so files that are saved there are hard to find again. */
+const HIDDEN_DATA_FOLDER = /\\AppData\\Roaming\\GoDownloader(\\|$)/i;
+
+const RESULT_LABELS: Record<string, string> = {
+  ok: 'Applied',
+  applied: 'Applied',
+  persisted: 'Saved',
+  pending: 'Waiting',
+  unavailable: 'Not available',
+  unsupported: 'Not supported',
+  future_jobs_only: 'New downloads only',
+  ignored: 'Not used',
+};
 
 const baseSections: Array<{ id: SettingsSection; label: string; icon: typeof Settings2 }> = [
   { id: 'general', label: 'General', icon: Settings2 },
@@ -81,13 +125,20 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
   );
 }
 
-export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps) {
-  const [section, setSection] = useState<SettingsSection>('general');
-  const [maxConcurrent, setMaxConcurrent] = useState(settings?.queue?.maxConcurrentDownloads || settings?.maxConcurrentDownloads || 3);
-  const [downloadDir, setDownloadDir] = useState(settings?.storage?.defaultDownloadDirectory || '');
-  const [tempDir, setTempDir] = useState(settings?.storage?.temporaryDirectory || '');
-  const [minFreeSpaceGiB, setMinFreeSpaceGiB] = useState((settings?.storage?.minimumFreeSpaceBytes || 1073741824) / 1024 ** 3);
-  const [conflictPolicy, setConflictPolicy] = useState<FilenameConflictPolicy>(settings?.storage?.defaultConflictPolicy || 'rename');
+function NotLoaded() {
+  return <p role="status" className="text-sm text-muted-foreground">Settings have not loaded yet, so these settings cannot be edited. Close and reopen Settings to try again.</p>;
+}
+
+export function SettingsPanel({ settings, onSave, onClose, initialSection = 'general', onCategoriesChanged }: SettingsPanelProps) {
+  const supportBundleSupported = hasSupportBundle();
+  const effectiveSections = supportBundleSupported
+    ? [...baseSections, { id: 'diagnostics' as SettingsSection, label: 'Diagnostics', icon: FileArchive }]
+    : baseSections;
+  const [section, setSection] = useState<SettingsSection>(() =>
+    effectiveSections.some((item) => item.id === initialSection) ? initialSection : 'general',
+  );
+  const [core, setCore] = useState(() => coreSettings(settings));
+  const changeCore = (change: Partial<CoreSettings>) => setCore((current) => ({ ...current, ...change }));
   const [categories, setCategories] = useState<Category[]>([]);
   const [catName, setCatName] = useState('');
   const [catDir, setCatDir] = useState('');
@@ -98,11 +149,6 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
   const [desktopPrefs, setDesktopPrefs] = useState<DesktopPreferences | null>(null);
   const [desktopLoading, setDesktopLoading] = useState(false);
   const [desktopError, setDesktopError] = useState('');
-
-  const supportBundleSupported = hasSupportBundle();
-  const effectiveSections = supportBundleSupported
-    ? [...baseSections, { id: 'diagnostics' as SettingsSection, label: 'Diagnostics', icon: FileArchive }]
-    : baseSections;
 
   const [bundleExporting, setBundleExporting] = useState(false);
   const [bundleStatus, setBundleStatus] = useState<'idle' | 'exporting' | 'saved' | 'cancelled' | 'error'>('idle');
@@ -132,15 +178,13 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
     }
   };
 
+  // New settings also arrive after another group was saved. Fields that were edited here keep their edit.
+  const savedCoreRef = useRef(coreSettings(settings));
   useEffect(() => {
-    if (!settings) return;
-    setMaxConcurrent(settings.queue?.maxConcurrentDownloads || settings.maxConcurrentDownloads || 3);
-    if (settings.storage) {
-      setDownloadDir(settings.storage.defaultDownloadDirectory);
-      setTempDir(settings.storage.temporaryDirectory);
-      setMinFreeSpaceGiB(settings.storage.minimumFreeSpaceBytes / 1024 ** 3);
-      setConflictPolicy(settings.storage.defaultConflictPolicy);
-    }
+    const before = savedCoreRef.current;
+    const next = coreSettings(settings);
+    savedCoreRef.current = next;
+    setCore((current) => takeOverUnedited(current, before, next));
   }, [settings]);
 
   const loadCategories = async () => {
@@ -187,54 +231,36 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
     }
   };
 
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !saving) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, saving]);
-
-  // OBS-7: General and Storage edits are compared with the loaded settings, so Save/Discard appear only when
-  // something actually changed (the same model as the D-5 network save bar).
-  const baseline = {
-    maxConcurrent: settings?.queue?.maxConcurrentDownloads || settings?.maxConcurrentDownloads || 3,
-    downloadDir: settings?.storage?.defaultDownloadDirectory || '',
-    tempDir: settings?.storage?.temporaryDirectory || '',
-    minFreeSpaceGiB: (settings?.storage?.minimumFreeSpaceBytes || 1073741824) / 1024 ** 3,
-    conflictPolicy: (settings?.storage?.defaultConflictPolicy || 'rename') as FilenameConflictPolicy,
-  };
-  const coreDirty =
-    maxConcurrent !== baseline.maxConcurrent ||
-    downloadDir !== baseline.downloadDir ||
-    tempDir !== baseline.tempDir ||
-    minFreeSpaceGiB !== baseline.minFreeSpaceGiB ||
-    conflictPolicy !== baseline.conflictPolicy;
+  // Save and Discard appear only when something actually changed.
+  const baseline = coreSettings(settings);
+  const coreDirty = CORE_FIELDS.some((field) => core[field] !== baseline[field]);
 
   const discardCoreChanges = () => {
-    setMaxConcurrent(baseline.maxConcurrent);
-    setDownloadDir(baseline.downloadDir);
-    setTempDir(baseline.tempDir);
-    setMinFreeSpaceGiB(baseline.minFreeSpaceGiB);
-    setConflictPolicy(baseline.conflictPolicy);
+    setCore(baseline);
     setError('');
     setSuccess('');
   };
 
   const saveCoreSettings = async () => {
-    if (maxConcurrent < 1 || maxConcurrent > 20) throw new Error('Max concurrent downloads must be between 1 and 20');
-    if (minFreeSpaceGiB < 0) throw new Error('Minimum free space must be non-negative');
-    await onSave({
-      queue: { maxConcurrentDownloads: maxConcurrent },
-      storage: {
-        defaultDownloadDirectory: downloadDir,
-        temporaryDirectory: tempDir,
-        minimumFreeSpaceBytes: Math.round(minFreeSpaceGiB * 1024 ** 3),
-        defaultConflictPolicy: conflictPolicy,
-      },
-    });
+    if (core.maxConcurrent < 1 || core.maxConcurrent > 20) throw new Error('Max concurrent downloads must be between 1 and 20');
+    if (core.minFreeSpaceGiB < 0) throw new Error('Minimum free space must be non-negative');
+    // What comes back may be written differently, for example a tidied folder path. It then replaces what was typed.
+    const before = savedCoreRef.current;
+    savedCoreRef.current = core;
+    try {
+      await onSave({
+        queue: { maxConcurrentDownloads: core.maxConcurrent },
+        storage: {
+          defaultDownloadDirectory: core.downloadDir,
+          temporaryDirectory: core.tempDir,
+          minimumFreeSpaceBytes: Math.round(core.minFreeSpaceGiB * 1024 ** 3),
+          defaultConflictPolicy: core.conflictPolicy,
+        },
+      });
+    } catch (reason: unknown) {
+      savedCoreRef.current = before;
+      throw reason;
+    }
   };
 
   const handleSaveSettings = async () => {
@@ -251,6 +277,12 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
     }
   };
 
+  const resetCategoryFields = () => {
+    setEditingCatId(null);
+    setCatName('');
+    setCatDir('');
+  };
+
   const handleSaveCategory = async () => {
     if (!catName.trim() || !catDir.trim()) {
       setError('Category name and directory are required');
@@ -260,9 +292,8 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
       setError('');
       if (editingCatId) await updateCategory(editingCatId, { name: catName.trim(), directory: catDir.trim() });
       else await createCategory({ name: catName.trim(), directory: catDir.trim() });
-      setEditingCatId(null);
-      setCatName('');
-      setCatDir('');
+      resetCategoryFields();
+      onCategoriesChanged?.();
       await loadCategories();
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Failed to save category');
@@ -273,6 +304,8 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
     if (!confirm('Delete this category? Existing jobs retain their destination folders.')) return;
     try {
       await deleteCategory(id);
+      if (editingCatId === id) resetCategoryFields();
+      onCategoriesChanged?.();
       await loadCategories();
     } catch (reason: unknown) {
       setError(reason instanceof Error ? reason.message : 'Failed to delete category');
@@ -284,20 +317,37 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
   // switches instead of being silently discarded.
   const [powerMounted, setPowerMounted] = useState(false);
   const [powerDirty, setPowerDirty] = useState(false);
+  const [trackersDirty, setTrackersDirty] = useState(false);
   useEffect(() => { if (powerSection) setPowerMounted(true); }, [powerSection]);
+  const [mediaAuthMounted, setMediaAuthMounted] = useState(section === 'media-auth');
+  const [mediaAuthDirty, setMediaAuthDirty] = useState(false);
+  useEffect(() => { if (section === 'media-auth') setMediaAuthMounted(true); }, [section]);
+
+  const editedCategory = categories.find((category) => category.id === editingCatId);
+  const categoryDirty = catName !== (editedCategory?.name ?? '') || catDir !== (editedCategory?.directory ?? '');
+  const anyDirty = coreDirty || powerDirty || trackersDirty || mediaAuthDirty || categoryDirty;
+
+  const [askBeforeClosing, setAskBeforeClosing] = useState(false);
+  const requestClose = () => {
+    if (saving) return;
+    if (anyDirty) setAskBeforeClosing(true);
+    else onClose();
+  };
+  const dialog = useDialogFocus<HTMLElement>(requestClose);
+  const keepEditing = useCallback(() => setAskBeforeClosing(false), []);
 
   return (
     <div className="fixed inset-0 z-50 grid bg-black/75 sm:place-items-center sm:p-4" onMouseDown={(event) => {
-      if (event.target === event.currentTarget && !saving) onClose();
+      if (event.target === event.currentTarget) requestClose();
     }}>
-      <section className="flex h-[100dvh] w-full flex-col overflow-hidden bg-background sm:h-[86vh] sm:max-w-5xl sm:rounded-lg sm:border sm:border-border" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <section ref={dialog} tabIndex={-1} className="flex h-[100dvh] w-full flex-col overflow-hidden bg-background outline-none sm:h-[86vh] sm:max-w-5xl sm:rounded-lg sm:border sm:border-border" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <header className="flex shrink-0 items-start gap-3 border-b border-border px-4 py-3">
           <span className="grid size-9 place-items-center rounded-md border border-border bg-surface-2 text-muted-foreground"><Settings2 className="size-4" /></span>
           <div className="min-w-0 flex-1">
             <h2 id="settings-title" className="text-base font-semibold">Settings</h2>
             <p className="text-xs text-muted-foreground">Configure GoDownloader storage, network, torrent, and engine defaults.</p>
           </div>
-          <button type="button" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground" onClick={onClose} aria-label="Close settings"><X className="size-4" /></button>
+          <button type="button" className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground" onClick={requestClose} disabled={saving} aria-label="Close settings"><X className="size-4" /></button>
         </header>
 
         <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -316,9 +366,9 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
             {section === 'general' && (
               <div className="max-w-md space-y-5">
                 <SectionTitle title="General" description="Global behaviour of the download scheduler." />
-                <Field label="Maximum concurrent downloads" hint="Applies across all engines. Accepted range: 1–20.">
-                  <input id="max-concurrent-input" aria-label="Max Concurrent Downloads" type="number" min={1} max={20} className={inputClass} value={maxConcurrent} onChange={(event) => setMaxConcurrent(Number(event.target.value) || 1)} disabled={saving} />
-                </Field>
+                {settings ? <Field label="Maximum concurrent downloads" hint="Applies across all engines. Accepted range: 1–20.">
+                  <input id="max-concurrent-input" aria-label="Max Concurrent Downloads" type="number" min={1} max={20} className={inputClass} value={core.maxConcurrent} onChange={(event) => changeCore({ maxConcurrent: Number(event.target.value) || 1 })} disabled={saving} />
+                </Field> : <NotLoaded />}
 
                 {desktopPrefs != null && (
                   <div className="space-y-4 pt-3 border-t border-border">
@@ -371,19 +421,24 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
               </div>
             )}
 
-            {section === 'storage' && (
+            {section === 'storage' && !settings && <NotLoaded />}
+            {section === 'storage' && settings && (
               <div className="max-w-xl space-y-5">
                 <SectionTitle title="Storage" description="Where completed and temporary files are written on this host." />
-                <Field label="Default download directory">
-                  <input id="default-download-dir" className={inputClass} value={downloadDir} onChange={(event) => setDownloadDir(event.target.value)} disabled={saving || settings?.storage?.overrides?.defaultDownloadDirectory} />
-                  {settings?.storage?.overrides?.defaultDownloadDirectory && <span className="inline-flex items-center gap-1 text-xs text-muted-foreground"><Lock className="size-3" /> Controlled by DOWNLOAD_DIR</span>}
-                </Field>
-                <Field label="Temporary working directory">
-                  <input id="temp-dir" className={inputClass} value={tempDir} onChange={(event) => setTempDir(event.target.value)} disabled={saving || settings?.storage?.overrides?.temporaryDirectory} />
-                </Field>
+                <div className="space-y-1.5 text-xs text-muted-foreground">
+                  <label htmlFor="default-download-dir" className="block font-medium">Default download directory</label>
+                  <FolderInput id="default-download-dir" label="Default download directory" className={inputClass} value={core.downloadDir} onChange={(downloadDir) => changeCore({ downloadDir })} disabled={saving || settings.storage?.overrides?.defaultDownloadDirectory} />
+                  {settings.storage?.overrides?.defaultDownloadDirectory
+                    ? <span className="inline-flex items-center gap-1"><Lock className="size-3" /> Controlled by DOWNLOAD_DIR</span>
+                    : HIDDEN_DATA_FOLDER.test(core.downloadDir) && <p className="text-warning">This folder is hidden by Windows. Choose another folder to find your files easily. Files already downloaded stay where they are.</p>}
+                </div>
+                <div className="space-y-1.5 text-xs text-muted-foreground">
+                  <label htmlFor="temp-dir" className="block font-medium">Temporary working directory</label>
+                  <FolderInput id="temp-dir" label="Temporary working directory" className={inputClass} value={core.tempDir} onChange={(tempDir) => changeCore({ tempDir })} disabled={saving || settings.storage?.overrides?.temporaryDirectory} />
+                </div>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Minimum free-space reserve (GiB)"><input id="min-free-space" type="number" step="0.1" min="0" className={inputClass} value={minFreeSpaceGiB} onChange={(event) => setMinFreeSpaceGiB(Number(event.target.value) || 0)} disabled={saving || settings?.storage?.overrides?.minimumFreeSpaceBytes} /></Field>
-                  <Field label="Filename conflict policy"><select id="default-conflict-policy" className={inputClass} value={conflictPolicy} onChange={(event) => setConflictPolicy(event.target.value as FilenameConflictPolicy)} disabled={saving || settings?.storage?.overrides?.defaultConflictPolicy}><option value="rename">Rename with suffix</option><option value="overwrite">Overwrite existing</option><option value="fail">Fail download</option></select></Field>
+                  <Field label="Minimum free-space reserve (GiB)"><input id="min-free-space" type="number" step="0.1" min="0" className={inputClass} value={core.minFreeSpaceGiB} onChange={(event) => changeCore({ minFreeSpaceGiB: Number(event.target.value) || 0 })} disabled={saving || settings?.storage?.overrides?.minimumFreeSpaceBytes} /></Field>
+                  <Field label="Filename conflict policy"><select id="default-conflict-policy" className={inputClass} value={core.conflictPolicy} onChange={(event) => changeCore({ conflictPolicy: event.target.value as FilenameConflictPolicy })} disabled={saving || settings?.storage?.overrides?.defaultConflictPolicy}><option value="rename">Rename with suffix</option><option value="overwrite">Overwrite existing</option><option value="fail">Fail download</option></select></Field>
                 </div>
               </div>
             )}
@@ -404,18 +459,18 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
                 </ul>
                 <div className="grid gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)_auto]">
                   <input aria-label="Category name" className={inputClass} placeholder="Category name" value={catName} onChange={(event) => setCatName(event.target.value)} />
-                  <input aria-label="Category directory" className={inputClass} placeholder="Folder or absolute path" value={catDir} onChange={(event) => setCatDir(event.target.value)} />
+                  <FolderInput label="Category directory" className={inputClass} placeholder="Folder or absolute path" value={catDir} onChange={setCatDir} />
                   <button type="button" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground" onClick={() => void handleSaveCategory()}><Plus className="size-4" />{editingCatId ? 'Update' : 'Add'}</button>
                 </div>
               </div>
             )}
 
-            {section === 'media-auth' && <MediaAuthPanel />}
+            {(section === 'media-auth' || mediaAuthMounted) && <div hidden={section !== 'media-auth'}><MediaAuthPanel onDirtyChange={setMediaAuthDirty} /></div>}
 
             {/* The panel's fields are initialised from settings, so it is only rendered once they are loaded; saving
                 defaults over unloaded settings would overwrite the stored configuration. */}
-            {powerSection && !settings && <p role="status" className="text-sm text-muted-foreground">Settings have not loaded yet, so these settings cannot be edited. Close and reopen Settings to try again.</p>}
-            {settings && (powerSection || powerMounted) && <PowerSettingsPanel settings={settings} onSave={onSave} activeSection={powerSection ? section : 'none'} onDirtyChange={setPowerDirty} />}
+            {powerSection && !settings && <NotLoaded />}
+            {settings && (powerSection || powerMounted) && <PowerSettingsPanel settings={settings} onSave={onSave} activeSection={powerSection ? section : 'none'} onDirtyChange={setPowerDirty} onTrackersDirtyChange={setTrackersDirty} />}
 
             {section === 'about' && (
               <div className="space-y-4">
@@ -425,21 +480,18 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
             )}
             {section === 'dependencies' && (
               <div className="space-y-4">
-                <SectionTitle title="Dependencies" description="Read-only results reported by the backend. Secrets are never displayed." />
+                <SectionTitle title="Dependencies" description="The programs GoDownloader uses for videos, and which settings they have taken over." />
                 {hasManagedToolSupport() && <YtdlpToolPanel />}
                 {hasManagedToolSupport() && <MediaDependenciesPanel />}
-                {settings?.applicationResults?.length ? (
+                {(settings?.applicationResults?.length ?? 0) > 0 && (
                   <ul className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                    {settings.applicationResults.map((result, index) => (
+                    {settings?.applicationResults?.map((result, index) => (
                       <li key={`${result.target}-${index}`} className="rounded-lg border border-border bg-surface p-3">
-                        <div className="flex items-center justify-between gap-2"><p className="truncate text-sm font-medium">{result.target}</p><span className={cx('rounded-md border px-1.5 py-0.5 text-xs', result.status === 'applied' || result.status === 'ok' ? 'border-success/35 bg-success/10 text-success' : 'border-warning/35 bg-warning/10 text-warning')}>{result.status}</span></div>
-                        {result.code && <p className="mt-1 text-xs text-muted-foreground">{result.code}</p>}
+                        <div className="flex items-center justify-between gap-2"><p className="truncate text-sm font-medium">{result.target}</p><span className={cx('shrink-0 rounded-md border px-1.5 py-0.5 text-xs', ['applied', 'ok', 'persisted'].includes(result.status) ? 'border-success/35 bg-success/10 text-success' : 'border-warning/35 bg-warning/10 text-warning')}>{RESULT_LABELS[result.status] ?? result.status.replaceAll('_', ' ')}</span></div>
                         {result.message && <p className="mt-1 text-xs text-muted-foreground">{result.message}</p>}
                       </li>
                     ))}
                   </ul>
-                ) : (
-                  <div className="rounded-lg border border-dashed border-border bg-surface/50 px-4 py-10 text-center"><Gauge className="mx-auto size-5 text-muted-foreground" /><p className="mt-2 text-sm font-medium">No dependency application results</p><p className="mt-1 text-xs text-muted-foreground">Engine availability remains capability-driven and is reported on each job.</p></div>
                 )}
               </div>
             )}
@@ -469,7 +521,7 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
 
                 <div aria-live="polite" className="text-xs space-y-1">
                   {bundleStatus === 'saved' && (
-                    <p className="text-emerald-500 font-medium">
+                    <p className="text-success font-medium">
                       Diagnostic support bundle exported successfully: {bundleFileName}
                     </p>
                   )}
@@ -500,10 +552,18 @@ export function SettingsPanel({ settings, onSave, onClose }: SettingsPanelProps)
               <button type="button" className="h-9 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground disabled:opacity-50" onClick={() => void handleSaveSettings()} disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
             </>
           ) : (
-            <button type="button" className="h-9 rounded-md border border-border bg-surface-2 px-4 text-sm" onClick={onClose} disabled={saving}>Close</button>
+            <button type="button" className="h-9 rounded-md border border-border bg-surface-2 px-4 text-sm" onClick={requestClose} disabled={saving}>Close</button>
           )}
         </footer>
       </section>
+      {askBeforeClosing && (
+        <ConfirmDialog
+          title="You have unsaved changes."
+          closeLabel="Keep editing"
+          actions={[{ label: 'Discard and close', danger: true, onClick: onClose }]}
+          onClose={keepEditing}
+        />
+      )}
     </div>
   );
 }

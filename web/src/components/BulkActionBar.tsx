@@ -1,5 +1,6 @@
-import { Pause, Play, RotateCcw, X } from 'lucide-react';
+import { ListX, Pause, Play, RotateCcw, X } from 'lucide-react';
 import type { Job, BulkAction } from '../types';
+import { canCancel, canPause, isEnded } from '../jobState';
 
 interface BulkActionBarProps {
   jobs: Job[];
@@ -17,20 +18,15 @@ export function BulkActionBar({
   if (selectedIds.size === 0) return null;
 
   const selectedJobs = jobs.filter((job) => selectedIds.has(job.id));
-  const pausableIds = selectedJobs
-    .filter((job) => job.status === 'downloading' && job.type !== 'media')
-    .map((job) => job.id);
+  const pausableIds = selectedJobs.filter(canPause).map((job) => job.id);
   const resumableIds = selectedJobs
     .filter((job) => job.status === 'paused')
     .map((job) => job.id);
   const retryableIds = selectedJobs
     .filter((job) => job.status === 'failed' || job.status === 'cancelled')
     .map((job) => job.id);
-  const cancellableIds = selectedJobs
-    .filter((job) =>
-      ['downloading', 'paused', 'queued', 'analyzing', 'awaiting_selection', 'processing'].includes(job.status)
-    )
-    .map((job) => job.id);
+  const cancellableIds = selectedJobs.filter(canCancel).map((job) => job.id);
+  const removableIds = selectedJobs.filter(isEnded).map((job) => job.id);
 
   return (
     <div className="sticky bottom-4 z-30 mt-4">
@@ -85,6 +81,16 @@ export function BulkActionBar({
             Cancel
           </button>
 
+          <button
+            type="button"
+            className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-sm text-foreground hover:bg-surface-2 disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={removableIds.length === 0}
+            onClick={() => onAction('delete', removableIds)}
+          >
+            <ListX className="size-3.5" aria-hidden="true" />
+            Remove from list
+          </button>
+
           <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
 
           <button
@@ -92,7 +98,7 @@ export function BulkActionBar({
             className="h-8 rounded-md px-2.5 text-sm text-muted-foreground hover:bg-surface hover:text-foreground"
             onClick={onClear}
           >
-            Clear
+            Clear selection
           </button>
         </div>
       </div>

@@ -62,7 +62,7 @@ describe('PowerSettingsPanel save payload', () => {
     const onDirtyChange = vi.fn();
     render(<PowerSettingsPanel settings={baseSettings} onSave={onSave} onDirtyChange={onDirtyChange} />);
 
-    fireEvent.change(field('Global download limit (bytes/s)'), { target: { value: '1000' } });
+    fireEvent.change(field('Global download limit (MiB/s, 0 = no limit)'), { target: { value: '1.5' } });
     fireEvent.change(field('Proxy mode'), { target: { value: 'custom' } });
     fireEvent.change(field('Protocol'), { target: { value: 'socks5' } });
     fireEvent.change(field('Host'), { target: { value: 'proxy.lan' } });
@@ -79,8 +79,8 @@ describe('PowerSettingsPanel save payload', () => {
     fireEvent.change(field('Splits'), { target: { value: '9' } });
     fireEvent.change(field('Connections/server'), { target: { value: '3' } });
     fireEvent.change(field('Minimum split (MiB)'), { target: { value: '2' } });
-    fireEvent.change(field('Download limit (bytes/s)'), { target: { value: '100' } });
-    fireEvent.change(field('Upload limit (bytes/s)'), { target: { value: '50' } });
+    fireEvent.change(field('Download limit (MiB/s, 0 = no limit)'), { target: { value: '100' } });
+    fireEvent.change(field('Upload limit (MiB/s, 0 = no limit)'), { target: { value: '0.5' } });
     fireEvent.change(field('Default seeding policy'), { target: { value: 'ratio_or_duration' } });
     fireEvent.change(field('Ratio target'), { target: { value: '1.5' } });
     fireEvent.change(field('Active hours'), { target: { value: '2' } });
@@ -95,7 +95,7 @@ describe('PowerSettingsPanel save payload', () => {
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
     expect(onSave.mock.calls[0][0]).toEqual({
       network: {
-        globalDownloadLimitBytesPerSecond: 1000,
+        globalDownloadLimitBytesPerSecond: 1572864,
         proxy: { mode: 'custom', protocol: 'socks5', host: 'proxy.lan', port: 1080, username: 'bob' },
         proxyPassword: undefined,
         clearProxyPassword: false,
@@ -111,8 +111,8 @@ describe('PowerSettingsPanel save payload', () => {
         directEngine: '',
       },
       torrent: {
-        downloadLimitBytesPerSecond: 100,
-        uploadLimitBytesPerSecond: 50,
+        downloadLimitBytesPerSecond: 104857600,
+        uploadLimitBytesPerSecond: 524288,
         seedingPolicy: { mode: 'ratio_or_duration', ratioLimit: 1.5, timeLimitSeconds: 7200 },
         applyTrackerSubscriptionsToNewTorrents: true,
         manageQBitGlobalNetworkSettings: false,

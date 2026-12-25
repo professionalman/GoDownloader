@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, QueueSnapshot } from '../types';
 import * as api from '../api';
@@ -82,8 +82,9 @@ describe('DownloadsPanel coverage', () => {
     expect(status).toHaveTextContent('0 completed');
   });
 
-  it('selects all visible (active-filter) jobs, excluding the failed one', () => {
+  it('selects all visible jobs of the chosen filter, excluding the failed one', () => {
     const p1 = renderPanel();
+    fireEvent.click(screen.getByRole('button', { name: /^Active/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select visible' }));
     expect(p1.onSelectVisible).toHaveBeenCalledTimes(1);
     expect(p1.onSelectVisible).toHaveBeenCalledWith(['d1', 'd2', 'q1']);
@@ -91,14 +92,14 @@ describe('DownloadsPanel coverage', () => {
 
   it('deselects visible jobs with onDeselectVisible when all are selected', () => {
     const onDeselectVisible = vi.fn();
-    const p = renderPanel({ selectedIds: new Set(['d1', 'd2', 'q1']), onDeselectVisible });
+    const p = renderPanel({ selectedIds: new Set(['d1', 'd2', 'q1', 'f1']), onDeselectVisible });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Deselect visible' }));
-    expect(onDeselectVisible).toHaveBeenCalledWith(['d1', 'd2', 'q1']);
+    expect(onDeselectVisible).toHaveBeenCalledWith(['d1', 'd2', 'q1', 'f1']);
     expect(p.onSelectVisible).not.toHaveBeenCalled();
   });
 
   it('falls back to onSelectVisible([]) for deselect when no deselect handler exists', () => {
-    const p = renderPanel({ selectedIds: new Set(['d1', 'd2', 'q1']) });
+    const p = renderPanel({ selectedIds: new Set(['d1', 'd2', 'q1', 'f1']) });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Deselect visible' }));
     expect(p.onSelectVisible).toHaveBeenCalledWith([]);
   });
@@ -126,6 +127,45 @@ describe('DownloadsPanel coverage', () => {
     expect(screen.getByText('No cancelled downloads')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^Failed/ }));
     expect(screen.getByText('Delta')).toBeInTheDocument();
+  });
+
+  it('keeps every download in its place when one of them finishes', () => {
+    const names = () => screen.getAllByText(/^(Alpha|Bravo|Charlie|Delta)$/).map((node) => node.textContent);
+    const props = renderPanel();
+    expect(names()).toEqual(['Alpha', 'Bravo', 'Charlie', 'Delta']);
+    cleanup();
+    render(<DownloadsPanel {...props} jobs={jobs.map((job) => (job.id === 'd1' ? { ...job, status: 'completed' } : job))} />);
+    expect(names()).toEqual(['Alpha', 'Bravo', 'Charlie', 'Delta']);
+  });
+
+  it('shows 100 downloads first and more on request; "Select visible" takes only the shown ones', () => {
+    const many = Array.from({ length: 250 }, (_, i) => makeJob({ id: `m${i}`, name: `Many ${i}`, status: 'completed' }));
+    const p = renderPanel({ jobs: many });
+    expect(screen.getAllByText(/^Many /)).toHaveLength(100);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select visible' }));
+    expect(p.onSelectVisible).toHaveBeenCalledWith(many.slice(0, 100).map((job) => job.id));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 100 more' }));
+    expect(screen.getAllByText(/^Many /)).toHaveLength(200);
+    fireEvent.click(screen.getByRole('button', { name: 'Show 50 more' }));
+    expect(screen.getAllByText(/^Many /)).toHaveLength(250);
+    expect(screen.queryByRole('button', { name: /^Show \d/ })).toBeNull();
+
+    // Another filter starts from the top again.
+    fireEvent.click(screen.getByRole('button', { name: /^Completed/ }));
+    expect(screen.getAllByText(/^Many /)).toHaveLength(100);
+  }, 30_000);
+
+  it('offers "Clear finished" only where finished downloads are listed', () => {
+    const onClearFinished = vi.fn();
+    renderPanel({ jobs: [...jobs, makeJob({ id: 'c1', name: 'Echo', status: 'cancelled' })], onClearFinished });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear finished' }));
+    expect(onClearFinished).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: /^Failed/ }));
+    expect(screen.queryByRole('button', { name: 'Clear finished' })).toBeNull();
+    cleanup();
+    renderPanel({ onClearFinished });
+    expect(screen.queryByRole('button', { name: 'Clear finished' })).toBeNull();
   });
 
   it('shows the generic empty state for All when there are no jobs at all', () => {

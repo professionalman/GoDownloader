@@ -136,8 +136,9 @@ describe('DownloadsPanel', () => {
       />
     );
 
+    expect(screen.getByRole('button', { name: /^All/ })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByText('Direct File 1')).toBeInTheDocument();
-    expect(screen.queryByText('Completed File')).not.toBeInTheDocument();
+    expect(screen.getByText('Completed File')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /^Completed/i }));
 

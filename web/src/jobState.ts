@@ -1,4 +1,4 @@
-import type { Job } from './types';
+import type { Job, JobStatus } from './types';
 
 function jobTimestamp(job: Job): number | null {
   const timestamp = Date.parse(job.updatedAt);
@@ -50,7 +50,13 @@ export function upsertJobs(currentJobs: readonly Job[], incomingJobs: readonly J
     current[existingIndex] = newerJob(current[existingIndex], job);
   }
 
-  return [...newJobs, ...current];
+  return newJobs.length > 0 ? newestFirst([...newJobs, ...current]) : current;
+}
+
+// The order in which the backend lists downloads. Changes of a download never move it.
+function newestFirst(jobs: Job[]): Job[] {
+  const created = new Map(jobs.map((job) => [job.id, Date.parse(job.createdAt) || 0]));
+  return jobs.sort((a, b) => created.get(b.id)! - created.get(a.id)!);
 }
 
 export function upsertJob(currentJobs: readonly Job[], incomingJob: Job): Job[] {
@@ -74,6 +80,21 @@ export function reconcileJobsFromSnapshot(currentJobs: readonly Job[], snapshotJ
   });
 }
 
-export function removeJob(currentJobs: readonly Job[], jobId: string): Job[] {
-  return currentJobs.filter((job) => job.id !== jobId);
+export function removeJobs(currentJobs: readonly Job[], jobIds: ReadonlySet<string>): Job[] {
+  return currentJobs.filter((job) => !jobIds.has(job.id));
+}
+
+const CANCELLABLE: readonly JobStatus[] = ['queued', 'analyzing', 'awaiting_selection', 'downloading', 'paused', 'processing'];
+
+export function canCancel(job: Job): boolean {
+  return CANCELLABLE.includes(job.status);
+}
+
+/** Videos cannot be paused once they are being downloaded. */
+export function canPause(job: Job): boolean {
+  return job.status === 'queued' || (job.status === 'downloading' && job.type !== 'media');
+}
+
+export function isEnded(job: Job): boolean {
+  return job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled';
 }

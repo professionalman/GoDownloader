@@ -245,7 +245,7 @@ describe('SettingsPanel categories', () => {
 });
 
 describe('SettingsPanel dependencies and diagnostics', () => {
-  it('lists application results with status tone, code and message', () => {
+  it('lists what the programs took over, in plain words and without codes', () => {
     renderPanel({
       settings: {
         ...settings,
@@ -257,16 +257,10 @@ describe('SettingsPanel dependencies and diagnostics', () => {
     });
     goTo('Dependencies');
     expect(screen.getByText('aria2')).toBeInTheDocument();
-    expect(screen.getByText('applied').className).toContain('text-success');
+    expect(screen.getByText('Applied').className).toContain('text-success');
     expect(screen.getByText('failed').className).toContain('text-warning');
-    expect(screen.getByText('QBIT_DOWN')).toBeInTheDocument();
+    expect(screen.queryByText('QBIT_DOWN')).toBeNull();
     expect(screen.getByText('unreachable')).toBeInTheDocument();
-  });
-
-  it('shows the empty dependency state without results', () => {
-    renderPanel();
-    goTo('Dependencies');
-    expect(screen.getByText('No dependency application results')).toBeInTheDocument();
   });
 
   it.each([

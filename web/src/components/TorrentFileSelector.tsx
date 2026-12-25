@@ -1,6 +1,7 @@
 import { File, Folder, LoaderCircle, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getTorrentFiles, ApiResponseError } from '../api';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import type {
   Job,
   SeedingMode,
@@ -66,6 +67,9 @@ export function TorrentFileSelector({ job, onStart, onClose }: TorrentFileSelect
   const [submitError, setSubmitError] = useState('');
   const [seedingMode, setSeedingMode] = useState<SeedingMode>(() => normalizeSeedingMode(job.seedingPolicy?.mode));
   const [ratioLimit, setRatioLimit] = useState(job.seedingPolicy?.ratioLimit ?? 1);
+  const dialog = useDialogFocus<HTMLElement>(() => {
+    if (!isSubmitting) onClose();
+  });
   const [durationHours, setDurationHours] = useState((job.seedingPolicy?.timeLimitSeconds ?? 86400) / 3600);
 
   useEffect(() => {
@@ -127,7 +131,7 @@ export function TorrentFileSelector({ job, onStart, onClose }: TorrentFileSelect
     <div className="fixed inset-0 z-50 grid bg-black/75 sm:place-items-center sm:p-4" role="presentation" onMouseDown={(event) => {
       if (event.target === event.currentTarget && !isSubmitting) onClose();
     }}>
-      <section className="flex h-[100dvh] w-full flex-col overflow-hidden bg-background sm:h-auto sm:max-h-[86vh] sm:max-w-3xl sm:rounded-lg sm:border sm:border-border" role="dialog" aria-modal="true" aria-labelledby="torrent-selector-title">
+      <section ref={dialog} tabIndex={-1} className="flex h-[100dvh] w-full flex-col overflow-hidden bg-background sm:h-auto sm:max-h-[86vh] sm:max-w-3xl sm:rounded-lg sm:border sm:border-border outline-none" role="dialog" aria-modal="true" aria-labelledby="torrent-selector-title">
         <header className="flex shrink-0 items-start gap-3 border-b border-border px-4 py-3">
           <span className="grid size-10 shrink-0 place-items-center rounded-md border border-border bg-surface-2 text-info">
             <Folder className="size-4" aria-hidden="true" />

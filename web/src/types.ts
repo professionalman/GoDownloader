@@ -1,7 +1,8 @@
 export type JobStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled' | 'analyzing' | 'processing' | 'awaiting_selection' | 'seeding';
 
 export type JobPriority = 'low' | 'normal' | 'high';
-export type BulkAction = 'pause' | 'resume' | 'cancel' | 'retry';
+/** 'delete' takes finished, failed and cancelled downloads off the list; their files stay. */
+export type BulkAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'delete';
 
 export type FilenameConflictPolicy = 'rename' | 'overwrite' | 'fail' | 'engine_managed';
 export type ProxyMode = 'disabled' | 'system' | 'custom';
@@ -292,7 +293,7 @@ export interface CreateBatchResponse {
 }
 
 export interface BulkActionRequest {
-  action: 'pause' | 'resume' | 'cancel' | 'retry';
+  action: BulkAction;
   jobIds: string[];
 }
 

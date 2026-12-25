@@ -336,7 +336,7 @@ describe('FormatSelector component edge cases', () => {
     const onSelect = vi.fn().mockRejectedValue('nope');
     render(<FormatSelector job={makeJob(info([video1080, audioHi]))} onSelect={onSelect} onClose={vi.fn()} />);
     fireEvent.click(screen.getByTestId('format-confirm-button'));
-    expect(await screen.findByTestId('format-error-banner')).toHaveTextContent('Failed to select format');
+    expect(await screen.findByTestId('format-error-banner')).toHaveTextContent('This format could not be selected. Try again.');
     fireEvent.click(screen.getByRole('tab', { name: 'Audio' }));
     await waitFor(() => expect(screen.queryByTestId('format-error-banner')).not.toBeInTheDocument());
     expect(screen.getByTestId('format-footer-summary')).toHaveTextContent('Selected: Best available audio');

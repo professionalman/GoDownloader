@@ -4,6 +4,7 @@ import type {
   Job,
   JobPriority,
   CreateBatchResponse,
+  BulkAction,
   BulkActionResponse,
   QueueSnapshot,
   AppSettings,
@@ -45,6 +46,7 @@ import {
   type MediaAuthOperations,
   type ToolsOperations,
   type SyncOperations,
+  type DesktopFileOperations,
   type DesktopPreferences,
   type DesktopPreferencesOperations,
   type SupportBundleExportResult,
@@ -55,7 +57,7 @@ import {
 /** Error translation converting Go [ERROR_CODE] error prefixes into typed ApiResponseError */
 export function wrapIpcError(err: unknown): never {
   const rawMsg = err instanceof Error ? err.message : String(err);
-  const match = rawMsg.match(/^\[([A-Z0-9_]+)\]\s*(.*)$/);
+  const match = rawMsg.match(/^\[([A-Z0-9_]+)\]\s*([\s\S]*)$/);
   if (match) {
     throw new ApiResponseError(match[1], match[2]);
   }
@@ -108,10 +110,6 @@ export class DesktopEventSubscription implements EventSubscription {
         }
       });
 
-      if (options.onConnected) {
-        options.onConnected();
-      }
-
       // Perform deterministic StateSync catchup handshake if cursor is supplied
       const initialCursor = options.getCursor ? options.getCursor() : undefined;
       if (typeof initialCursor === 'number' && initialCursor > 0) {
@@ -136,8 +134,11 @@ export class DesktopEventSubscription implements EventSubscription {
               }
             }
 
-            // Drain queued live events
             this.handshakeComplete = true;
+            // Only now are the updates complete: reporting it earlier would hide a replay that keeps failing.
+            options.onConnected?.();
+
+            // Drain queued live events
             for (const queued of this.pendingLiveEvents) {
               if (this.isClosed) return;
               this.processEvent(queued, options);
@@ -155,6 +156,7 @@ export class DesktopEventSubscription implements EventSubscription {
           });
       } else {
         this.handshakeComplete = true;
+        options.onConnected?.();
         resolveReady();
         DesktopService.RecordStateSyncCompleted?.(0)?.catch?.(() => {});
       }
@@ -289,7 +291,7 @@ class DesktopJobsOperations implements JobsOperations {
   }
 
   async bulkAction(
-    action: 'pause' | 'resume' | 'cancel' | 'retry',
+    action: BulkAction,
     jobIds: string[]
   ): Promise<BulkActionResponse> {
     const res = await DesktopService.BulkAction(action, jobIds).catch(wrapIpcError);
@@ -569,6 +571,16 @@ class DesktopSyncOperations implements SyncOperations {
   }
 }
 
+class DesktopFileOperationsImpl implements DesktopFileOperations {
+  async pickFolder(current: string): Promise<string | null> {
+    return (await DesktopService.PickFolder(current).catch(wrapIpcError)) || null;
+  }
+
+  async showJobFile(jobId: string): Promise<void> {
+    await DesktopService.ShowJobFile(jobId).catch(wrapIpcError);
+  }
+}
+
 class DesktopPreferencesOperationsImpl implements DesktopPreferencesOperations {
   async getPreferences(): Promise<DesktopPreferences> {
     const res = await DesktopService.GetDesktopPreferences().catch(wrapIpcError);
@@ -605,8 +617,6 @@ class DesktopAppInfoOperations implements AppInfoOperations {
   }
 }
 
-/** DesktopBackendClient coordinates all domains via native Wails v3 IPC and Events */
-
 class DesktopAppUpdateOperations implements AppUpdateOperations {
   async getStatus(): Promise<AppUpdateStatus> {
     return (await DesktopService.GetUpdateStatus().catch(wrapIpcError)) as unknown as AppUpdateStatus;
@@ -625,6 +635,7 @@ class DesktopAppUpdateOperations implements AppUpdateOperations {
   }
 }
 
+/** DesktopBackendClient coordinates all domains via native Wails v3 IPC and Events */
 export class DesktopBackendClient implements BackendClient {
   readonly jobs: JobsOperations = new DesktopJobsOperations();
   readonly queue: QueueOperations = new DesktopQueueOperations();
@@ -634,6 +645,7 @@ export class DesktopBackendClient implements BackendClient {
   readonly mediaAuth: MediaAuthOperations = new DesktopMediaAuthOperations();
   readonly sync: SyncOperations = new DesktopSyncOperations();
   readonly tools: ToolsOperations = new DesktopToolsOperations();
+  readonly desktopFiles: DesktopFileOperations = new DesktopFileOperationsImpl();
   readonly desktopPreferences: DesktopPreferencesOperations = new DesktopPreferencesOperationsImpl();
   readonly appUpdates: AppUpdateOperations = new DesktopAppUpdateOperations();
   readonly supportBundle: SupportBundleOperations = new SupportBundleOperationsImpl();

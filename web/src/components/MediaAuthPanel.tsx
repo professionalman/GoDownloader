@@ -1,7 +1,7 @@
 import { CheckCircle2, FileUp, KeyRound, RefreshCw, Trash2, XCircle } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
 import { deleteMediaCookies, getMediaAuth, importMediaCookies, updateMediaAuth } from '../api';
-import type { MediaAuthMode } from '../types';
+import type { MediaAuthMode, MediaAuthSettings } from '../types';
 import { cx } from '../downloadUi';
 
 const BROWSER_OPTIONS = [
@@ -18,7 +18,11 @@ const BROWSER_OPTIONS = [
 
 const inputClass = 'h-9 w-full rounded-md border border-border bg-surface-2 px-3 text-sm text-foreground outline-none focus:border-primary disabled:cursor-not-allowed disabled:opacity-55';
 
-export function MediaAuthPanel() {
+interface MediaAuthPanelProps {
+  onDirtyChange?: (dirty: boolean) => void;
+}
+
+export function MediaAuthPanel({ onDirtyChange }: MediaAuthPanelProps) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -30,6 +34,21 @@ export function MediaAuthPanel() {
   const [profile, setProfile] = useState('');
   const [hasCookieFile, setHasCookieFile] = useState(false);
 
+  const [saved, setSaved] = useState({ mode, browser, profile });
+  const dirty =
+    mode !== saved.mode || (mode === 'browser' && (browser !== saved.browser || profile.trim() !== saved.profile));
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+
+  /** Shows what is stored now. */
+  const showSaved = (data: MediaAuthSettings) => {
+    const next = { mode: data.mode, browser: data.browser || 'chrome', profile: data.profile || '' };
+    setSaved(next);
+    setMode(next.mode);
+    setBrowser(next.browser);
+    setProfile(next.profile);
+    setHasCookieFile(data.hasCookieFile);
+  };
+
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadSettings = async () => {
@@ -37,10 +56,7 @@ export function MediaAuthPanel() {
       setLoading(true);
       setError('');
       const data = await getMediaAuth();
-      setMode(data.mode);
-      setBrowser(data.browser || 'chrome');
-      setProfile(data.profile || '');
-      setHasCookieFile(data.hasCookieFile);
+      showSaved(data);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to load media auth settings');
     } finally {
@@ -62,10 +78,7 @@ export function MediaAuthPanel() {
         browser: mode === 'browser' ? browser : undefined,
         profile: mode === 'browser' ? profile.trim() : undefined,
       });
-      setMode(res.mode);
-      setBrowser(res.browser || 'chrome');
-      setProfile(res.profile || '');
-      setHasCookieFile(res.hasCookieFile);
+      showSaved(res);
       setSuccess('Media authentication settings saved.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save media auth settings');
@@ -87,6 +100,7 @@ export function MediaAuthPanel() {
       setSuccess('');
       const res = await importMediaCookies(file);
       setHasCookieFile(res.hasCookieFile);
+      setSaved((current) => ({ ...current, mode: res.mode }));
       setMode('cookie_file');
       setSuccess('Cookies imported successfully.');
     } catch (err: unknown) {
@@ -107,6 +121,7 @@ export function MediaAuthPanel() {
       setSuccess('');
       const res = await deleteMediaCookies();
       setHasCookieFile(res.hasCookieFile);
+      setSaved((current) => ({ ...current, mode: res.mode }));
       setMode(res.mode);
       setSuccess('Cookies removed successfully.');
     } catch (err: unknown) {
