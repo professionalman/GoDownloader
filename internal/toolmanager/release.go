@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"downloader/internal/sysproxy"
 )
 
 // Fixed upstream release source. Requests never use repositories, URLs, or channels supplied by callers.
@@ -66,7 +68,7 @@ type releaseClient struct {
 func newReleaseClient(transport http.RoundTripper) *releaseClient {
 	if transport == nil {
 		transport = &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 sysproxy.Proxy,
 			DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   15 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second,

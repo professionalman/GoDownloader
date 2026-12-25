@@ -37,14 +37,12 @@ func newUpdateService(dataRoot, dbPath string, quit func()) *updater.Service {
 		DataDir:        dataRoot,
 		DBPath:         dbPath,
 		TargetExe:      self,
-		Key:            updater.PublicKey(),
+		Keys:           updater.PublicKeys(),
 	})
 	svc.Quit = quit
 	if reason := installedCopyProblem(self, installLocation()); reason != "" {
 		svc.MarkUnsupported(reason)
 	}
-	// A pending update waits for this report before it is considered successful.
-	updater.MarkHealthy(svc.StateDir(), buildinfo.Current().Version)
 	return svc
 }
 
@@ -85,8 +83,8 @@ func (s *DesktopService) DownloadUpdate() updater.Status {
 	return s.updates.Download(ctx)
 }
 
-// InstallUpdate closes GoDownloader and installs the downloaded update; GoDownloader restarts by itself. Running
-// downloads are checkpointed by the normal shutdown and continue after the restart.
+// InstallUpdate closes GoDownloader and installs the downloaded update; GoDownloader restarts by itself. The normal
+// shutdown saves the running downloads: files continue afterwards, videos start again.
 func (s *DesktopService) InstallUpdate() error {
 	if s.updates == nil {
 		return errors.New("updates are not available")
@@ -99,11 +97,10 @@ func (s *DesktopService) InstallUpdate() error {
 func (s *DesktopService) runTriggeredUpdate() {
 	st := s.CheckForUpdate()
 	log.Printf("update: check -> %s %s %s", st.State, st.AvailableVersion, st.Error)
-	if st.State != updater.StateAvailable {
-		return
+	if st.State == updater.StateAvailable {
+		st = s.DownloadUpdate()
+		log.Printf("update: download -> %s %s", st.State, st.Error)
 	}
-	st = s.DownloadUpdate()
-	log.Printf("update: download -> %s %s", st.State, st.Error)
 	if st.State != updater.StateReady {
 		return
 	}

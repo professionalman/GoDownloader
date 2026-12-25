@@ -3,7 +3,10 @@ package updater
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/json"
 	"errors"
+	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,13 +27,21 @@ const (
 	StateError       = "error"
 )
 
+const (
+	// checkRetry is the pause after a failed automatic check; when the second attempt fails too, the next one is the
+	// daily check.
+	checkRetry = 30 * time.Minute
+	// planMaxAge is longer than a helper can take, so an older plan belongs to a helper that was interrupted.
+	planMaxAge = 15 * time.Minute
+)
+
 // Status is what the UI shows.
 type Status struct {
 	State            string     `json:"state"`
 	CurrentVersion   string     `json:"currentVersion"`
 	AvailableVersion string     `json:"availableVersion,omitempty"`
 	Notes            string     `json:"notes,omitempty"`
-	Error            string     `json:"error,omitempty"`
+	Error            string     `json:"error,omitempty"` // in the states available and ready: the last attempt failed
 	Downloaded       int64      `json:"downloaded,omitempty"`
 	Total            int64      `json:"total,omitempty"`
 	LastChecked      *time.Time `json:"lastChecked,omitempty"`
@@ -50,12 +61,14 @@ type Service struct {
 	mu        sync.Mutex
 	status    Status
 	available *Available
-	installer string
+	installer string // verified installer of available, in the states ready and installing
 
 	// StartHelper launches the update helper; Quit closes the application gracefully. Replaceable for tests.
 	StartHelper func(helperExe, planPath string) error
 	Quit        func()
 	SelfExe     func() (string, error)
+
+	checkRetry, planMaxAge time.Duration
 }
 
 // Options configure NewService.
@@ -64,8 +77,8 @@ type Options struct {
 	DataDir        string // <data root>; updates live in <data root>/updates
 	DBPath         string
 	TargetExe      string // the installed GoDownloader.exe ("" = this executable)
-	Key            ed25519.PublicKey
-	Client         *Client // nil = GitHub with Key
+	Keys           []ed25519.PublicKey
+	Client         *Client // nil = GitHub with Keys
 }
 
 // NewService returns the update service. Updates are unsupported for development builds (no release version) and
@@ -76,6 +89,8 @@ func NewService(o Options) *Service {
 		stateDir:   filepath.Join(o.DataDir, "updates"),
 		dbPath:     o.DBPath,
 		targetExe:  o.TargetExe,
+		checkRetry: checkRetry,
+		planMaxAge: planMaxAge,
 		client:     o.Client,
 		SelfExe:    os.Executable,
 		StartHelper: func(helperExe, planPath string) error {
@@ -87,14 +102,14 @@ func NewService(o Options) *Service {
 		},
 	}
 	if s.client == nil {
-		s.client = NewClient(o.Key)
+		s.client = NewClient(o.Keys)
 	}
-	s.status = Status{State: StateIdle, CurrentVersion: o.CurrentVersion, LastResult: LastResult(s.stateDir)}
+	s.status = Status{State: StateIdle, CurrentVersion: o.CurrentVersion}
 	v, err := ParseVersion(o.CurrentVersion)
 	switch {
 	case err != nil:
 		s.status.State, s.status.Reason = StateUnsupported, "Updates are available in released builds only."
-	case len(s.client.Key) != ed25519.PublicKeySize:
+	case len(s.client.Keys) == 0:
 		s.status.State, s.status.Reason = StateUnsupported, "This build has no update key."
 	}
 	s.current = v
@@ -106,60 +121,96 @@ func (s *Service) MarkUnsupported(reason string) {
 	s.set(func(st *Status) { st.State, st.Reason = StateUnsupported, reason })
 }
 
-// StateDir is <data root>/updates.
-func (s *Service) StateDir() string { return s.stateDir }
-
-// Status returns the current status.
+// Status returns the current status. The result of the last update is read each time: the helper writes it after the
+// new version has started.
 func (s *Service) Status() Status {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.status
+	st := s.status
+	s.mu.Unlock()
+	st.LastResult = LastResult(s.stateDir)
+	return st
 }
 
-func (s *Service) set(f func(*Status)) Status {
+// ReportHealthy tells an update helper that waits for it that this version works. The application calls it when its
+// page has loaded and can reach the core, because a version whose window stays empty must be rolled back.
+func (s *Service) ReportHealthy() {
+	MarkHealthy(s.stateDir, s.currentRaw)
+}
+
+func (s *Service) set(f func(*Status)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	f(&s.status)
-	return s.status
 }
 
-// Check looks for a newer signed release.
+// Check looks for a newer signed release. A release that is already known stays known, whatever the check finds: only a
+// newer one replaces it.
 func (s *Service) Check(ctx context.Context) Status {
-	s.mu.Lock()
-	if s.status.State == StateUnsupported || s.status.State == StateDownloading || s.status.State == StateInstalling {
-		st := s.status
-		s.mu.Unlock()
-		return st
-	}
-	s.status.State, s.status.Error = StateChecking, ""
-	s.mu.Unlock()
-
-	av, err := s.client.Latest(ctx, s.current)
-	now := time.Now()
-	return s.set(func(st *Status) {
-		st.LastChecked = &now
-		switch {
-		case err != nil:
-			st.State, st.Error = StateError, err.Error()
-		case av == nil:
-			st.State, st.AvailableVersion, st.Notes = StateUpToDate, "", ""
-			s.available = nil
+	busy := false
+	s.set(func(st *Status) {
+		switch st.State {
+		case StateUnsupported, StateDownloading, StateInstalling:
+			busy = true
+		case StateAvailable, StateReady:
 		default:
-			s.available = av
-			st.State, st.AvailableVersion, st.Notes = StateAvailable, av.Manifest.Version, av.Manifest.Notes
-			st.Downloaded, st.Total = 0, av.Manifest.Installer.Size
+			st.State, st.Error = StateChecking, ""
 		}
 	})
+	if busy {
+		return s.Status()
+	}
+
+	av, err := s.client.Latest(ctx, s.current)
+	if err != nil {
+		log.Printf("update check: %v", err)
+	}
+	now := time.Now()
+	s.set(func(st *Status) {
+		st.LastChecked = &now
+		if st.State == StateDownloading || st.State == StateInstalling {
+			return // the user went on with the known release while the check was running
+		}
+		st.Error = ""
+		if err != nil {
+			st.Error = userText("Could not check for updates", err, "GoDownloader tries again later.")
+		}
+		switch {
+		case av != nil && s.replacesKnown(av):
+			s.available, s.installer = av, ""
+			st.State, st.AvailableVersion, st.Notes = StateAvailable, av.Manifest.Version, av.Manifest.Notes
+			st.Downloaded, st.Total = 0, av.Manifest.Installer.Size
+		case s.available != nil:
+			if av != nil && av.Manifest.Version == s.available.Manifest.Version {
+				// The same installer, but its files may have been uploaded again under new addresses.
+				s.available, st.Notes = av, av.Manifest.Notes
+			}
+		case err != nil:
+			st.State = StateError
+		default:
+			st.State = StateUpToDate
+		}
+	})
+	return s.Status()
+}
+
+// replacesKnown reports whether av is newer than the known release, or the same version with another installer.
+func (s *Service) replacesKnown(av *Available) bool {
+	if s.available == nil {
+		return true
+	}
+	known, _ := ParseVersion(s.available.Manifest.Version)
+	found, _ := ParseVersion(av.Manifest.Version)
+	order := found.Compare(known)
+	return order > 0 || order == 0 && av.Manifest.Installer != s.available.Manifest.Installer
 }
 
 // Download fetches and verifies the installer of the available release.
 func (s *Service) Download(ctx context.Context) Status {
 	s.mu.Lock()
 	av := s.available
-	if av == nil || (s.status.State != StateAvailable && s.status.State != StateError) {
-		st := s.status
+	if av == nil || s.status.State != StateAvailable {
 		s.mu.Unlock()
-		return st
+		return s.Status()
 	}
 	s.status.State, s.status.Error, s.status.Downloaded = StateDownloading, "", 0
 	s.mu.Unlock()
@@ -168,18 +219,20 @@ func (s *Service) Download(ctx context.Context) Status {
 	path, err := s.client.Download(ctx, av, dir, func(done, total int64) {
 		s.set(func(st *Status) { st.Downloaded, st.Total = done, total })
 	})
-	return s.set(func(st *Status) {
+	s.set(func(st *Status) {
 		if err != nil {
-			st.State, st.Error = StateError, err.Error()
+			log.Printf("update download: %v", err)
+			st.State, st.Error = StateAvailable, userText("The update could not be downloaded", err, "Try again.")
 			return
 		}
 		s.installer = path
 		st.State, st.Downloaded = StateReady, st.Total
 	})
+	return s.Status()
 }
 
 // Install hands the verified installer to the update helper and closes the application. The helper waits for the
-// application to exit, installs, and restarts GoDownloader (rolling back on failure).
+// application to exit, installs, and restarts GoDownloader (rolling back on failure). An error is a text for the user.
 func (s *Service) Install() error {
 	s.mu.Lock()
 	if s.status.State != StateReady || s.installer == "" || s.available == nil {
@@ -191,8 +244,10 @@ func (s *Service) Install() error {
 	s.mu.Unlock()
 
 	fail := func(err error) error {
-		s.set(func(st *Status) { st.State, st.Error = StateError, err.Error() })
-		return err
+		log.Printf("update installation: %v", err)
+		text := userText("The update could not be started", err, "Try again.")
+		s.set(func(st *Status) { st.State, st.Error = StateReady, text })
+		return errors.New(text)
 	}
 	self, err := s.SelfExe()
 	if err != nil {
@@ -225,22 +280,75 @@ func (s *Service) Install() error {
 	return nil
 }
 
+// finishInterrupted removes the plan of an update whose helper was interrupted, for example by a power cut, and records
+// how it ended: the installer replaces the program in one step, so the running version tells. starting is true while the
+// application starts.
+func (s *Service) finishInterrupted(starting bool) {
+	path := filepath.Join(s.stateDir, planFile)
+	info, err := os.Stat(path)
+	if err != nil {
+		return
+	}
+	// The age is absolute: after a change of the clock a plan can lie in the future.
+	if time.Since(info.ModTime()).Abs() < s.planMaxAge {
+		return // its helper may still be at work
+	}
+	var p Plan
+	data, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(data, &p)
+	}
+	last := LastResult(s.stateDir)
+	switch {
+	case err != nil:
+		log.Printf("update: an unreadable plan was removed: %v", err)
+	case last != nil && last.To == p.ToVersion && !last.At.Before(p.CreatedAt):
+		// The helper finished; only the removal of the plan was interrupted.
+	case starting && p.ToVersion == s.currentRaw:
+		return // when the PC slept during the update, a helper still waits for the health report, which needs the plan
+	default:
+		res := Result{From: p.FromVersion, To: p.ToVersion, Outcome: OutcomeUpdated, At: time.Now()}
+		if p.ToVersion != s.currentRaw {
+			res.Outcome = OutcomeFailed
+			res.Reason = "the update was interrupted; GoDownloader " + s.currentRaw + " is still installed"
+		}
+		log.Printf("update: interrupted %s -> %s: %s", res.From, res.To, res.Outcome)
+		if err := writeJSON(filepath.Join(s.stateDir, resultFile), res); err != nil {
+			log.Printf("update: the result was not stored: %v", err)
+		}
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("update: the old plan was not removed: %v", err)
+	}
+}
+
 // Run checks at start and then daily until ctx ends (notifying only; nothing is downloaded automatically).
 func (s *Service) Run(ctx context.Context, initialDelay, interval time.Duration) {
 	if s.Status().State == StateUnsupported {
 		return
 	}
+	s.finishInterrupted(true)
+	interrupted := time.NewTimer(s.planMaxAge)
+	defer interrupted.Stop()
 	timer := time.NewTimer(initialDelay)
 	defer timer.Stop()
+	retried := false
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-interrupted.C:
+			s.finishInterrupted(false)
 		case <-timer.C:
 			c, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			s.Check(c)
+			failed := s.Check(c).Error != ""
 			cancel()
-			timer.Reset(interval)
+			retried = failed && !retried
+			if retried {
+				timer.Reset(s.checkRetry)
+			} else {
+				timer.Reset(interval)
+			}
 		}
 	}
 }

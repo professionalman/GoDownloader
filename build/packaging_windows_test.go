@@ -24,18 +24,19 @@ import (
 	"downloader/internal/releasever"
 )
 
-// appVersion and installerName follow build/config.yml (the single version source, see internal/releasever).
+// The version and the file names follow build/config.yml (their single source, see internal/releasever).
 var (
-	appVersion    = mustVersion()
-	installerName = releasever.InstallerName(appVersion)
+	release       = mustRelease()
+	appVersion    = release.Version
+	installerName = release.InstallerName()
 )
 
-func mustVersion() string {
-	v, err := releasever.Current("..")
+func mustRelease() releasever.Release {
+	r, err := releasever.Current("..")
 	if err != nil {
 		panic(err)
 	}
-	return v
+	return r
 }
 
 func findMakensis(t *testing.T) string {
@@ -246,6 +247,8 @@ func TestPackaging_TaskfileStepsAgreeOnArtifactLocations(t *testing.T) {
 		`-o "{{.BIN_DIR}}/{{.APP_NAME}}.exe"`,
 		`package-installer.ps1 -BinDir "{{.BIN_DIR}}" -AppName "{{.APP_NAME}}" -InstallerName "` + installerName + `"`,
 		`-Artifacts "{{.BIN_DIR}}/{{.APP_NAME}}.exe","{{.BIN_DIR}}/` + installerName + `"`,
+		`-OutFile "{{.BIN_DIR}}/` + release.BuildManifestName() + `"`, // where tools/release looks for it
+		`{{.GO_TRIMPATH | default "-trimpath"}}`,
 	} {
 		if !strings.Contains(tf, want) {
 			t.Errorf("Taskfile is missing %s", want)
@@ -259,7 +262,7 @@ func TestPackaging_TaskfileStepsAgreeOnArtifactLocations(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(nsi), `OutFile "${BIN_DIR}\`+installerName+`"`) ||
-		!strings.Contains(string(nsi), `File "/oname=GoDownloader.exe" "${BIN_DIR}\GoDownloader.exe"`) {
+		!strings.Contains(string(nsi), `File "/oname=GoDownloader.exe.new" "${BIN_DIR}\GoDownloader.exe"`) {
 		t.Error("installer.nsi OutFile/File no longer use ${BIN_DIR} with the expected names")
 	}
 }
@@ -288,11 +291,16 @@ func main() {
 // Windows GUI subsystem like the production desktop executable; without it Go links a console program.
 func buildHelper(t *testing.T, exe, ldflags string) {
 	t.Helper()
-	src := t.TempDir()
+	buildHelperIn(t, t.TempDir(), exe, ldflags, "-trimpath")
+}
+
+// buildHelperIn compiles helperSource in the folder src.
+func buildHelperIn(t *testing.T, src, exe, ldflags string, flags ...string) {
+	t.Helper()
 	if err := os.WriteFile(filepath.Join(src, "main.go"), []byte(strings.ReplaceAll(helperSource, "APP_VERSION", appVersion)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"build", "-o", exe}
+	args := append([]string{"build", "-o", exe}, flags...)
 	if ldflags != "" {
 		args = append(args, "-ldflags="+ldflags)
 	}
@@ -361,7 +369,7 @@ func productionLdflags(t *testing.T) string {
 // console window). Removing -H windowsgui from the Taskfile makes this fail with subsystem 3 (console).
 func TestPackaging_ProductionLinkerFlagsProduceGUISubsystem(t *testing.T) {
 	flags := productionLdflags(t)
-	for _, keep := range []string{"-w", "-s", "buildinfo.Version=" + appVersion, "buildinfo.Commit=", "buildinfo.Modified=", "buildinfo.Configuration=production"} {
+	for _, keep := range []string{"-w", "-s", "buildinfo.Version=" + appVersion, "buildinfo.Commit=", "buildinfo.Modified=", "buildinfo.Configuration=production", "buildinfo.Channel=" + release.Channel} {
 		if !strings.Contains(flags, keep) {
 			t.Errorf("production ldflags lost %q: %s", keep, flags)
 		}
@@ -396,6 +404,38 @@ func TestPackaging_ManifestRefusesConsoleSubsystemExecutable(t *testing.T) {
 	}
 	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
 		t.Fatal("the console-subsystem executable was executed before being refused")
+	}
+}
+
+// The published 0.9.2 program contained the folders of the build PC and so the name of a Windows account. A program built
+// without -trimpath is refused, before it is started, and the message does not repeat the folder.
+func TestPackaging_ManifestRefusesProgramWithBuildPaths(t *testing.T) {
+	profile := filepath.Join(t.TempDir(), "Someone")
+	src := filepath.Join(profile, "source")
+	if err := os.MkdirAll(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	exe, mf, marker := filepath.Join(dir, "GoDownloader.exe"), filepath.Join(dir, "manifest.json"), filepath.Join(dir, "executed")
+	env := []string{"USERPROFILE=" + profile, "PROBE_MARKER=" + marker, "FAKE_COMMIT=" + strings.Repeat("a", 40)}
+
+	buildHelperIn(t, src, exe, "-w -s -H windowsgui")
+	out, err := runManifest(t, dir, mf, env, exe)
+	if err == nil || !strings.Contains(out, "contains the user profile folder of this PC") || strings.Contains(out, "Someone") {
+		t.Fatalf("program with build paths: err=%v\n%s", err, out)
+	}
+	for _, path := range []string{mf, marker} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("%s was written for a refused program", filepath.Base(path))
+		}
+	}
+
+	buildHelperIn(t, src, exe, "-w -s -H windowsgui", "-trimpath")
+	if out, _ := runManifest(t, dir, mf, env, exe); strings.Contains(out, "user profile") {
+		t.Fatalf("a program built with -trimpath was refused for its paths:\n%s", out)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("the check never got past the paths of a clean program")
 	}
 }
 

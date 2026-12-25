@@ -5,16 +5,31 @@ import (
 	"encoding/base64"
 )
 
-// publicKeyBase64 is the Ed25519 public key that signs GoDownloader update manifests (tools/release genkey). The
-// private key is kept by the project owner outside the repository. It is a variable only so that test builds can
-// replace it with -ldflags "-X downloader/internal/updater.publicKeyBase64=<test key>"; release builds never do.
-var publicKeyBase64 = "ANsovidSmD1E7M/cikF04ZtnID/s2da3p60Tfy8Nfr0="
+// releaseKeyBase64 is the Ed25519 public key that signs GoDownloader update manifests (tools/release genkey). The
+// private key is kept by the project owner outside the repository.
+const releaseKeyBase64 = "ANsovidSmD1E7M/cikF04ZtnID/s2da3p60Tfy8Nfr0="
 
-// PublicKey returns the built-in update key (nil when none is configured).
-func PublicKey() ed25519.PublicKey {
-	b, err := base64.StdEncoding.DecodeString(publicKeyBase64)
-	if err != nil || len(b) != ed25519.PublicKeySize {
-		return nil
+// publicKeyBase64 is a variable only so that test builds can replace the key with
+// -ldflags "-X downloader/internal/updater.publicKeyBase64=<test key>"; release builds never do.
+var publicKeyBase64 = releaseKeyBase64
+
+// backupPublicKeyBase64 is the public half of a second key that the owner keeps offline, for the day the first one is
+// lost. Empty until such a key exists. It must be in installed copies before it is needed.
+var backupPublicKeyBase64 = ""
+
+// ReleaseUpdates reports whether this build gets its updates like a release: from GitHub, signed with the release key.
+// It is false for a test build with a key or a release server of its own, which must never be published.
+func ReleaseUpdates() bool {
+	return publicKeyBase64 == releaseKeyBase64 && testReleaseAPI == ""
+}
+
+// PublicKeys returns the built-in update keys (none when nothing valid is configured).
+func PublicKeys() []ed25519.PublicKey {
+	var keys []ed25519.PublicKey
+	for _, encoded := range []string{publicKeyBase64, backupPublicKeyBase64} {
+		if b, err := base64.StdEncoding.DecodeString(encoded); err == nil && len(b) == ed25519.PublicKeySize {
+			keys = append(keys, ed25519.PublicKey(b))
+		}
 	}
-	return ed25519.PublicKey(b)
+	return keys
 }

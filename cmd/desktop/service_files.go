@@ -96,13 +96,18 @@ func existingFolder(folder string) string {
 	return folder
 }
 
-// pickedFolder maps the answer of the dialog. Wails reports Cancel as an error of a package it does not export.
+// pickedFolder maps the answer of the dialog.
 func pickedFolder(path string, err error) (string, error) {
 	if err == nil {
 		return path, nil
 	}
-	if strings.Contains(err.Error(), "cancelled by user") {
+	if dialogCancelled(err) {
 		return "", nil
 	}
 	return "", makeIPCError(job.ErrInternalError, "The folder dialog could not be opened.")
+}
+
+// dialogCancelled recognises Cancel, which Wails reports as an error of a package it does not export.
+func dialogCancelled(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "cancelled by user")
 }

@@ -716,6 +716,7 @@ func TestToolManager_ConcurrentResolution(t *testing.T) {
 	dataDir := filepath.Join(tmpDir, "data")
 	repo := newMockExecutionRepo()
 	mgr := New(dataDir, repo)
+	mgr.probeTimeout = 2 * time.Minute // 20 processes at once are slow on a busy machine; the limit has its own test
 
 	mgr.execCommandFn = echoCmd("2026.01.01")
 	managedBin := mgr.ManagedPath(ToolYtdlp)

@@ -23,9 +23,13 @@ func runInformationCommand(args []string) (exitCode int, handled bool) {
 	case len(args) >= 2 && args[0] == updater.HelperFlag:
 		return runUpdateHelper(args[1]), true
 
-	// Provenance: the binary's build identity (version, source commit, platform, configuration) as JSON.
+	// Provenance: the binary's build identity (version, source commit, platform, configuration) as JSON, and
+	// whether it gets its updates like a release. tools/release refuses to sign a build that does not.
 	case slices.Contains(args, "--print-build-info"):
-		out, _ := json.MarshalIndent(buildinfo.Current(), "", "  ")
+		out, _ := json.MarshalIndent(struct {
+			buildinfo.Info
+			ReleaseUpdates bool `json:"releaseUpdates"`
+		}{buildinfo.Current(), updater.ReleaseUpdates()}, "", "  ")
 		fmt.Println(string(out))
 		return 0, true
 

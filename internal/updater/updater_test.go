@@ -68,19 +68,19 @@ func TestVerifyManifest(t *testing.T) {
 	pub, priv := testKey(t)
 	m := manifestFor("0.9.2", []byte("installer"))
 	data, sig := signed(t, m, priv)
-	got, err := VerifyManifest(data, sig, pub)
+	got, err := VerifyManifest(data, sig, []ed25519.PublicKey{pub})
 	if err != nil || got.Version != "0.9.2" {
 		t.Fatalf("%v %v", got, err)
 	}
 	otherPub, _ := testKey(t)
-	if _, err := VerifyManifest(data, sig, otherPub); !errors.Is(err, ErrBadSignature) {
+	if _, err := VerifyManifest(data, sig, []ed25519.PublicKey{otherPub}); !errors.Is(err, ErrBadSignature) {
 		t.Fatal("a signature by another key must be rejected")
 	}
 	tampered := []byte(strings.Replace(string(data), "0.9.2", "9.9.9", 1))
-	if _, err := VerifyManifest(tampered, sig, pub); !errors.Is(err, ErrBadSignature) {
+	if _, err := VerifyManifest(tampered, sig, []ed25519.PublicKey{pub}); !errors.Is(err, ErrBadSignature) {
 		t.Fatal("a changed manifest must be rejected")
 	}
-	if _, err := VerifyManifest(data, []byte("not base64!"), pub); !errors.Is(err, ErrBadSignature) {
+	if _, err := VerifyManifest(data, []byte("not base64!"), []ed25519.PublicKey{pub}); !errors.Is(err, ErrBadSignature) {
 		t.Fatal("garbage signature accepted")
 	}
 	if _, err := VerifyManifest(data, sig, nil); err == nil {
@@ -98,11 +98,11 @@ func TestVerifyManifest(t *testing.T) {
 		bad := m
 		mutate(&bad)
 		d, s := signed(t, bad, priv)
-		if _, err := VerifyManifest(d, s, pub); err == nil {
+		if _, err := VerifyManifest(d, s, []ed25519.PublicKey{pub}); err == nil {
 			t.Errorf("%s: invalid manifest accepted", name)
 		}
 	}
-	if PublicKey() == nil {
+	if len(PublicKeys()) == 0 {
 		t.Fatal("the application must have a built-in update key")
 	}
 }
@@ -114,6 +114,8 @@ type fakeGitHub struct {
 	releases []map[string]any
 	assets   map[int64][]byte
 	nextID   int64
+	requests int
+	refuse   func(w http.ResponseWriter, r *http.Request) bool // answers a request itself when it returns true
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -121,6 +123,10 @@ func newFakeGitHub(t *testing.T) *fakeGitHub {
 	g.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()
 		defer g.mu.Unlock()
+		g.requests++
+		if g.refuse != nil && g.refuse(w, r) {
+			return
+		}
 		if strings.HasSuffix(r.URL.Path, "/releases") {
 			_ = json.NewEncoder(w).Encode(g.releases)
 			return
@@ -153,7 +159,8 @@ func (g *fakeGitHub) addRelease(tag string, draft bool, files map[string][]byte)
 }
 
 func (g *fakeGitHub) client(pub ed25519.PublicKey) *Client {
-	c := NewClient(pub)
+	c := NewClient([]ed25519.PublicKey{pub})
+	c.HTTP.Transport.(*http.Transport).Proxy = nil // the proxy settings of this PC do not matter here
 	c.APIBase = g.srv.URL
 	c.RequireHTTPS = false
 	c.AllowedHosts = map[string]bool{"127.0.0.1": true}
@@ -226,10 +233,10 @@ func TestClientRejectsTamperedInstallerAndForeignHosts(t *testing.T) {
 	only, _ := testKey(t)
 	g2 := newFakeGitHub(t)
 	g2.addRelease("v2.0.0", false, release(t, priv, "2.0.0", []byte("x")))
-	if _, err := g2.client(only).Latest(context.Background(), cur); !errors.Is(err, ErrBadSignature) {
-		t.Fatalf("only forged releases: %v", err)
+	if av, err := g2.client(only).Latest(context.Background(), cur); av != nil || err != nil {
+		t.Fatalf("a forged release must be skipped: %+v %v", av, err)
 	}
-	strict := NewClient(pub)
+	strict := NewClient([]ed25519.PublicKey{pub})
 	strict.APIBase = g.srv.URL // http and 127.0.0.1: not allowed in production
 	if _, err := strict.Latest(context.Background(), cur); err == nil {
 		t.Fatal("production client must refuse non-HTTPS and non-GitHub hosts")
@@ -241,7 +248,7 @@ func TestServiceFlow(t *testing.T) {
 	g := newFakeGitHub(t)
 	g.addRelease("v0.9.2", false, release(t, priv, "0.9.2", []byte("installer-0.9.2")))
 	data := t.TempDir()
-	s := NewService(Options{CurrentVersion: "0.9.1", DataDir: data, DBPath: filepath.Join(data, "d.db"), Key: pub, Client: g.client(pub)})
+	s := NewService(Options{CurrentVersion: "0.9.1", DataDir: data, DBPath: filepath.Join(data, "d.db"), Keys: []ed25519.PublicKey{pub}, Client: g.client(pub)})
 	if st := s.Status(); st.State != StateIdle {
 		t.Fatalf("%+v", st)
 	}
@@ -278,7 +285,7 @@ func TestServiceFlow(t *testing.T) {
 		t.Fatalf("plan %+v %v", plan, err)
 	}
 
-	if st := NewService(Options{CurrentVersion: "(devel)", DataDir: data, Key: pub}).Status(); st.State != StateUnsupported {
+	if st := NewService(Options{CurrentVersion: "(devel)", DataDir: data, Keys: []ed25519.PublicKey{pub}}).Status(); st.State != StateUnsupported {
 		t.Fatalf("development build: %+v", st)
 	}
 	if st := NewService(Options{CurrentVersion: "1.0.0", DataDir: data}).Status(); st.State != StateUnsupported {
@@ -287,7 +294,7 @@ func TestServiceFlow(t *testing.T) {
 	g.mu.Lock()
 	g.releases = nil
 	g.mu.Unlock()
-	s2 := NewService(Options{CurrentVersion: "0.9.2", DataDir: t.TempDir(), Key: pub, Client: g.client(pub)})
+	s2 := NewService(Options{CurrentVersion: "0.9.2", DataDir: t.TempDir(), Keys: []ed25519.PublicKey{pub}, Client: g.client(pub)})
 	if st := s2.Check(context.Background()); st.State != StateUpToDate {
 		t.Fatalf("%+v", st)
 	}
@@ -326,13 +333,13 @@ func newHelperEnv(t *testing.T, installerExit int, newVersionHealthy bool) *help
 			}
 			return installerExit, nil
 		},
-		StartApp: func(exe string) (int, error) {
+		StartApp: func(exe string) (int, <-chan int, error) {
 			b, _ := os.ReadFile(exe)
 			e.started = append(e.started, string(b))
 			if string(b) == "version 0.9.2" && newVersionHealthy {
 				MarkHealthy(e.state, "0.9.2")
 			}
-			return 999, nil
+			return 999, nil, nil
 		},
 		StopApp: func(int) {},
 	}
@@ -397,6 +404,12 @@ func TestHelperDoesNothingWhileAppRuns(t *testing.T) {
 	res := e.h.Run()
 	if res.Outcome != OutcomeFailed || ran {
 		t.Fatalf("%+v installer ran=%v", res, ran)
+	}
+	noProgram := newHelperEnv(t, 0, true)
+	_ = os.Remove(noProgram.target)
+	res = noProgram.h.Run()
+	if res.Outcome != OutcomeFailed || strings.Contains(res.Reason, noProgram.target) || strings.HasSuffix(res.Reason, ".") {
+		t.Fatalf("%+v", res) // the page shows the reason inside a sentence
 	}
 	e2 := newHelperEnv(t, 0, true)
 	e2.h.WaitExit = func(int, time.Duration) error { return errors.New("still running") }

@@ -5,8 +5,8 @@
       "ProductVersion": "0.9.2",
       "FileVersion": "0.9.2",
       "LegalCopyright": "© 2026 GoDownloader",
-      "FileDescription": "GoDownloader Windows Desktop Beta",
-      "Comments": "Windows Desktop Beta",
+      "FileDescription": "GoDownloader",
+      "Comments": "Download manager",
       "CompanyName": "GoDownloader"
     },
     "0000": {
@@ -14,8 +14,8 @@
       "ProductVersion": "0.9.2",
       "FileVersion": "0.9.2",
       "LegalCopyright": "© 2026 GoDownloader",
-      "FileDescription": "GoDownloader Windows Desktop Beta",
-      "Comments": "Windows Desktop Beta",
+      "FileDescription": "GoDownloader",
+      "Comments": "Download manager",
       "CompanyName": "GoDownloader"
     }
   },

@@ -11,11 +11,11 @@ import (
 // NSIS installer script, the Windows build task) agrees with build/config.yml. Change versions with
 // `go run ./tools/release setversion -version X.Y.Z`.
 func TestSourceMetadata_VersionConsistency(t *testing.T) {
-	version, problems, err := releasever.Check("../..")
+	release, problems, err := releasever.Check("../..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := releasever.Validate(version); err != nil {
+	if err := releasever.Validate(release.Version); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range problems {

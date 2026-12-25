@@ -1113,10 +1113,14 @@ func (s *DesktopService) GetDiagnosticEventDeliveryCount() int {
 	return s.deliveryCount
 }
 
-// RecordStateSyncCompleted records completion of frontend StateSync initialization or catch-up.
+// RecordStateSyncCompleted records completion of frontend StateSync initialization or catch-up. The page calls it at
+// every start once it is shown, so it also tells a waiting update helper that this version works.
 func (s *DesktopService) RecordStateSyncCompleted(cursor int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.updates != nil {
+		s.updates.ReportHealthy()
+	}
 	s.stateSyncCompleted = true
 	s.stateSyncCursor = cursor
 	s.persistStatus()
@@ -1184,6 +1188,9 @@ func (s *DesktopService) ExportSupportBundle() (*supportbundle.SupportBundleExpo
 		return nil, makeIPCError(job.ErrInternalError, "native dialog manager unavailable")
 	}
 
+	if dialogCancelled(err) {
+		savePath, err = "", nil
+	}
 	if err != nil {
 		return nil, makeIPCError(job.ErrInternalError, "native save dialog failed")
 	}
