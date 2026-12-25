@@ -33,6 +33,9 @@ func TestDirectEngineSelection(t *testing.T) {
 	if got := r.DirectEngineName(); got != "aria2" {
 		t.Fatalf("settings override %q", got)
 	}
+	if got := r.Detect("https://drive.google.com/file/d/1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO/view"); got != "native_http" {
+		t.Fatalf("aria2 cannot find the file behind a share link, but gets it: %q", got)
+	}
 	r.SetDirectEngine("")
 	if got := r.DirectEngineName(); got != "native_http" {
 		t.Fatalf("back to default %q", got)

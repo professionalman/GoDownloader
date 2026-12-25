@@ -122,6 +122,8 @@ func TestCov_CreateValidationAndFallback(t *testing.T) {
 	requireAppCode(t, err, ErrInvalidPriority)
 	_, err = m.CreateWithOptions(ctx, "", CreateOptions{})
 	requireAppCode(t, err, ErrInvalidURL)
+	_, err = m.CreateWithOptions(ctx, "https://drive.google.com/drive/folders/1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO", CreateOptions{})
+	requireAppCode(t, err, ErrInvalidURL)
 	_, err = m.CreateWithOptions(ctx, "https://example.com/a.zip", CreateOptions{Priority: "urgent"})
 	requireAppCode(t, err, ErrInvalidPriority)
 

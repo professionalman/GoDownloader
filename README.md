@@ -98,6 +98,8 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 - FTP links are not supported by the built-in engine.
 - A video starts again from the beginning after a crash, and if you use **Retry** after an error. It continues after a pause and
   after you quit GoDownloader. Live streams cannot be paused. While it loads, a video can take up twice its size on the drive.
+- From Google Drive, single files can be loaded that are shared with "Anyone with the link", but no folders and no Google
+  documents.
 - qBittorrent is not included and must be installed and running for torrents.
 - The browser extension does not take over downloads by itself and does not pass on your sign-in, so a file behind a sign-in
   may not load. There is no extension for Firefox.

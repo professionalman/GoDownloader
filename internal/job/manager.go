@@ -19,6 +19,7 @@ import (
 	"downloader/internal/networkpolicy"
 	"downloader/internal/securestore"
 	"downloader/internal/settings"
+	"downloader/internal/sharelink"
 	"downloader/internal/storage"
 
 	"github.com/google/uuid"
@@ -602,6 +603,10 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 		return nil, &AppError{Code: ErrInvalidURL, Message: "This link points to a .torrent file. Download the file in your browser, then add it with the paperclip button next to the link box."}
 	}
 
+	if problem := sharelink.Problem(source); problem != "" {
+		return nil, &AppError{Code: ErrInvalidURL, Message: problem}
+	}
+
 	// Detect engine
 	engineName := m.engines.Detect(source)
 	linkHasPassword := false
@@ -641,6 +646,9 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	name := path.Base(u.Path)
 	if name == "" || name == "." || name == "/" {
 		name = "download"
+	}
+	if sharelink.IsDriveFile(source) {
+		name = "Google Drive file" // until Google tells its name
 	}
 
 	now := time.Now()

@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"downloader/internal/sharelink"
 )
 
 const (
@@ -287,6 +289,9 @@ func unexpectedPage(contentType string, h http.Header, source, started string) b
 	}
 	if disposition := h.Get("Content-Disposition"); dispositionName(disposition) != "" || strings.HasPrefix(asciiLower(strings.TrimSpace(disposition)), "attachment") {
 		return false // the server says itself that it is a file
+	}
+	if sharelink.IsDriveFile(source) {
+		return true // Google names every file that it sends
 	}
 	// Plain text that is called a page can be a notice ("Link expired") or a text file: the name decides.
 	if started != "" {

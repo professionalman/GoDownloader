@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"downloader/internal/sharelink"
 )
 
 // maxRetryAfter is the longest pause a server can ask for (Retry-After) that a download waits for by itself.
@@ -59,8 +61,17 @@ var errMore = errors.New("the server sent only a part of the rest")
 
 var (
 	errWebPage     = permanent("The server sent a web page instead of the file. The link may have expired or may need you to sign in.", nil)
+	errDrivePage   = permanent("Google Drive did not give out the file. It may not be shared with \"Anyone with the link\", or too many people have downloaded it lately. In that case try again tomorrow.", nil)
 	errProxySignIn = permanent("The proxy asks for a user name and password (407). Check Settings > Network.", nil)
 )
+
+// pageError explains a web page that came instead of the file.
+func pageError(source string) error {
+	if sharelink.IsDriveFile(source) {
+		return errDrivePage
+	}
+	return errWebPage
+}
 
 var (
 	errTooManyRedirects  = errors.New("too many redirects")

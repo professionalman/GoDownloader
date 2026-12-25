@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"downloader/internal/job"
+	"downloader/internal/sharelink"
 )
 
 // Known media host patterns that should use yt-dlp.
@@ -121,6 +122,11 @@ func (r *Registry) Detect(rawURL string) string {
 		if host == mediaHost || strings.HasSuffix(host, "."+mediaHost) {
 			return "ytdlp"
 		}
+	}
+
+	// Only the built-in engine finds the file behind a share link.
+	if _, ok := r.engines[string(job.EngineFamilyNativeHTTP)]; ok && sharelink.IsDriveFile(rawURL) {
+		return string(job.EngineFamilyNativeHTTP)
 	}
 
 	// Check for direct download extensions

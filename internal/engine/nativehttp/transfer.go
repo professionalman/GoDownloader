@@ -17,6 +17,7 @@ import (
 
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/sharelink"
 )
 
 const (
@@ -78,7 +79,7 @@ func newTransfer(j *job.Job, dir string) *transfer {
 	}
 	t := &transfer{
 		jobID:   j.ID,
-		source:  j.Source,
+		source:  sharelink.Address(j.Source),
 		dir:     dir,
 		runtime: runtime,
 		limit:   newLimiter(runtime.Policy.DownloadLimitBytesPerSecond),
@@ -482,7 +483,7 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			return false, false, err
 		}
 		if unexpectedPage(contentType, resp.Header, t.source, continued) {
-			return false, false, errWebPage // what is already downloaded stays, for the next try
+			return false, false, pageError(t.source) // what is already downloaded stays, for the next try
 		}
 		if offset > 0 {
 			offset, t.startedOver = 0, true

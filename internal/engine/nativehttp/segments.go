@@ -524,7 +524,7 @@ func (r *segmentRun) request(ctx context.Context, want byteRange) (io.ReadCloser
 		case err != nil:
 			problem = err
 		case unexpectedPage(contentType, resp.Header, r.t.source, trimPart(cp.StagingPath)):
-			problem = errWebPage
+			problem = pageError(r.t.source)
 		case otherVersion(&cp, resp.Header):
 			problem = errRestart
 		default:
