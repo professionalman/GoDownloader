@@ -569,7 +569,7 @@ func discoverFinalMediaFile(workDir string) (string, error) {
 		name := entry.Name()
 		lowerName := strings.ToLower(name)
 
-		if lowerName == ".godownloader-workdir" ||
+		if strings.HasPrefix(lowerName, ".godownloader-") ||
 			strings.HasSuffix(lowerName, ".part") ||
 			strings.HasSuffix(lowerName, ".ytdl") ||
 			strings.HasSuffix(lowerName, ".tmp") ||

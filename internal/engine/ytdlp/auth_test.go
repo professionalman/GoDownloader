@@ -157,6 +157,10 @@ func main() {
 	} else {
 		_ = os.WriteFile(outPath, []byte("dummy video content"), 0600)
 	}
+	if os.Getenv("FAKE_YTDLP_GARBLED") != "" {
+		fmt.Println("__GODOWNLOADER_FINAL_PATH__:" + strings.Replace(outPath, "video", "v?deo", 1))
+		os.Exit(0)
+	}
 	fmt.Printf("[Merger] Merging formats into %q\n", outPath)
 	os.Exit(0)
 }

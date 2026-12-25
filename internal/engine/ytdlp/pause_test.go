@@ -273,6 +273,23 @@ func TestFileErrors(t *testing.T) {
 	}
 }
 
+func TestFinishedVideoWithAnUnreadableNameIsFound(t *testing.T) {
+	ctx := context.Background()
+	bin, j, _ := pauseSetup(t)
+	t.Setenv("FAKE_YTDLP_CHUNKS", "3")
+	t.Setenv("FAKE_YTDLP_GARBLED", "1") // yt-dlp prints special characters of a title as question marks
+	e := NewEngine(bin, "")
+	if _, err := e.Start(ctx, j, j.WorkDir); err != nil {
+		t.Fatal(err)
+	}
+	st := waitFor(t, e, j, "end", func(st *job.EngineStatus) bool {
+		return st.Status != job.StatusDownloading && st.Status != job.StatusProcessing
+	})
+	if st.Status != job.StatusCompleted || filepath.Base(st.OutputPath) != "video.mp4" {
+		t.Fatalf("%+v", st)
+	}
+}
+
 // GoDownloader ends after yt-dlp has finished and before the video was taken over.
 func TestFinishedVideoIsFoundAtTheNextStart(t *testing.T) {
 	ctx := context.Background()
