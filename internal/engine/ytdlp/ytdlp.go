@@ -32,6 +32,8 @@ type downloadState struct {
 	keep                bool          // paused, or GoDownloader ends: the unfinished files are used again
 	continued           bool          // began with the unfinished files of an earlier process
 	live                bool          // a running live stream, which cannot be continued
+	kept                int64         // bytes of the fragments that this download began with
+	keptSeen            bool          // yt-dlp has reached the file they belong to
 	workDir             string        // of the job; "" when it has none
 	finished            chan struct{} // closed when the process has ended and its outcome is known
 	err                 string
@@ -222,7 +224,7 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 		"--newline", // Force progress on new lines
 		"--progress",
 		"--progress-delta", "0.25",
-		"--progress-template", "download:__GODOWNLOADER_PROGRESS__:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
+		"--progress-template", "download:__GODOWNLOADER_PROGRESS__:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s|%(progress.fragment_count)s",
 		"--print", "after_move:" + finalPathPrefix + "%(filepath)s",
 		"--no-playlist", // Single video only
 		"--no-overwrites",
@@ -271,6 +273,7 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 	}
 	if continues { // yt-dlp says nothing about the part it has until more data arrives
 		state.progress = progressInfo{Percent: j.Progress, DownloadedBytes: j.CompletedBytes, TotalBytes: j.TotalBytes}
+		state.kept = keptBytes(j.WorkDir)
 	}
 
 	e.mu.Lock()
@@ -646,6 +649,7 @@ func (e *Engine) handleYTDLPLine(jobID string, state *downloadState, line string
 		if state.postProc {
 			return
 		}
+		state.addKept(prog)
 
 		if prog.Percent >= state.progress.Percent {
 			state.progress = *prog

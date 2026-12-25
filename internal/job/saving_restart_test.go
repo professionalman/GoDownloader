@@ -351,6 +351,65 @@ func TestVideoThatCannotContinueIsPaused(t *testing.T) {
 	}
 }
 
+// movingVideo makes progress each time it is asked, and has come further than that when it is paused.
+type movingVideo struct {
+	resumableVideo
+	asked  atomic.Int64
+	paused atomic.Bool
+}
+
+func (v *movingVideo) Pause(context.Context, *job.Job) error {
+	v.paused.Store(true)
+	return nil
+}
+
+func (v *movingVideo) Status(context.Context, *job.Job) (*job.EngineStatus, error) {
+	if v.paused.Load() {
+		return &job.EngineStatus{Status: job.StatusPaused, Progress: 80, CompletedBytes: 800, TotalBytes: 1000}, nil
+	}
+	n := v.asked.Add(1)
+	return &job.EngineStatus{Status: job.StatusDownloading, Progress: float64(n), CompletedBytes: 10 * n, TotalBytes: 1000}, nil
+}
+
+// Progress is stored only every few seconds. The last value must not get lost with a pause or when GoDownloader ends: the
+// window would show an older one.
+func TestLastProgressOfAVideoIsStored(t *testing.T) {
+	for _, pause := range []bool{true, false} {
+		ctx := context.Background()
+		e := newNetworkEnv(t, false)
+		engine := &movingVideo{}
+		e.registry.Register("ytdlp", engine)
+		j := e.interruptedVideo(t, "video-1", job.StatusDownloading, 1)
+		if err := storage.SealWorkDir(j.WorkDir, j.ID); err != nil {
+			t.Fatal(err)
+		}
+		e.run(t)
+		for deadline := time.Now().Add(30 * time.Second); engine.asked.Load() < 3; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the video does not load")
+			}
+		}
+		if pause {
+			if got, err := e.manager.Pause(ctx, j.ID); err != nil || got.Progress != 80 {
+				t.Fatalf("%+v, %v", got, err)
+			}
+		} else {
+			e.manager.Stop()
+		}
+		got, err := e.jobs.GetByID(ctx, j.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := float64(engine.asked.Load() - 1) // an answer during the end is not used
+		if pause {
+			want = 80
+		}
+		if got.Progress < want || got.CompletedBytes != int64(got.Progress*10) || got.TotalBytes != 1000 {
+			t.Errorf("pause %v: stored %.0f %%, %d bytes; want %.0f %%", pause, got.Progress, got.CompletedBytes, want)
+		}
+	}
+}
+
 // wholeFileEngine finishes a download at once in the folder it is given.
 type wholeFileEngine struct{ fakeEngine }
 

@@ -221,7 +221,11 @@ func TestFragmentsAreUsedAgain(t *testing.T) {
 		if err := e.Resume(ctx, j); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, e, j, "progress", func(st *job.EngineStatus) bool { return st.Progress >= float64(20*(round+1)) })
+		st := waitFor(t, e, j, "progress", func(st *job.EngineStatus) bool { return st.Progress >= float64(20*(round+1)) })
+		if want := int64(st.Progress/100*fakeChunks*5 + 0.5); st.CompletedBytes != want || st.TotalBytes < 299 || st.TotalBytes > 301 {
+			t.Errorf("round %d: %.1f %%, but %d of %d bytes", round, st.Progress, st.CompletedBytes, st.TotalBytes)
+		}
+		j.Progress, j.CompletedBytes, j.TotalBytes = st.Progress, st.CompletedBytes, st.TotalBytes
 		if round == 1 { // GoDownloader is closed
 			e.Shutdown()
 			e = NewEngine(bin, "")

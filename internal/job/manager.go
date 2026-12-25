@@ -367,12 +367,44 @@ func (m *Manager) Stop() {
 		m.monitor.Stop()
 	}
 	m.cancelActiveWork()
+	m.saveVideoProgress()
 
 	// In-process engines own running transfers: stop them so their files are closed and (built-in HTTP engine) their
 	// checkpoints saved before the database closes. Their Jobs stay active and are re-attached by the next start.
 	m.shutdownEngine(string(EngineFamilyNativeHTTP))
 	<-videosStopped
 	m.shutdownEngine("ytdlp")
+}
+
+// saveVideoProgress stores how far the videos have come. While they load, that is stored only now and then, and yt-dlp
+// cannot tell it at the next start.
+func (m *Manager) saveVideoProgress() {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for _, active := range m.activeVideos() {
+		_, err := m.mutateJob(ctx, active.ID, time.Second, func(j *Job) (bool, error) {
+			if j.Status != StatusDownloading || j.EngineID != active.EngineID {
+				return false, nil
+			}
+			j.Progress, j.CompletedBytes, j.TotalBytes = active.Progress, active.CompletedBytes, active.TotalBytes
+			return true, nil
+		})
+		if err != nil {
+			log.Printf("Stop: the progress of job %s could not be saved: %v", active.ID, err)
+		}
+	}
+}
+
+func (m *Manager) activeVideos() []Job {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var videos []Job
+	for _, j := range m.activeJobs {
+		if j.Type == TypeMedia && j.Status == StatusDownloading {
+			videos = append(videos, *j)
+		}
+	}
+	return videos
 }
 
 func (m *Manager) shutdownEngine(name string) {
@@ -2229,13 +2261,15 @@ func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 
 	// The engine is paused first and without the lock. The download can finish at the same moment; then nothing is
 	// written here and the progress monitor completes the job.
+	var last *EngineStatus
 	if j.EngineID != "" {
 		eng, ok := m.engines.Get(j.Engine)
 		if !ok {
 			return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine %q not available", j.Engine)}
 		}
 		pauseErr := eng.Pause(ctx, j)
-		if m.engineFinished(ctx, eng, j) {
+		last = m.statusAfterPause(ctx, eng, j)
+		if last != nil && last.Status == StatusCompleted {
 			return m.finishedInsteadOfPaused(ctx, id)
 		}
 		if pauseErr != nil {
@@ -2264,6 +2298,14 @@ func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 		}
 		j.Status = StatusPaused
 		j.Error = "" // an active download carries only the reason it was waiting, which ends here
+
+		// The engine knows more than what was stored last.
+		if last != nil && last.Status == StatusPaused && last.CompletedBytes > 0 {
+			j.Progress, j.CompletedBytes = last.Progress, last.CompletedBytes
+			if last.TotalBytes > 0 {
+				j.TotalBytes = last.TotalBytes
+			}
+		}
 		j.SpeedBytesPerSecond = 0
 		j.ETASeconds = 0
 		j.UpdatedAt = time.Now()
@@ -2293,16 +2335,19 @@ func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 	return j, nil
 }
 
-// engineFinished asks the engine whether the download that was just paused had already finished. A torrent keeps its
-// place in the engine after it finished, so pausing it stays possible.
-func (m *Manager) engineFinished(ctx context.Context, eng IEngine, j *Job) bool {
+// statusAfterPause asks the engine how far the download that was just paused has come; it can already have finished. A
+// torrent keeps its place in the engine after it finished, so pausing it stays possible: the answer is nil then.
+func (m *Manager) statusAfterPause(ctx context.Context, eng IEngine, j *Job) *EngineStatus {
 	if j.Type == TypeTorrent {
-		return false
+		return nil
 	}
 	paused := *j
 	paused.Status = StatusPaused // the built-in engine starts a DOWNLOADING job it does not know
 	status, err := eng.Status(ctx, &paused)
-	return err == nil && status != nil && status.Status == StatusCompleted
+	if err != nil {
+		return nil
+	}
+	return status
 }
 
 func (m *Manager) finishedInsteadOfPaused(ctx context.Context, id string) (*Job, error) {

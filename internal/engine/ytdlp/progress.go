@@ -31,6 +31,8 @@ type progressInfo struct {
 	DownloadedBytes int64
 	Speed           int64
 	ETASeconds      int64
+	Fragment        int64 // how many fragments of the file are there
+	Fragments       int64 // of the file; 0 when it is loaded in one piece
 }
 
 // Regex patterns for yt-dlp download progress lines.
@@ -99,13 +101,18 @@ func parseProgressLine(line string) *progressInfo {
 					eta = 0
 				}
 
-				return &progressInfo{
+				progress := &progressInfo{
 					Percent:         percent,
 					TotalBytes:      effectiveTotal,
 					DownloadedBytes: dlBytes,
 					Speed:           speed,
 					ETASeconds:      eta,
 				}
+				if len(parts) >= 8 {
+					progress.Fragment = max(parseNumberOrNA(parts[6]), 0)
+					progress.Fragments = max(parseNumberOrNA(parts[7]), 0)
+				}
+				return progress
 			}
 
 			speed := parseNumberOrNA(parts[3])

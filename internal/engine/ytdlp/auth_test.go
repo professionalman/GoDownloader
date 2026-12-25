@@ -151,6 +151,7 @@ func main() {
 			fmt.Fprint(part, "header again")
 		}
 		_ = os.WriteFile(outPath+".ytdl", []byte("{}"), 0600)
+		loaded := 0 // yt-dlp does not count the bytes of fragments that were there
 		for n := 0; n < chunks; n++ {
 			data, err := os.ReadFile(name(n))
 			if err != nil {
@@ -159,14 +160,16 @@ func main() {
 				time.Sleep(20 * time.Millisecond)
 				_ = os.WriteFile(name(n)+".part", data, 0600)
 				_ = os.Rename(name(n)+".part", name(n))
+				loaded += len(data)
 			}
 			_, _ = part.Write(data)
-			fmt.Printf("__GODOWNLOADER_PROGRESS__:%d.0%%|%d|NA|%d|1000|1\n", (n+1)*99/chunks, (n+1)*5, chunks*5)
+			total := loaded * chunks / (n + 1)
+			fmt.Printf("__GODOWNLOADER_PROGRESS__:%.1f%%|%d|NA|%d|1000|1|%d|%d\n", 100*float64(loaded)/float64(total+1), loaded, total, n+1, chunks)
 		}
 		part.Close()
 		_ = os.Remove(outPath + ".ytdl")
 		_ = os.Rename(outPath+".part", outPath)
-		fmt.Printf("__GODOWNLOADER_PROGRESS__:100.0%%|%d|%d|NA|1000|NA\n", chunks*5, chunks*5)
+		fmt.Printf("__GODOWNLOADER_PROGRESS__:100.0%%|%d|%d|NA|1000|NA|NA|NA\n", chunks*5, chunks*5)
 	} else if chunks > 0 {
 		// Numbered lines of 5 bytes, continued where the .part file ends.
 		part, _ := os.OpenFile(outPath+".part", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)

@@ -17,6 +17,7 @@ Roadmap markers:
 | Product form | Windows desktop application (Go core, Wails v3 window, React UI, NSIS installer); the web version remains as a fallback |
 | Published | V0.9.3 as a public **BETA** (pre-release of 2026-12-25), unsigned; before it V0.9.2 (2026-12-12) |
 | Finished, not published | V0.9.4 on the branch `dev`, the next beta on the way to V1.0: browser extension, open V1.0 requirements, known defects. It [passed its acceptance](docs/implementation/V0.9.4_ACCEPTANCE.md) and waits for the owner's decision to publish |
+| Finished, not published | V0.9.5 on the branch `track/v0.9.5`: videos can be paused and continued; faster with many small files, no work at rest. [Acceptance](docs/implementation/V0.9.5_ACCEPTANCE.md) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
@@ -26,7 +27,7 @@ Roadmap markers:
 | `DESK-3` | Partly met | Install, upgrade, crash and uninstall passed for [V0.9.2](docs/implementation/V0.9.2_DESK3_INSTALL_ACCEPTANCE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), upgrade and uninstall also for [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md); code signing is missing |
 | `HTTP-1` to `HTTP-3` | Implemented | The native engine is `DEFAULT` since V0.9.2; [V0.9.3 engine report](docs/implementation/V0.9.3_HTTP_ENGINE.md) |
 | `SPK-SYN3-01` (Wails v3) | Accepted | [Viability report](docs/implementation/SPK-SYN3-01_WAILS_V3_VIABILITY.md) |
-| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md), [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md) and [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md), with interrupted, failed and forged updates and a full drive. Missing: a signed installer |
+| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md), [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md) and [V0.9.5](docs/implementation/V0.9.5_ACCEPTANCE.md), with interrupted, failed and forged updates and a full drive. Missing: a signed installer |
 | `SPK-SYN3-07` (process trees) | **Waiting for the owner** | Evidence and recommendation in the [V0.9.1 report](docs/implementation/V0.9.1_BETA_READINESS_HARDENING.md), section 11 |
 | yt-dlp inventory/provenance | **Waiting for the owner** | Same report, section 12 |
 | Licence | Decided | Apache-2.0, 2026-12-12 ([RELEASING.md](docs/RELEASING.md)) |

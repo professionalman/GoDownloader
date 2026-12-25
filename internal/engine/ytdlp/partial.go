@@ -16,6 +16,45 @@ import (
 // (--keep-fragments), and a continued download puts name.part together again from those that are there.
 var fragmentRe = regexp.MustCompile(`^(.+)\.part-Frag\d+(\.part)?$`)
 
+// keptBytes is the size of the fragments in dir that a continued download uses again.
+func keptBytes(dir string) int64 {
+	entries, _ := os.ReadDir(dir)
+	var size int64
+	for _, entry := range entries {
+		if fragmentRe.MatchString(entry.Name()) {
+			if info, err := entry.Info(); err == nil {
+				size += info.Size()
+			}
+		}
+	}
+	return size
+}
+
+// addKept corrects the progress of a continued file. yt-dlp counts the kept fragments, but not their bytes, and its
+// percentage and total come out wrong. Call it with s.mu held.
+func (s *downloadState) addKept(p *progressInfo) {
+	if s.kept == 0 {
+		return
+	}
+	if p.Fragments == 0 {
+		if s.keptSeen && p.Percent >= 100 {
+			s.kept = 0 // the file is complete, and nothing of the next one was there
+		}
+		return
+	}
+	s.keptSeen = true
+	done := min(float64(p.Fragment)/float64(p.Fragments), 1)
+	p.Percent = 100 * done
+	p.DownloadedBytes += s.kept
+	p.TotalBytes, p.ETASeconds = 0, 0
+	if done > 0 {
+		p.TotalBytes = int64(float64(p.DownloadedBytes) / done)
+		if p.Speed > 0 {
+			p.ETASeconds = (p.TotalBytes - p.DownloadedBytes) / p.Speed
+		}
+	}
+}
+
 // seal keeps the files of a download that has ended for the next start.
 func seal(workDir, jobID string) {
 	if workDir == "" {
