@@ -15,7 +15,7 @@ Unicode true
 !include "WordFunc.nsh"
 
 ; Written by: go run ./tools/release setversion
-!define APP_VERSION "0.9.3"
+!define APP_VERSION "0.9.4"
 
 !define MSG_RUNNING "GoDownloader is still running. Right-click its icon next to the clock and choose Quit, then press Retry."
 
@@ -26,7 +26,7 @@ Unicode true
 !endif
 
 Name "GoDownloader"
-OutFile "${BIN_DIR}\GoDownloader-0.9.3-beta-windows-amd64-setup.exe"
+OutFile "${BIN_DIR}\GoDownloader-0.9.4-beta-windows-amd64-setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\GoDownloader"
 InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "InstallLocation"
 RequestExecutionLevel user
