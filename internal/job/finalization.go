@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"downloader/internal/storage"
@@ -333,19 +332,6 @@ func shownError(err error) string {
 	return err.Error()
 }
 
-// publicationMu serializes destination resolution, journaling and the move of a finalization, so two Jobs completing
-// at once cannot both resolve the same free name: the second resolves after the first published (D-6 concurrent
-// same-name completion). A file created by another program between resolution and move still hits the fail-safe
-// collision path below (no overwrite, staging preserved).
-var publicationMu sync.Mutex
-
-// lockPublication takes publicationMu and returns an idempotent unlock.
-func lockPublication() func() {
-	publicationMu.Lock()
-	var once sync.Once
-	return func() { once.Do(publicationMu.Unlock) }
-}
-
 // finalizeMediaArtifact orchestrates durable journaled finalization of a completed staged artifact: media downloads
 // and, since D-6, staged direct (aria2) downloads. srcFile must lie inside the Job's work directory.
 func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64) {
@@ -358,7 +344,9 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 		return
 	}
 	m.announceSaving(j, srcFile)
-	publishUnlock := lockPublication()
+	// Held from the choice of the name through the journal to the move: a second job with the same file name chooses after
+	// the first file is there. A file that another program creates in between is not replaced (see below).
+	publishUnlock := storage.LockFolder(j.DestinationDir)
 	defer publishUnlock()
 	targetPath := filepath.Join(j.DestinationDir, filepath.Base(srcFile))
 	if m.storageService != nil {
@@ -683,7 +671,7 @@ func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec 
 		}
 		return
 	}
-	publishUnlock := lockPublication()
+	publishUnlock := storage.LockFolder(j.DestinationDir)
 	defer publishUnlock()
 	targetPath := rec.DestinationPath
 	if m.storageService != nil {

@@ -12,10 +12,32 @@ import (
 	"time"
 )
 
-var (
-	finalizationMu sync.Mutex
-	renameFunc     = os.Rename
-)
+var renameFunc = os.Rename
+
+// folderLocks holds one *sync.Mutex for each folder that files were saved to.
+var folderLocks sync.Map
+
+// LockFolder reserves the names in dir for its caller until unlock is called. Whoever chooses a free name in a folder
+// holds it until the file is there, so that two downloads never choose the same one. Saving to other folders goes on:
+// copying a large file to a slow drive takes minutes.
+func LockFolder(dir string) (unlock func()) {
+	lock, _ := folderLocks.LoadOrStore(folderKey(dir), &sync.Mutex{})
+	lock.(*sync.Mutex).Lock()
+	return sync.OnceFunc(lock.(*sync.Mutex).Unlock)
+}
+
+// folderKey is the same for every spelling of a folder: another case, a link to it, or a network drive letter.
+func folderKey(dir string) string {
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	parent := existingParent(dir)
+	rest := strings.TrimPrefix(dir, parent)
+	if final, err := finalPath(parent); err == nil {
+		parent = final
+	}
+	return strings.ToLower(filepath.Join(parent, rest))
+}
 
 const WorkDirMarkerFilename = ".godownloader-workdir"
 

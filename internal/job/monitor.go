@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"log"
+	"maps"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -28,6 +29,8 @@ type Monitor struct {
 	consecutiveFailures map[string]int
 	// outageSince records, per active job, when its engine stopped answering (OBS-9, engine_outage.go).
 	outageSince map[string]time.Time
+	// saving holds the jobs whose finished file is being saved in the background.
+	saving map[string]bool
 
 	lastCleanupSweep     time.Time
 	cleanupSweepInterval time.Duration
@@ -49,6 +52,7 @@ func NewMonitor(manager *Manager, interval time.Duration) *Monitor {
 		lastPolled:           make(map[string]time.Time),
 		consecutiveFailures:  make(map[string]int),
 		outageSince:          make(map[string]time.Time),
+		saving:               make(map[string]bool),
 		cleanupSweepInterval: 15 * time.Second,
 	}
 }
@@ -122,12 +126,20 @@ func (m *Monitor) tick(ctx context.Context) {
 		m.manager.processPendingEngineCleanups(ctx)
 	}
 
+	// Read before the active jobs: a job that is saved in between is then in neither of them. Asking an engine about a job
+	// that is already finished could start it again.
+	m.mu.Lock()
+	saving := maps.Clone(m.saving)
+	m.mu.Unlock()
 	activeJobs := m.manager.GetActiveJobs()
 	if len(activeJobs) == 0 {
 		return
 	}
 
 	for _, j := range activeJobs {
+		if saving[j.ID] {
+			continue
+		}
 		if j.Status == StatusCompleted || j.Status == StatusFailed || j.Status == StatusCancelled {
 			m.manager.removeActive(j.ID)
 			m.CleanupJob(j.ID)
@@ -185,8 +197,32 @@ func (m *Monitor) tick(ctx context.Context) {
 			persistNow = true // persist the cleared connection-lost reason
 		}
 
+		if status.Status == StatusCompleted && j.Type != TypeTorrent && j.WorkDir != "" {
+			m.saveInBackground(ctx, j, status)
+			continue
+		}
 		m.manager.UpdateJobFromEngine(ctx, j, status, persistNow)
 	}
+}
+
+// saveInBackground completes a job whose file has to be moved to its folder. To another drive the file is copied, which can
+// take minutes, and the other downloads go on meanwhile. The job's state lock is held all the time, as for every other
+// observation, so that a cancel or pause waits for the outcome. Stop waits for the copy too; one that is cut off is
+// done again at the next start.
+func (m *Monitor) saveInBackground(ctx context.Context, j *Job, status *EngineStatus) {
+	m.mu.Lock()
+	m.saving[j.ID] = true
+	m.mu.Unlock()
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer func() {
+			m.mu.Lock()
+			delete(m.saving, j.ID)
+			m.mu.Unlock()
+		}()
+		m.manager.UpdateJobFromEngine(ctx, j, status, true)
+	}()
 }
 
 func (m *Monitor) recordFailure(ctx context.Context, j *Job, errMsg string) {
