@@ -263,7 +263,7 @@ func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 				}
 				// CleanupStaleWorkDirs looks into the temporary folder only; work folders can also be next to the
 				// downloads, where another installation of GoDownloader can have its own ones.
-				if !preservedJobIDs[j.ID] && j.WorkDir != "" {
+				if !preservedJobIDs[j.ID] && storage.IsNextToDownloads(j.WorkDir) {
 					if err := m.storageService.CleanupWorkDir(ctx, j.ID, j.WorkDir); err != nil {
 						log.Printf("startup: cleanup of the work folder of job %s: %v", j.ID, err)
 					}

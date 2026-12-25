@@ -44,6 +44,71 @@ func TestReplacingAFileThatIsOpen(t *testing.T) {
 	}
 }
 
+func TestReplacingAWriteProtectedFileThatIsOpen(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	writeFile(t, src, "new")
+	writeFile(t, dst, "old")
+	if err := os.Chmod(dst, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	closeFile := openExclusively(t, dst)
+	err := MoveOrCopyFileExact(src, dst, true)
+	closeFile()
+	if fi, statErr := os.Stat(dst); !errors.Is(err, ErrFileInUse) || statErr != nil || fi.Mode().Perm() != 0o444 {
+		t.Errorf("%v, %v, %v", err, fi.Mode(), statErr)
+	}
+	if err := os.Chmod(dst, 0o644); err != nil { // so that the test folder can be removed everywhere
+		t.Fatal(err)
+	}
+}
+
+// Another program reads the finished file in the work folder. The existing file is free, so it is replaced with a copy.
+func TestReplacingWithAFileThatIsOpen(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	writeFile(t, src, "new")
+	writeFile(t, dst, "old")
+	closeFile := openExclusively(t, src)
+	defer closeFile()
+	if err := MoveOrCopyFileExact(src, dst, true); err != nil || readFile(t, dst) != "new" {
+		t.Errorf("%q, %v", readFile(t, dst), err)
+	}
+}
+
+// A virus scanner holds the finished file for a moment.
+func TestARefusedRenameIsRepeated(t *testing.T) {
+	for _, userSaves := range []bool{false, true} {
+		dir := t.TempDir()
+		src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+		writeFile(t, src, "new")
+		before, err := os.Stat(src)
+		if err != nil || !os.SameFile(before, before) { // reads the identity of the file while it has this name
+			t.Fatal(err)
+		}
+		refused := false
+		restore := SetRenameFuncForTest(func(from, to string) error {
+			if refused {
+				return os.Rename(from, to)
+			}
+			refused = true
+			if userSaves {
+				writeFile(t, dst, "file of the user")
+			}
+			return &os.LinkError{Op: "rename", Old: from, New: to, Err: windows.ERROR_SHARING_VIOLATION}
+		})
+		err = MoveOrCopyFileExact(src, dst, false)
+		restore()
+		if userSaves {
+			if !errors.Is(err, ErrFileConflict) || readFile(t, dst) != "file of the user" || readFile(t, src) != "new" {
+				t.Errorf("a file that appeared meanwhile: %v, now %q", err, readFile(t, dst))
+			}
+		} else if after, statErr := os.Stat(dst); err != nil || statErr != nil || !os.SameFile(before, after) {
+			t.Errorf("not renamed at the second try: %v, %v", err, statErr)
+		}
+	}
+}
+
 func TestReasonsOfWindows(t *testing.T) {
 	for want, code := range map[string]error{
 		"the drive is full":                    windows.ERROR_DISK_FULL,
@@ -104,8 +169,13 @@ func TestDriveOfThisPC(t *testing.T) {
 	if keepsUnfinishedFiles(`\\127.0.0.1\share-that-does-not-exist\x`) {
 		t.Error("a network folder is not a local disk")
 	}
-	hidden := filepath.Join(dir, "hidden")
-	if err := errors.Join(os.Mkdir(hidden, 0o755), hide(hidden)); err != nil {
+	started := time.Now()
+	if keepsUnfinishedFiles(`\\192.0.2.1\share\x`) || time.Since(started) > 5*time.Second {
+		t.Errorf("a network folder that does not answer: %v", time.Since(started))
+	}
+	hidden := filepath.Join(dir, stagingFolder)
+	s := NewStorageService(nil, nil, nil, dir, dir)
+	if err := s.PrepareWorkDir(context.Background(), "job-1", filepath.Join(hidden, "job-1")); err != nil {
 		t.Fatal(err)
 	}
 	if attrs, err := windows.GetFileAttributes(windows.StringToUTF16Ptr(hidden)); err != nil || attrs&windows.FILE_ATTRIBUTE_HIDDEN == 0 {

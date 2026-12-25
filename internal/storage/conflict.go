@@ -182,7 +182,7 @@ func ResolveFinalPath(srcPath, destinationDir string, policy FilenameConflictPol
 // MoveOrCopyFileExact moves src to dst.
 // If dst exists and allowOverwrite is false, it returns ErrFileConflict without modifying dst or removing src.
 // With allowOverwrite the old file is replaced in one step: whatever happens, dst is either the old or the new file.
-func MoveOrCopyFileExact(src, dst string, allowOverwrite bool) error {
+func MoveOrCopyFileExact(src, dst string, allowOverwrite bool) (err error) {
 	if src == dst {
 		return nil
 	}
@@ -192,15 +192,23 @@ func MoveOrCopyFileExact(src, dst string, allowOverwrite bool) error {
 		return fmt.Errorf("mkdir dst dir: %w", err)
 	}
 
-	exists, err := checkTarget(dst, allowOverwrite)
+	old, err := checkTarget(dst, allowOverwrite)
 	if err != nil {
 		return err
 	}
-	err = renamePatiently(src, dst)
-	if err == nil {
-		return nil
+	if old != nil && old.Mode().Perm()&0o200 == 0 && os.Chmod(dst, old.Mode()|0o200) == nil {
+		// Windows does not replace a write-protected file, so it loses the protection, and gets it back if it stays.
+		defer func() {
+			if err != nil {
+				os.Chmod(dst, old.Mode())
+			}
+		}()
 	}
-	if exists && !errors.Is(err, errOtherDrive) {
+	err = renamePatiently(src, dst, allowOverwrite)
+	if err == nil || errors.Is(err, ErrFileConflict) {
+		return err
+	}
+	if old != nil && !errors.Is(err, errOtherDrive) && !blocksRename(src) {
 		return replaceError(dst, err)
 	}
 
@@ -210,13 +218,10 @@ func MoveOrCopyFileExact(src, dst string, allowOverwrite bool) error {
 		os.Remove(tempPath)
 		return err
 	}
-	exists, err = checkTarget(dst, allowOverwrite)
-	if err == nil {
-		if err = renamePatiently(tempPath, dst); err != nil && exists {
+	if err := renamePatiently(tempPath, dst, allowOverwrite); err != nil {
+		if _, statErr := os.Stat(dst); statErr == nil && !errors.Is(err, ErrFileConflict) {
 			err = replaceError(dst, err)
 		}
-	}
-	if err != nil {
 		os.Remove(tempPath)
 		return fmt.Errorf("rename temp file to dst: %w", err)
 	}
@@ -224,28 +229,33 @@ func MoveOrCopyFileExact(src, dst string, allowOverwrite bool) error {
 	return nil
 }
 
-// checkTarget reports whether dst exists, and refuses one that must not be replaced.
-func checkTarget(dst string, allowOverwrite bool) (exists bool, err error) {
+// checkTarget returns the file that is at dst, or nil, and refuses one that must not be replaced.
+func checkTarget(dst string, allowOverwrite bool) (os.FileInfo, error) {
 	fi, err := os.Stat(dst)
 	switch {
 	case err != nil:
-		return false, nil
+		return nil, nil
 	case fi.IsDir():
-		return true, fmt.Errorf("%w: target destination %s is a directory", ErrFileConflict, dst)
+		return nil, fmt.Errorf("%w: target destination %s is a directory", ErrFileConflict, dst)
 	case !allowOverwrite:
-		return true, fmt.Errorf("%w: destination file %s already exists", ErrFileConflict, dst)
+		return nil, fmt.Errorf("%w: destination file %s already exists", ErrFileConflict, dst)
 	}
-	return true, nil
+	return fi, nil
 }
 
-// renamePatiently renames a file. Virus scanners open new files for a moment, so a refusal is tried again.
-func renamePatiently(from, to string) error {
-	err := renameFunc(from, to)
-	for i := 0; i < 5 && isHeldOpen(err); i++ {
+// renamePatiently renames a file. Virus scanners open new files for a moment, so a refusal is tried again. The target is
+// looked at before every try: a rename replaces a file that another program saved there in the meantime.
+func renamePatiently(from, to string, allowOverwrite bool) error {
+	for try := 1; ; try++ {
+		if _, err := checkTarget(to, allowOverwrite); err != nil {
+			return err
+		}
+		err := renameFunc(from, to)
+		if try == 6 || !isHeldOpen(err) {
+			return err
+		}
 		time.Sleep(200 * time.Millisecond)
-		err = renameFunc(from, to)
 	}
-	return err
 }
 
 // replaceError explains why the existing file dst could not be replaced. Windows gives the same answer for an open file and

@@ -19,3 +19,5 @@ func isUnavailable(err error) bool {
 
 // isHeldOpen is always false: an open file can be replaced here.
 func isHeldOpen(error) bool { return false }
+
+func blocksRename(string) bool { return false }

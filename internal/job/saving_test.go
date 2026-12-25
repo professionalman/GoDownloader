@@ -3,6 +3,7 @@ package job_test
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -149,14 +150,35 @@ func TestEmptyFiles(t *testing.T) {
 	}
 }
 
-type tinyDrive struct{}
+type freeBytes int64
 
-func (tinyDrive) FreeBytes(string) (int64, error) { return 512 << 20, nil }
+func (f freeBytes) FreeBytes(string) (int64, error) { return int64(f), nil }
+
+// Nine tenths of the file are stored, and there is room for the rest only.
+func TestDownloadGoesOnWhenTheRestFits(t *testing.T) {
+	ctx := context.Background()
+	e := newNetworkEnv(t, false)
+	e.registry.SetDirectEngine("aria2")
+	e.manager.SetStorageService(storage.NewStorageService(nil, e.settings, freeBytes(1<<30+100), filepath.Join(e.dir, "downloads"), e.dir))
+	j, err := e.manager.Create(ctx, "https://example.com/f.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.TotalBytes = 1000
+	if err := e.jobs.Update(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(j.WorkDir, storage.WorkDirMarkerFilename), j.ID)
+	put(t, filepath.Join(j.WorkDir, "f.bin"), strings.Repeat("x", 900))
+	if err := e.manager.DispatchQueuedJob(ctx, &job.QueuedJob{JobID: j.ID, Action: job.QueueActionStart}); err != nil || len(e.aria2.started) != 1 {
+		t.Fatalf("%v, started %d times", err, len(e.aria2.started))
+	}
+}
 
 func TestFullDriveIsExplained(t *testing.T) {
 	ctx := context.Background()
 	e := newNetworkEnv(t, false)
-	e.manager.SetStorageService(storage.NewStorageService(nil, e.settings, tinyDrive{}, filepath.Join(e.dir, "downloads"), e.dir))
+	e.manager.SetStorageService(storage.NewStorageService(nil, e.settings, freeBytes(512<<20), filepath.Join(e.dir, "downloads"), e.dir))
 	j, err := e.manager.Create(ctx, "https://example.com/f.bin")
 	if err != nil {
 		t.Fatal(err)
@@ -430,8 +452,104 @@ func TestWorkFoldersNextToTheDownloadsAreCleanedUp(t *testing.T) {
 	folder("failed", job.StatusFailed)
 	folder("paused", job.StatusPaused)
 	folder("unknown", "")
+	// A temporary folder the user no longer uses can be on a network drive that does not answer: it is not opened.
+	earlier := filepath.Join(e.dir, "earlier", "done")
+	put(t, filepath.Join(earlier, storage.WorkDirMarkerFilename), "done")
+	if err := e.jobs.Create(ctx, &job.Job{ID: "done", Source: "https://example.com/done", Type: job.TypeDownload, Engine: nativehttp.EngineName, Status: job.StatusCompleted,
+		WorkDir: earlier, DestinationDir: filepath.Dir(hidden), CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
 	e.run(t)
+	if _, err := os.Stat(earlier); err != nil {
+		t.Errorf("earlier temporary folder: %v", err)
+	}
 	if left := strings.Join(fileNames(t, hidden), " "); left != "failed paused unknown" {
 		t.Fatalf("left: %s", left)
+	}
+}
+
+// GoDownloader or the PC ended while a finished file was being saved.
+func TestSavingGoesOnAfterARestart(t *testing.T) {
+	ctx := context.Background()
+	const unusable = "The downloaded file is empty or incomplete. Retry downloads it again."
+	for _, c := range []struct {
+		name     string
+		jobType  string
+		policy   job.FilenameConflictPolicy
+		source   string
+		target   string // what is at the recorded name
+		halfCopy bool
+		failure  string
+		want     map[string]string // files in the folder afterwards
+	}{
+		{name: "damaged file", jobType: job.TypeDownload, policy: job.ConflictPolicyOverwrite, target: "old film", failure: unusable, want: map[string]string{"film.mp4": "old film"}},
+		{name: "damaged video", jobType: job.TypeMedia, policy: job.ConflictPolicyOverwrite, target: "old film", failure: unusable, want: map[string]string{"film.mp4": "old film"}},
+		{name: "copy complete, rename", jobType: job.TypeDownload, policy: job.ConflictPolicyRename, source: "new", target: "new", want: map[string]string{"film.mp4": "new"}},
+		{name: "copy complete, fail", jobType: job.TypeDownload, policy: job.ConflictPolicyFail, source: "new", target: "new", want: map[string]string{"film.mp4": "new"}},
+		{name: "copy complete, overwrite", jobType: job.TypeDownload, policy: job.ConflictPolicyOverwrite, source: "new", target: "new", want: map[string]string{"film.mp4": "new"}},
+		{name: "other file of the same size", jobType: job.TypeDownload, policy: job.ConflictPolicyRename, source: "new", target: "own", want: map[string]string{"film.mp4": "own", "film (1).mp4": "new"}},
+		{name: "half copy, name taken", jobType: job.TypeMedia, policy: job.ConflictPolicyRename, source: "new", target: "user", halfCopy: true, want: map[string]string{"film.mp4": "user", "film (1).mp4": "new"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newNetworkEnv(t, false)
+			j := &job.Job{ID: "job_ab12cd34", Source: "https://example.com/film.mp4", Name: "film.mp4", Type: c.jobType, Engine: nativehttp.EngineName, Status: job.StatusProcessing,
+				DestinationDir: filepath.Join(e.dir, "downloads"), WorkDir: filepath.Join(e.dir, "tmp", "job_ab12cd34"), ConflictPolicy: c.policy, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+			if err := e.jobs.Create(ctx, j); err != nil {
+				t.Fatal(err)
+			}
+			source, target := filepath.Join(j.WorkDir, "film.mp4"), filepath.Join(j.DestinationDir, "film.mp4")
+			put(t, filepath.Join(j.WorkDir, storage.WorkDirMarkerFilename), j.ID)
+			put(t, source, c.source)
+			if c.halfCopy {
+				// The copy that is cut off gets its name from the code that makes it.
+				restore := storage.SetRenameFuncForTest(func(from, _ string) error {
+					if from != source {
+						panic("the PC switches off")
+					}
+					return errors.New("another drive")
+				})
+				func() {
+					defer func() { _ = recover() }()
+					_ = storage.MoveOrCopyFileExact(source, target, true)
+				}()
+				restore()
+				if names := fileNames(t, j.DestinationDir); len(names) != 1 || names[0] == "film.mp4" {
+					t.Fatalf("no half copy: %v", names)
+				}
+			}
+			put(t, target, c.target)
+			if err := e.history.SaveFinalizationRecord(ctx, &job.FinalizationRecord{ID: "rec", JobID: j.ID, StagingPath: source, DestinationPath: target, ExpectedSize: 3,
+				ConflictPolicy: string(c.policy), Phase: job.FinalizationPhaseInProgress, CleanupPath: j.WorkDir, CreatedAt: time.Now(), UpdatedAt: time.Now()}); err != nil {
+				t.Fatal(err)
+			}
+			e.manager.Recover(ctx)
+
+			got := map[string]string{}
+			for _, name := range fileNames(t, j.DestinationDir) {
+				content, err := os.ReadFile(filepath.Join(j.DestinationDir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got[name] = string(content)
+			}
+			if !maps.Equal(got, c.want) {
+				t.Errorf("files %v, want %v", got, c.want)
+			}
+			stored, _ := e.jobs.GetByID(ctx, j.ID)
+			if c.failure != "" {
+				if stored.Status != job.StatusFailed || stored.Error != c.failure {
+					t.Errorf("%s: %q", stored.Status, stored.Error)
+				}
+				return
+			}
+			if stored.Status != job.StatusCompleted || got[filepath.Base(stored.FinalPath)] != "new" || len(fileNames(t, j.WorkDir)) != 0 {
+				t.Errorf("job %+v, work folder %v", stored, fileNames(t, j.WorkDir))
+			}
+			if runtime.GOOS == "windows" {
+				if mark, err := os.ReadFile(stored.FinalPath + ":Zone.Identifier"); err != nil || !strings.Contains(string(mark), "ZoneId=3") {
+					t.Errorf("mark of the web %q, %v", mark, err)
+				}
+			}
+		})
 	}
 }

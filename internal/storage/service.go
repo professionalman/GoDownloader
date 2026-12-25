@@ -195,7 +195,8 @@ func (s *StorageService) PrepareWorkDir(ctx context.Context, jobID, workDir stri
 	if err := WriteWorkDirMarker(workDir, jobID); err != nil {
 		return err
 	}
-	if parent := filepath.Dir(filepath.Clean(workDir)); filepath.Base(parent) == stagingFolder {
+	if IsNextToDownloads(workDir) {
+		parent := filepath.Dir(filepath.Clean(workDir))
 		if err := hide(parent); err != nil {
 			log.Printf("PrepareWorkDir: %s stays visible: %v", parent, err)
 		}

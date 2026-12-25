@@ -141,7 +141,7 @@ func TestReasons(t *testing.T) {
 	}
 }
 
-const longJobID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+const jobID = "job_ab12cd34" // as the manager makes them
 
 func TestUnfinishedFilesStayOnTheDriveOfTheDestination(t *testing.T) {
 	ctx := context.Background()
@@ -149,24 +149,30 @@ func TestUnfinishedFilesStayOnTheDriveOfTheDestination(t *testing.T) {
 	// The names of real folders of a test are too long for the path limit, so only the choice is tested with short ones.
 	s.volumeOf = func(path string) string { return path[:1] }
 	temp := filepath.Join(system, "tmp")
-	if got, want := s.stagingDirIn(filepath.Join("D", "Downloads"), temp, longJobID), filepath.Join("D", "Downloads", ".godownloader", "0f8fad5b"); got != want {
+	if got, want := s.stagingDirIn(filepath.Join("D", "Downloads"), temp, jobID), filepath.Join("D", "Downloads", ".godownloader", jobID); got != want {
 		t.Errorf("work folder %q, want %q", got, want)
 	}
-	if got := s.stagingDirIn(filepath.Join("D", strings.Repeat("long", 10)), temp, longJobID); got != "" {
+	if got := s.stagingDirIn(filepath.Join("D", strings.Repeat("long", 10)), temp, jobID); got != "" {
 		t.Errorf("%q leaves no room for the file name", got)
 	}
-	if got := s.stagingDirIn(filepath.Join(temp[:1], "Downloads"), temp, longJobID); got != "" {
+	if got := s.stagingDirIn(filepath.Join(temp[:1], "Downloads"), temp, jobID); got != "" {
 		t.Errorf("same drive: %q", got)
 	}
-	if got := s.stagingDirIn(filepath.Join("D", "Downloads"), filepath.Join(data, "own"), longJobID); got != "" {
+	if got := s.stagingDirIn(filepath.Join("D", "Downloads"), filepath.Join(data, "own"), jobID); got != "" {
 		t.Errorf("own temporary folder: %q", got)
 	}
 	s.keepsUnfinishedFiles = func(string) bool { return false }
-	if got := s.stagingDirIn(filepath.Join("D", "Downloads"), temp, longJobID); got != "" {
+	s.volumeOf = func(path string) string {
+		if strings.HasPrefix(path, "D") {
+			t.Error("a folder on the network was opened, which can block for many seconds")
+		}
+		return path[:1]
+	}
+	if got := s.stagingDirIn(filepath.Join("D", "Downloads"), temp, jobID); got != "" {
 		t.Errorf("network drive: %q", got)
 	}
-	res, err := s.ResolveDestination(ctx, "", data, "", longJobID, true)
-	if err != nil || res.WorkDir != filepath.Join(temp, longJobID) {
+	res, err := s.ResolveDestination(ctx, "", data, "", jobID, true)
+	if err != nil || res.WorkDir != filepath.Join(temp, jobID) {
 		t.Errorf("fallback %+v, %v", res, err)
 	}
 }
@@ -248,6 +254,32 @@ func TestReplacingAFileSurvivesACrashAtEveryStep(t *testing.T) {
 				t.Errorf("other drive %v, crash %d: folder %v (%v)", otherDrive, at, entries, err)
 			}
 		}
+	}
+}
+
+func TestSavingToAnotherDriveNeedsACopy(t *testing.T) {
+	s, system, data := twoDrives(t, 0, 0)
+	if file := filepath.Join(system, "tmp", "f"); !s.NeedsCopy(file, data) || s.NeedsCopy(file, system) {
+		t.Error("only the folder on the other drive needs a copy")
+	}
+}
+
+func TestReplacingAWriteProtectedFile(t *testing.T) {
+	dir := t.TempDir()
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	writeFile(t, src, "new")
+	writeFile(t, dst, "old")
+	if err := os.Chmod(dst, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	restore := SetRenameFuncForTest(func(string, string) error { return errOtherDrive })
+	err := MoveOrCopyFileExact(src, dst, true)
+	restore()
+	if fi, statErr := os.Stat(dst); err == nil || statErr != nil || fi.Mode().Perm() != 0o444 || readFile(t, dst) != "old" {
+		t.Fatalf("a file that stays keeps its protection: %v, %v, %v", err, fi.Mode(), statErr)
+	}
+	if err := MoveOrCopyFileExact(src, dst, true); err != nil || readFile(t, dst) != "new" {
+		t.Fatalf("%q, %v", readFile(t, dst), err)
 	}
 }
 

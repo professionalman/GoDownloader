@@ -1,9 +1,11 @@
 package job
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -71,6 +73,38 @@ func fileExists(filePath string) bool {
 	fi, err := os.Stat(filePath)
 	return err == nil && !fi.IsDir()
 }
+
+// sameContent reports whether two files have the same content.
+func sameContent(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA != nil || errB != nil || infoA.Size() != infoB.Size() {
+		return false
+	}
+	fa, err := os.Open(a)
+	if err != nil {
+		return false
+	}
+	defer fa.Close()
+	fb, err := os.Open(b)
+	if err != nil {
+		return false
+	}
+	defer fb.Close()
+	bufA, bufB := make([]byte, 1<<20), make([]byte, 1<<20)
+	for {
+		n, errA := io.ReadFull(fa, bufA)
+		m, errB := io.ReadFull(fb, bufB)
+		if !bytes.Equal(bufA[:n], bufB[:m]) {
+			return false
+		}
+		if errA != nil || errB != nil {
+			return isEOF(errA) && isEOF(errB)
+		}
+	}
+}
+
+func isEOF(err error) bool { return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) }
 
 // findRenamedArtifact searches destDir for collision-renamed candidates matching expectedSize and expectedDigest.
 // Invariant: An artifact path that was NOT durably recorded before the crash must not be adopted
@@ -258,10 +292,18 @@ func (m *Manager) failSaving(ctx context.Context, j *Job, err error) {
 	m.failJobWithReason(ctx, j, fmt.Sprintf("The %s is downloaded, but it could not be saved to %s: %s. %s", what, j.DestinationDir, storage.Reason(err), retry))
 }
 
+// driveAwareStorage is a storage service that knows which folders are on the same drive.
+type driveAwareStorage interface {
+	PreflightStaged(ctx context.Context, jobID, destinationDir, workDir string, totalBytes int64) error
+	NeedsCopy(srcPath, destinationDir string) bool
+}
+
+var _ driveAwareStorage = (*storage.StorageService)(nil)
+
 // announceSaving tells the user that a finished file is being copied to another drive, which can take minutes. The text is
 // only shown, never stored.
 func (m *Manager) announceSaving(j *Job, srcFile string) {
-	if s, ok := m.storageService.(interface{ NeedsCopy(src, dir string) bool }); ok && s.NeedsCopy(srcFile, j.DestinationDir) {
+	if s, ok := m.storageService.(driveAwareStorage); ok && s.NeedsCopy(srcFile, j.DestinationDir) {
 		saving := *j
 		saving.Error = fmt.Sprintf("Saving the file to %s...", j.DestinationDir)
 		m.publishProgress(&saving)
@@ -276,9 +318,7 @@ func markFromWeb(j *Job, path string) {
 
 // preflight checks the free space for j before it starts.
 func (m *Manager) preflight(ctx context.Context, j *Job, targetDir string, total, completed int64) error {
-	staged, ok := m.storageService.(interface {
-		PreflightStaged(ctx context.Context, jobID, destinationDir, workDir string, totalBytes int64) error
-	})
+	staged, ok := m.storageService.(driveAwareStorage)
 	if ok && j.WorkDir != "" && j.Type != TypeTorrent {
 		return staged.PreflightStaged(ctx, j.ID, targetDir, j.WorkDir, total)
 	}
@@ -415,7 +455,7 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 		if rec != nil && m.execRepo != nil {
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, subErr.Error())
 		}
-		m.failJobWithReason(ctx, j, fmt.Sprintf("subtitle finalization failed: %v", subErr))
+		m.failJobWithReason(ctx, j, fmt.Sprintf("The video is saved in %s, but its subtitles could not be saved: %s. Retry downloads both again.", j.DestinationDir, storage.Reason(subErr)))
 		return
 	}
 
@@ -543,7 +583,12 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 		}
 
 	case FinalizationPhaseInProgress:
-		if srcExists {
+		if srcExists && dstValid && sameContent(rec.StagingPath, rec.DestinationPath) {
+			// The copy to another drive was complete; only the source was not removed yet.
+			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseValidated, "")
+			rec.Phase = FinalizationPhaseValidated
+			m.commitAndCleanupFinalization(ctx, j, rec, summary)
+		} else if srcExists {
 			m.resumeFinalizationFromSource(ctx, j, rec, summary)
 		} else if dstValid {
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseValidated, "")
@@ -628,6 +673,16 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec *FinalizationRecord, summary *RecoverySummary) {
 	policy := storage.FilenameConflictPolicy(rec.ConflictPolicy)
 	storage.RemoveUnfinishedCopy(rec.StagingPath, rec.DestinationPath)
+	// Checked before the file is moved: a file that a power failure damaged must not replace a good one.
+	if !validateArtifactFile(rec.StagingPath, rec.ExpectedSize, rec.ExpectedDigest, acceptsEmpty(j)) {
+		log.Printf("resumeFinalizationFromSource: job %s: %s is not usable (expected %d bytes)", j.ID, rec.StagingPath, rec.ExpectedSize)
+		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "staging file invalid")
+		m.failJobWithReason(ctx, j, errFileUnusable)
+		if summary != nil {
+			summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
+		}
+		return
+	}
 	publishUnlock := lockPublication()
 	defer publishUnlock()
 	targetPath := rec.DestinationPath
@@ -710,7 +765,9 @@ func (m *Manager) commitAndCleanupFinalization(ctx context.Context, j *Job, rec 
 
 	// Finalize standalone subtitle sidecars if staging path is known and workdir exists
 	if rec.StagingPath != "" {
-		_ = m.finalizeMediaSubtitles(ctx, j, rec.StagingPath)
+		if err := m.finalizeMediaSubtitles(ctx, j, rec.StagingPath); err != nil {
+			log.Printf("commitAndCleanupFinalization: the subtitles of job %s could not be saved: %v", j.ID, err)
+		}
 	}
 
 	j.Status = StatusCompleted

@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -766,8 +765,9 @@ func TestMediaSubtitlesFinalization(t *testing.T) {
 		if updated.Status != StatusFailed {
 			t.Fatalf("expected StatusFailed when subtitle finalization fails, got %s", updated.Status)
 		}
-		if !strings.Contains(updated.Error, "subtitle finalization failed") {
-			t.Errorf("expected error message to mention subtitle finalization, got: %s", updated.Error)
+		want := "The video is saved in " + downloadDir + ", but its subtitles could not be saved: a file with this name already exists. Retry downloads both again."
+		if updated.Error != want {
+			t.Errorf("message %q\nwant    %q", updated.Error, want)
 		}
 	})
 

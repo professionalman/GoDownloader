@@ -49,6 +49,11 @@ func finalPath(path string) (string, error) {
 // network or USB stick drive, and not a file system without sparse files. Cloud drives such as Google Drive show
 // themselves as a local FAT32 disk.
 func keepsUnfinishedFiles(dir string) bool {
+	// Decided from the path alone, before volumeOf opens the folder: a network folder that does not answer takes many seconds.
+	drive := filepath.VolumeName(dir)
+	if len(drive) != 2 || windows.GetDriveType(windows.StringToUTF16Ptr(drive+`\`)) != windows.DRIVE_FIXED {
+		return false
+	}
 	root, err := windows.UTF16PtrFromString(volumeOf(dir))
 	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED {
 		return false

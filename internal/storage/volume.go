@@ -32,35 +32,33 @@ func existingParent(path string) string {
 // stagingDirIn returns a work folder on the drive of destination, or "" when the temporary folder is the right place. With
 // it a finished file only has to be renamed, and a small system drive does not limit the size of a download.
 func (s *StorageService) stagingDirIn(destination, tempDir, jobID string) string {
-	if len(jobID) < 8 {
-		return ""
-	}
 	if standard, err := filepath.Abs(filepath.Join(s.dataDir, "tmp")); err != nil || filepath.Clean(tempDir) != standard {
 		return "" // the user chose where unfinished files are kept
 	}
-	// The short name leaves room for long file names; the marker inside says which job the folder belongs to.
-	dir := filepath.Join(destination, stagingFolder, jobID[:8])
+	dir := filepath.Join(destination, stagingFolder, jobID)
 	if len(utf16.Encode([]rune(dir)))+1+longestWorkFile > maxWindowsPath {
 		return ""
 	}
-	if s.volumeOf(destination) == s.volumeOf(tempDir) || !s.keepsUnfinishedFiles(destination) {
+	// In this order: volumeOf opens the folder, which takes many seconds on a network drive that does not answer.
+	if !s.keepsUnfinishedFiles(destination) || s.volumeOf(destination) == s.volumeOf(tempDir) {
 		return ""
-	}
-	if _, err := os.Lstat(dir); err == nil {
-		return "" // it belongs to another job
 	}
 	return dir
 }
 
+// IsNextToDownloads reports whether workDir is in the hidden folder of a destination, not in a temporary folder.
+func IsNextToDownloads(workDir string) bool {
+	return filepath.Base(filepath.Dir(filepath.Clean(workDir))) == stagingFolder
+}
+
 // removeEmptyStagingFolder removes the hidden folder that held workDir once no other download uses it.
 func (s *StorageService) removeEmptyStagingFolder(workDir string) {
-	parent := filepath.Dir(filepath.Clean(workDir))
-	if filepath.Base(parent) != stagingFolder {
+	if !IsNextToDownloads(workDir) {
 		return
 	}
 	s.stagingMu.Lock()
 	defer s.stagingMu.Unlock()
-	_ = os.Remove(parent) // fails while it is not empty
+	_ = os.Remove(filepath.Dir(filepath.Clean(workDir))) // fails while it is not empty
 }
 
 // NeedsCopy reports whether saving a file from srcPath to destinationDir copies all of it, because it changes the drive.
