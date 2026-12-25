@@ -1,0 +1,71 @@
+// What the extension says and sends, without calling the browser, so that it can be tested (web/src/extension.test.js).
+
+/** The name GoDownloader registers in the browser. */
+export const HOST = 'com.godownloader.browser';
+
+export const TITLE = 'GoDownloader';
+
+const WEB = ['http://*/*', 'https://*/*'];
+
+/** Entries of the right-click menu. */
+export const MENU = [
+  { id: 'link', title: 'Download link with GoDownloader', contexts: ['link'] },
+  { id: 'image', title: 'Download picture with GoDownloader', contexts: ['image'] },
+  { id: 'video', title: 'Download video with GoDownloader', contexts: ['video'] },
+  { id: 'audio', title: 'Download audio with GoDownloader', contexts: ['audio'] },
+  {
+    id: 'page',
+    title: 'Download video from this page with GoDownloader',
+    contexts: ['page', 'video', 'audio'],
+    documentUrlPatterns: WEB,
+  },
+];
+
+/** The address of a web page without its fragment, user name and password, or undefined for other pages. */
+export function pageAddress(address) {
+  if (!URL.canParse(address ?? '')) return undefined;
+  const url = new URL(address);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined;
+  url.hash = '';
+  url.username = '';
+  url.password = '';
+  return url.href;
+}
+
+/** Makes the message for a click in the menu: { request } or { error }. */
+export function requestFor(info) {
+  const kinds = { link: 'link', page: 'page' };
+  const kind = kinds[info.menuItemId] ?? 'media';
+  const url = { link: info.linkUrl, page: info.pageUrl, media: info.srcUrl }[kind];
+  if (!url) return { error: 'The browser does not tell the address of this. Try the link or the page instead.' };
+  if (/^(blob|data):/i.test(url)) {
+    if (kind === 'media' && info.menuItemId !== 'image') {
+      return { error: 'This video or audio has no address of its own. Right-click it again and choose “Download video from this page with GoDownloader”.' };
+    }
+    return { error: 'This exists only inside the page and has no address. Save it with the browser instead.' };
+  }
+  const allowed = kind === 'link' ? /^(https?|magnet):/i : /^https?:/i;
+  if (!allowed.test(url)) {
+    return { error: 'GoDownloader can download only web addresses (http and https) and magnet links.' };
+  }
+  const request = { v: 1, type: 'add', kind, url };
+  const referrer = kind === 'page' ? undefined : pageAddress(info.pageUrl);
+  if (referrer) request.referrer = referrer;
+  return { request };
+}
+
+/** Explains why the browser could not talk to GoDownloader. */
+export function connectionProblem(message) {
+  if (/not found|not registered|forbidden/i.test(message ?? '')) {
+    return 'This browser is not connected. Open GoDownloader, go to Settings > Browser and switch this browser on.';
+  }
+  return 'GoDownloader does not answer. Open GoDownloader and try again.';
+}
+
+/** The text of the popup for the answer to a ping. */
+export function connectionState(answer) {
+  if (!answer?.ok) return answer?.error || connectionProblem();
+  return answer.running
+    ? `Connected to GoDownloader ${answer.app}.`
+    : `Ready. GoDownloader ${answer.app} is closed and starts with your next download.`;
+}

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "GoDownloader",
+  "version": "1.0",
+  "description": "Adds \"Download with GoDownloader\" to the right-click menu. Needs GoDownloader on this PC.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmtD2E+4aUqR2a05i/Vq5BYuuF0SdDtE0btlfC6igfV3qvKiqWr8lvk98hegcIRg47FWcr+0iiis57/OLcdgWbg8yhyOIL6BFAgZtTB/5LoarSK2Rzlk0YejRIa3jqQl7j2rvxgfmZ3Ms1ToF1A8a6hGl8XfXqnpnn1xQUrp+PX6pcWBuLDWdVKkXAljeJGQBRn06wVjLV6xLZ0jYWAkzbta1tRZlC5EzbvIo76lI5CJRRNiM8jr2oWm5FdHGD3eDxOUzehtAxx1hw20/GAfa/NbITbD9d+NouZVumPDnpkxm7idRBfpmPyV5kSWX44+bO1VLAkMcgn02zDVEKx2u1QIDAQAB",
+  "minimum_chrome_version": "120",
+  "permissions": ["contextMenus", "nativeMessaging"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "GoDownloader",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}
