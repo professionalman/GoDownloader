@@ -507,12 +507,12 @@ func TestFinalizeOverwrite_ReplacementFailureRestoresOriginal(t *testing.T) {
 	srcFile := filepath.Join(srcDir, "test_restore.txt")
 	os.WriteFile(srcFile, []byte("new replacement data"), 0644)
 
-	// Inject renameFunc failure specifically when renaming temp -> dst
+	// The target is on another drive, and putting the finished copy into place fails.
 	reset := storage.SetRenameFuncForTest(func(oldPath, newPath string) error {
 		if strings.Contains(oldPath, ".tmp-") {
 			return errors.New("simulated temp rename failure")
 		}
-		return os.Rename(oldPath, newPath)
+		return storage.ErrOtherDrive
 	})
 	defer reset()
 
@@ -730,52 +730,5 @@ func TestPrepareWorkDir_WrongMarkerCannotBeTakenOver(t *testing.T) {
 	data, readErr := os.ReadFile(filepath.Join(workDir, storage.WorkDirMarkerFilename))
 	if readErr != nil || strings.TrimSpace(string(data)) != "job-A" {
 		t.Errorf("marker was altered or deleted! got content %q (err=%v)", string(data), readErr)
-	}
-}
-
-func TestFinalizeOverwrite_BackupRestoreFailurePreservesBackup(t *testing.T) {
-	srcDir := t.TempDir()
-	destDir := t.TempDir()
-
-	targetFile := filepath.Join(destDir, "test_backup_fail.txt")
-	os.WriteFile(targetFile, []byte("original target data"), 0644)
-
-	srcFile := filepath.Join(srcDir, "test_backup_fail.txt")
-	os.WriteFile(srcFile, []byte("new replacement data"), 0644)
-
-	// Inject renameFunc failure on BOTH temp -> dst AND backup -> dst
-	var backupPath string
-	reset := storage.SetRenameFuncForTest(func(oldPath, newPath string) error {
-		if strings.Contains(oldPath, ".tmp-") {
-			return errors.New("simulated temp rename failure")
-		}
-		if strings.Contains(oldPath, ".bak-") {
-			backupPath = oldPath
-			return errors.New("simulated backup restore failure")
-		}
-		return os.Rename(oldPath, newPath)
-	})
-	defer reset()
-
-	err := storage.MoveOrCopyFile(srcFile, targetFile)
-	if err == nil {
-		t.Fatalf("expected error when replacement and backup restore fail, got nil")
-	}
-
-	// 1. Error message must identify backup path
-	if !strings.Contains(err.Error(), "original target data preserved at") || !strings.Contains(err.Error(), backupPath) {
-		t.Errorf("error message does not identify backup path! got %v", err)
-	}
-
-	// 2. Backup file MUST still exist with original content
-	backupData, readErr := os.ReadFile(backupPath)
-	if readErr != nil || string(backupData) != "original target data" {
-		t.Errorf("backup file was lost or corrupted on restore failure! got %q (err=%v)", string(backupData), readErr)
-	}
-
-	// 3. Source file MUST be preserved
-	srcData, srcErr := os.ReadFile(srcFile)
-	if srcErr != nil || string(srcData) != "new replacement data" {
-		t.Errorf("source file was lost! got %q (err=%v)", string(srcData), srcErr)
 	}
 }

@@ -262,8 +262,8 @@ func TestMediaRecovery_Matrix(t *testing.T) {
 		summary := &RecoverySummary{}
 		mgr.recoverJob(ctx, j, summary)
 
-		if summary.RestartedMetadataAcquisitions != 1 {
-			t.Errorf("expected 1 restarted metadata acquisition, got %d", summary.RestartedMetadataAcquisitions)
+		if summary.RestartedMediaAnalyses != 1 {
+			t.Errorf("expected 1 restarted media analysis, got %d", summary.RestartedMediaAnalyses)
 		}
 		mgr.mu.RLock()
 		pendingLen := len(mgr.pendingMediaAnalysisResumptions)

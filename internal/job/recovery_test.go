@@ -932,7 +932,7 @@ func TestRecoverySummary_PrivacySanitization(t *testing.T) {
 	}
 	for key := range rawMap {
 		switch key {
-		case "reconciledFinalizations", "reattachedTransfers", "restartedMetadataAcquisitions", "interruptedMediaJobs", "issues":
+		case "reconciledFinalizations", "reattachedTransfers", "restartedMetadataAcquisitions", "restartedMediaAnalyses", "requeuedMediaJobs", "interruptedMediaJobs", "issues":
 			// expected fields
 		default:
 			t.Errorf("unexpected field in serialized RecoverySummary: %s", key)
