@@ -32,7 +32,6 @@ type downloadState struct {
 	keep                bool          // paused, or GoDownloader ends: the unfinished files are used again
 	continued           bool          // began with the unfinished files of an earlier process
 	live                bool          // a running live stream, which cannot be continued
-	fragments           bool          // yt-dlp puts a file together from fragments
 	workDir             string        // of the job; "" when it has none
 	finished            chan struct{} // closed when the process has ended and its outcome is known
 	err                 string
@@ -192,7 +191,7 @@ func (e *Engine) Start(ctx context.Context, j *job.Job, downloadDir string) (str
 	}
 	engineID, err := e.start(ctx, j, downloadDir, continues)
 	if err != nil && continues {
-		seal(j.WorkDir, j.ID, partState{fragments: hasFragments(j.WorkDir)}) // nothing was written: the next attempt can still continue
+		seal(j.WorkDir, j.ID) // nothing was written: the next attempt can still continue
 	}
 	return engineID, err
 }
@@ -223,7 +222,7 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 		"--newline", // Force progress on new lines
 		"--progress",
 		"--progress-delta", "0.25",
-		"--progress-template", "download:__GODOWNLOADER_PROGRESS__:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s|%(progress.fragment_index)s",
+		"--progress-template", "download:__GODOWNLOADER_PROGRESS__:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s",
 		"--print", "after_move:" + finalPathPrefix + "%(filepath)s",
 		"--no-playlist", // Single video only
 		"--no-overwrites",
@@ -250,6 +249,9 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 		}
 	}
 
+	if j.WorkDir != "" && downloadDir == j.WorkDir && !isLive(j) {
+		args = append(args, "--keep-fragments") // see fragmentRe
+	}
 	if continues {
 		// yt-dlp takes a file that was already complete as it is. It may have been stopped before it corrected the file.
 		args = append(args, "--fixup", "force")
@@ -265,7 +267,6 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 		workDir:   j.WorkDir,
 		continued: continues,
 		live:      isLive(j),
-		fragments: continues && hasFragments(j.WorkDir),
 		finished:  make(chan struct{}),
 	}
 	if continues { // yt-dlp says nothing about the part it has until more data arrives
@@ -569,7 +570,8 @@ func discoverFinalMediaFile(workDir string) (string, error) {
 		name := entry.Name()
 		lowerName := strings.ToLower(name)
 
-		if strings.HasPrefix(lowerName, ".godownloader-") ||
+		if fragmentRe.MatchString(name) ||
+			strings.HasPrefix(lowerName, ".godownloader-") ||
 			strings.HasSuffix(lowerName, ".part") ||
 			strings.HasSuffix(lowerName, ".ytdl") ||
 			strings.HasSuffix(lowerName, ".tmp") ||
@@ -633,10 +635,14 @@ func (e *Engine) handleYTDLPLine(jobID string, state *downloadState, line string
 	}
 
 	if prog := parseProgressLine(line); prog != nil {
+		if prog.Percent >= 100 && state.workDir != "" { // before picture and sound are joined, which needs space as well
+			if err := dropUsedFragments(state.workDir); err != nil {
+				log.Printf("ytdlp: job %s: %v", jobID, err)
+			}
+		}
 		state.mu.Lock()
 		defer state.mu.Unlock()
 
-		state.fragments = state.fragments || prog.Fragment
 		if state.postProc {
 			return
 		}
@@ -762,7 +768,7 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 	}
 
 	// If GoDownloader ends before it has taken over the video, yt-dlp finds the complete file at the next start.
-	seal(state.workDir, jobID, partState{})
+	seal(state.workDir, jobID)
 
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -803,10 +809,10 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 // says that the download has ended, it can be started again.
 func (e *Engine) markStopped(state *downloadState, jobID string) {
 	state.mu.Lock()
-	keep, fragments := state.keep, state.fragments
+	keep := state.keep
 	state.mu.Unlock()
 	if keep {
-		seal(state.workDir, jobID, partState{fragments: fragments})
+		seal(state.workDir, jobID)
 	}
 	state.mu.Lock()
 	state.done = true
@@ -819,12 +825,9 @@ func (e *Engine) markStopped(state *downloadState, jobID string) {
 // markFailed ends a download that yt-dlp could not finish; output is what yt-dlp said. A video that was continued is paused
 // instead: what was loaded before is worth keeping, and the network may only be gone for a moment.
 func (e *Engine) markFailed(state *downloadState, jobID, errMsg, output string) {
-	state.mu.Lock()
-	fragments := state.fragments
-	state.mu.Unlock()
 	paused := state.continued && !strings.Contains(output, "Requested format is not available")
 	if paused {
-		seal(state.workDir, jobID, partState{fragments: fragments, writeError: fileErrorRe.MatchString(output)})
+		seal(state.workDir, jobID)
 	}
 	state.mu.Lock()
 	state.done = true

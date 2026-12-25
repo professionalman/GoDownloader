@@ -1,8 +1,6 @@
 package ytdlp
 
 import (
-	"encoding/json"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -12,23 +10,20 @@ import (
 	"downloader/internal/storage"
 )
 
-// partState is what is known about the unfinished files of a download that has ended.
-type partState struct {
-	fragments  bool // yt-dlp put a file together from fragments
-	writeError bool // a file could not be written; yt-dlp counts a fragment also when it could not add it
-}
-
-// fileErrorRe finds errors of files in the output of yt-dlp. Windows numbers network errors from 10000.
-var fileErrorRe = regexp.MustCompile(`\[Errno \d{1,3}\]|No space left on device`)
+// yt-dlp loads many videos in fragments: each one into name.part-FragN, which it then adds to name.part. The number of
+// added fragments is in name.ytdl. Continuing with name.part damages some videos: yt-dlp may have been stopped before it
+// counted a fragment, and with HLS it adds the header again and then leaves out a fragment. So it keeps the fragments
+// (--keep-fragments), and a continued download puts name.part together again from those that are there.
+var fragmentRe = regexp.MustCompile(`^(.+)\.part-Frag\d+(\.part)?$`)
 
 // seal keeps the files of a download that has ended for the next start.
-func seal(workDir, jobID string, parts partState) {
+func seal(workDir, jobID string) {
 	if workDir == "" {
 		return
 	}
 	err := storage.ValidateWorkDirMarker(workDir, jobID)
 	if err == nil {
-		err = dropDoubtfulParts(workDir, parts)
+		err = keepWholeFragments(workDir)
 	}
 	if err == nil {
 		err = storage.SealWorkDir(workDir, jobID)
@@ -38,65 +33,52 @@ func seal(workDir, jobID string, parts partState) {
 	}
 }
 
-// dropDoubtfulParts removes unfinished files that yt-dlp would continue at the wrong place. It adds every fragment to
-// name.part and then writes the number of fragments to name.ytdl; at the end it deletes name.ytdl and renames name.part. It
-// can have been stopped between any two of these steps, and would then add fragments a second time without an error.
-func dropDoubtfulParts(dir string, parts partState) error {
+// keepWholeFragments removes what must not be continued: files that were being put together, and unfinished fragments. A
+// file that is loaded in one piece stays.
+func keepWholeFragments(dir string) error {
+	_ = dropUsedFragments(dir) // left over ones do no harm
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
 	}
+	drop := map[string]bool{}
 	for _, entry := range entries {
-		stem, isPart := strings.CutSuffix(entry.Name(), ".part")
-		if !isPart {
-			continue
-		}
-		part, count := filepath.Join(dir, entry.Name()), filepath.Join(dir, stem+".ytdl")
-		counted, err := os.Stat(count)
-		if errors.Is(err, os.ErrNotExist) {
-			if !parts.fragments {
-				continue // a file that is loaded in one piece
+		name := entry.Name()
+		if m := fragmentRe.FindStringSubmatch(name); m != nil {
+			drop[m[1]+".part"] = true
+			if m[2] != "" {
+				drop[name] = true
 			}
-		} else if err != nil {
-			return err
-		} else {
-			written, err := os.Stat(part)
-			if err != nil {
+		} else if stem, ok := strings.CutSuffix(name, ".ytdl"); ok {
+			drop[stem+".part"], drop[name] = true, true
+		}
+	}
+	for _, entry := range entries {
+		if drop[entry.Name()] {
+			if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
 				return err
 			}
-			if !parts.writeError && !written.ModTime().After(counted.ModTime()) && hasFragmentCount(count) {
-				continue
-			}
-			if err := os.Remove(count); err != nil {
-				return err
-			}
-		}
-		if err := os.Remove(part); err != nil {
-			return err
 		}
 	}
 	return nil
 }
 
-func hasFragmentCount(path string) bool {
-	data, err := os.ReadFile(path)
-	var count struct {
-		Downloader struct {
-			Current struct {
-				Index *int `json:"index"`
-			} `json:"current_fragment"`
-		} `json:"downloader"`
+// dropUsedFragments removes the fragments of files that are complete. They would only take up space.
+func dropUsedFragments(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
 	}
-	return err == nil && json.Unmarshal(data, &count) == nil && count.Downloader.Current.Index != nil
-}
-
-// hasFragments reports whether a download in dir is being put together from fragments.
-func hasFragments(dir string) bool {
-	entries, _ := os.ReadDir(dir)
+	there := map[string]bool{}
 	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".ytdl") {
-			return true
+		there[entry.Name()] = true
+	}
+	for name := range there {
+		if m := fragmentRe.FindStringSubmatch(name); m != nil && there[m[1]] && !there[m[1]+".part"] {
+			if err := os.Remove(filepath.Join(dir, name)); err != nil {
+				return err
+			}
 		}
 	}
-	return false
+	return nil
 }

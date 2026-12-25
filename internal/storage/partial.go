@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -23,13 +24,27 @@ func SealWorkDir(workDir, jobID string) error {
 	if err != nil {
 		return err
 	}
-	for _, entry := range entries {
+	// A long video can consist of thousands of small files. Drives handle several at once much faster than one by one.
+	var (
+		writers sync.WaitGroup
+		slots   = make(chan struct{}, 16)
+		failed  = make([]error, len(entries))
+	)
+	for i, entry := range entries {
 		if !entry.Type().IsRegular() {
 			continue
 		}
-		if err := flushFile(filepath.Join(workDir, entry.Name())); err != nil {
-			return fmt.Errorf("flush %s: %w", entry.Name(), err)
-		}
+		slots <- struct{}{}
+		writers.Go(func() {
+			defer func() { <-slots }()
+			if err := flushFile(filepath.Join(workDir, entry.Name())); err != nil {
+				failed[i] = fmt.Errorf("flush %s: %w", entry.Name(), err)
+			}
+		})
+	}
+	writers.Wait()
+	if err := errors.Join(failed...); err != nil {
+		return err
 	}
 	seal := filepath.Join(workDir, sealFilename)
 	if err := os.WriteFile(seal, []byte(jobID), 0o644); err != nil {

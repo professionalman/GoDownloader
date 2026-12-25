@@ -211,64 +211,82 @@ func TestLiveStreamIsNotPaused(t *testing.T) {
 	}
 }
 
-// yt-dlp can be stopped between any two steps of adding a fragment.
-func TestPartsThatWouldBeContinuedAtTheWrongPlace(t *testing.T) {
-	const good = `{"downloader": {"current_fragment": {"index": 7}, "fragment_count": 9}}`
-	now := time.Now()
-	for _, c := range []struct {
-		name  string
-		count string // content of a.mp4.ytdl; "-" when there is none
-		added time.Time
-		parts partState
-		keeps bool
-	}{
-		{"counted", good, now.Add(-time.Millisecond), partState{fragments: true}, true},
-		{"at the same moment", good, now, partState{fragments: true}, true},
-		{"not counted yet", good, now.Add(time.Second), partState{fragments: true}, false},
-		{"count being written", "", now.Add(-time.Millisecond), partState{fragments: true}, false},
-		{"count half written", good[:30], now.Add(-time.Millisecond), partState{fragments: true}, false},
-		{"complete, not renamed yet", "-", now, partState{fragments: true}, false},
-		{"loaded in one piece", "-", now, partState{}, true},
-		{"drive full while a fragment was added", good, now.Add(-time.Millisecond), partState{fragments: true, writeError: true}, false},
-		{"drive full, loaded in one piece", "-", now, partState{writeError: true}, true},
-	} {
-		dir := t.TempDir()
-		if err := storage.WriteWorkDirMarker(dir, "job"); err != nil {
+// yt-dlp damages some videos when it continues to put fragments together, so it always begins with that again.
+func TestFragmentsAreUsedAgain(t *testing.T) {
+	ctx := context.Background()
+	bin, j, starts := pauseSetup(t)
+	t.Setenv("FAKE_YTDLP_FRAGMENTS", "1")
+	e := NewEngine(bin, "")
+	for round := range 3 {
+		if err := e.Resume(ctx, j); err != nil {
 			t.Fatal(err)
 		}
-		files := map[string]string{"a.mp4.part": "part", "a.mp4.ytdl": c.count, "b.mp4": "complete"}
-		for name, content := range files {
-			at := now
-			if name == "a.mp4.part" {
-				at = c.added
-			}
-			path := filepath.Join(dir, name)
-			if content == "-" {
-				continue
-			}
-			if err := errors.Join(os.WriteFile(path, []byte(content), 0o644), os.Chtimes(path, at, at)); err != nil {
-				t.Fatal(err)
-			}
+		waitFor(t, e, j, "progress", func(st *job.EngineStatus) bool { return st.Progress >= float64(20*(round+1)) })
+		if round == 1 { // GoDownloader is closed
+			e.Shutdown()
+			e = NewEngine(bin, "")
+		} else if err := e.Pause(ctx, j); err != nil {
+			t.Fatal(err)
 		}
-		seal(dir, "job", c.parts)
-		_, partErr := os.Stat(filepath.Join(dir, "a.mp4.part"))
-		_, countErr := os.Stat(filepath.Join(dir, "a.mp4.ytdl"))
-		_, otherErr := os.Stat(filepath.Join(dir, "b.mp4"))
-		if (partErr == nil) != c.keeps || (countErr == nil) != (c.keeps && c.count != "-") || otherErr != nil || !storage.WorkDirSealed(dir, "job") {
-			t.Errorf("%s: part %v, count %v, other file %v, sealed %v", c.name, partErr, countErr, otherErr, storage.WorkDirSealed(dir, "job"))
+	}
+	if err := e.Resume(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	st := waitFor(t, e, j, "end", completed)
+	checkVideo(t, st)
+	if s := starts(); len(s) != 4 || s[0] != "0" || s[1] == "0" || s[2] <= s[1] || s[3] <= s[2] {
+		t.Errorf("starts with %q fragments", s)
+	}
+	if left, _ := filepath.Glob(filepath.Join(j.WorkDir, "*Frag*")); len(left) > 0 {
+		t.Errorf("%d fragments take up space", len(left))
+	}
+}
+
+func TestLiveStreamKeepsNoFragments(t *testing.T) {
+	for live, want := range map[bool]bool{false: true, true: false} {
+		ctx := context.Background()
+		bin, j, _ := pauseSetup(t)
+		args := filepath.Join(t.TempDir(), "args.txt")
+		t.Setenv("FAKE_YTDLP_RECORD_ARGS", args)
+		j.MediaInfo = &job.MediaInfo{IsLive: live}
+		e := NewEngine(bin, "")
+		if _, err := e.Start(ctx, j, j.WorkDir); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, e, j, "progress", loading)
+		e.Shutdown()
+		if data, err := os.ReadFile(args); err != nil || strings.Contains(string(data), "--keep-fragments\n") != want {
+			t.Errorf("live %v: %v, %s", live, err, data)
 		}
 	}
 }
 
-func TestFileErrors(t *testing.T) {
-	for text, want := range map[string]bool{
-		"ERROR: unable to write data: [Errno 28] No space left on device":                                   true,
-		"ERROR: unable to open for writing: [Errno 13] Permission denied: 'a.mp4.part'":                     true,
-		"ERROR: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>":               false,
-		"ERROR: unable to download video data: [WinError 10054] An existing connection was forcibly closed": false,
-	} {
-		if fileErrorRe.MatchString(text) != want {
-			t.Error(text)
+func TestFilesThatAreKept(t *testing.T) {
+	dir := t.TempDir()
+	if err := storage.WriteWorkDirMarker(dir, "job"); err != nil {
+		t.Fatal(err)
+	}
+	keep := []string{
+		"done.mp4", "picture.mp4.part-Frag1", "picture.mp4.part-Frag12", "renaming.mp4.part-Frag1",
+		"one piece.mp4.part",
+	}
+	drop := []string{
+		"done.mp4.part-Frag1", "picture.mp4.part", "picture.mp4.ytdl", "picture.mp4.part-Frag13.part",
+		"renaming.mp4.part", // complete, but not renamed yet
+		"empty.mp4.part", "empty.mp4.ytdl",
+	}
+	for _, name := range append(keep, drop...) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seal(dir, "job")
+	if !storage.WorkDirSealed(dir, "job") {
+		t.Error("not sealed")
+	}
+	for i, name := range append(keep, drop...) {
+		if _, err := os.Stat(filepath.Join(dir, name)); (err == nil) != (i < len(keep)) {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }
@@ -321,18 +339,5 @@ func TestCancelWaitsForTheFiles(t *testing.T) {
 	close(state.finished)
 	if err := <-cancelled; err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestProgressOfFragments(t *testing.T) {
-	for line, want := range map[string]bool{
-		progressPrefix + "10.0%|1|10|NA|5|1|3":  true,
-		progressPrefix + "10.0%|1|10|NA|5|1|0":  true,
-		progressPrefix + "10.0%|1|10|NA|5|1|NA": false,
-		progressPrefix + "10.0%|1|10|NA|5|1":    false,
-	} {
-		if p := parseProgressLine(line); p == nil || p.Fragment != want || p.DownloadedBytes != 1 {
-			t.Errorf("%s: %+v", line, p)
-		}
 	}
 }

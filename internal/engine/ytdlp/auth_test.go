@@ -138,7 +138,36 @@ func main() {
 	if outPath == "" {
 		outPath = filepath.Join(os.TempDir(), "video.mp4")
 	}
-	if chunks, _ := strconv.Atoi(os.Getenv("FAKE_YTDLP_CHUNKS")); chunks > 0 {
+	if chunks, _ := strconv.Atoi(os.Getenv("FAKE_YTDLP_CHUNKS")); chunks > 0 && os.Getenv("FAKE_YTDLP_FRAGMENTS") != "" {
+		// The same content, but each chunk is a fragment. Like yt-dlp with HLS it damages a .part file that it continues.
+		name := func(n int) string { return fmt.Sprintf("%s.part-Frag%d", outPath, n+1) }
+		there, _ := filepath.Glob(outPath + ".part-Frag*")
+		if starts, err := os.OpenFile(os.Getenv("FAKE_YTDLP_STARTS"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			fmt.Fprintln(starts, len(there))
+			starts.Close()
+		}
+		part, _ := os.OpenFile(outPath+".part", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		if info, _ := part.Stat(); info.Size() > 0 {
+			fmt.Fprint(part, "header again")
+		}
+		_ = os.WriteFile(outPath+".ytdl", []byte("{}"), 0600)
+		for n := 0; n < chunks; n++ {
+			data, err := os.ReadFile(name(n))
+			if err != nil {
+				data = []byte(fmt.Sprintf("%04d\n", n))
+				_ = os.WriteFile(name(n)+".part", data[:2], 0600)
+				time.Sleep(20 * time.Millisecond)
+				_ = os.WriteFile(name(n)+".part", data, 0600)
+				_ = os.Rename(name(n)+".part", name(n))
+			}
+			_, _ = part.Write(data)
+			fmt.Printf("__GODOWNLOADER_PROGRESS__:%d.0%%|%d|NA|%d|1000|1\n", (n+1)*99/chunks, (n+1)*5, chunks*5)
+		}
+		part.Close()
+		_ = os.Remove(outPath + ".ytdl")
+		_ = os.Rename(outPath+".part", outPath)
+		fmt.Printf("__GODOWNLOADER_PROGRESS__:100.0%%|%d|%d|NA|1000|NA\n", chunks*5, chunks*5)
+	} else if chunks > 0 {
 		// Numbered lines of 5 bytes, continued where the .part file ends.
 		part, _ := os.OpenFile(outPath+".part", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
 		info, _ := part.Stat()

@@ -97,7 +97,7 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 - The installer and the program are not signed yet, so Windows can warn about them.
 - FTP links are not supported by the built-in engine.
 - A video starts again from the beginning after a crash, and if you use **Retry** after an error. It continues after a pause and
-  after you quit GoDownloader. Live streams cannot be paused.
+  after you quit GoDownloader. Live streams cannot be paused. While it loads, a video can take up twice its size on the drive.
 - qBittorrent is not included and must be installed and running for torrents.
 - The browser extension does not take over downloads by itself and does not pass on your sign-in, so a file behind a sign-in
   may not load. There is no extension for Firefox.
