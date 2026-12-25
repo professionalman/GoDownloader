@@ -114,6 +114,7 @@ Test builds can use their own key and release server, so that an update can be t
 |---|---|---|---|---|
 | 0.9.2 (beta, pre-release) | 2026-12-12 | `1167ac3` | `9b301b00…4e034` | First release with signed self-updates. The built-in engine is the default. Apache-2.0. The live updater check against GitHub passed. |
 | 0.9.3 (beta, pre-release) | 2026-12-25 | `68bdde6` | `a032ea59…8d58f13` | Faster engine, clearer window, safer updates. The published 0.9.2 updated itself to it in the Sandbox. |
+| 0.9.6 (beta, pre-release) | 2026-12-26 | `e7ca973` | `7f0fca39…e4eafe1b` | Browser extension, videos can be paused, share links of Google Drive. Contains 0.9.4 and 0.9.5, which were not published separately. The published 0.9.3 updated itself to it in the Sandbox. |
 
 **Licence decision (2026-12-12, delegated by the owner).** GoDownloader is licensed under **Apache-2.0**.
 - It is permissive, with an explicit patent grant.
