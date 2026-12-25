@@ -1,9 +1,19 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import type { JobCapabilities, JobPriority, Category, FilenameConflictPolicy } from '../../types';
 import { getCategories, resolveCapabilities } from '../../api';
-import type { DestinationMode } from './downloadPolicy';
+import type { DestinationMode, ProxyChoice } from './downloadPolicy';
 
-export function useDownloadComposer() {
+const nonEmptyLines = (text: string) =>
+  text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+/**
+ * @param categoriesVersion changes when the categories have to be read again
+ * @param directEngine the chosen engine for plain links; it decides which options they support
+ */
+export function useDownloadComposer(categoriesVersion?: number, directEngine?: string) {
   const [inputText, setInputText] = useState('');
   const [isBatchMode, setIsBatchMode] = useState(false);
   const [showBasicOptions, setShowBasicOptions] = useState(false);
@@ -13,12 +23,12 @@ export function useDownloadComposer() {
   const [destinationMode, setDestinationMode] = useState<DestinationMode>('default');
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
   const [customDestDir, setCustomDestDir] = useState<string>('');
-  const [conflictPolicy, setConflictPolicy] = useState<FilenameConflictPolicy>('rename');
+  const [conflictPolicy, setConflictPolicy] = useState<'' | FilenameConflictPolicy>('');
 
   // Network & Advanced options state
   const [downloadLimitMiB, setDownloadLimitMiB] = useState('');
   const [uploadLimitMiB, setUploadLimitMiB] = useState('');
-  const [proxyMode, setProxyMode] = useState<'disabled' | 'system' | 'custom'>('disabled');
+  const [proxyMode, setProxyMode] = useState<ProxyChoice>('');
   const [proxyProtocol, setProxyProtocol] = useState<'http' | 'https' | 'socks5'>('http');
   const [proxyHost, setProxyHost] = useState('');
   const [proxyPort, setProxyPort] = useState('');
@@ -40,77 +50,68 @@ export function useDownloadComposer() {
   const [capabilitiesLoading, setCapabilitiesLoading] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
 
-  // Race prevention counter
-  const requestIdRef = useRef(0);
-
-  // Fetch categories on mount
   useEffect(() => {
     let active = true;
     getCategories()
       .then((res) => {
-        if (active) setCategories(res);
+        if (!active) return;
+        setCategories(res);
+        setSelectedCategoryId((current) => (res.some((category) => category.id === current) ? current : ''));
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, []);
+  }, [categoriesVersion]);
 
-  // Split sources from text input
-  const sources = useMemo(() => {
-    if (!inputText.trim()) return [];
-    if (!isBatchMode) {
-      const line = inputText.trim().split('\n')[0].trim();
-      return line ? [line] : [];
-    }
-    return inputText
-      .split('\n')
-      .map((s) => s.trim())
-      .filter(Boolean);
-  }, [inputText, isBatchMode]);
+  // The box for one link shows and sends only the first line. The other links stay in the text.
+  const [firstLine] = inputText.split('\n', 1);
+  const sources = useMemo(
+    () => nonEmptyLines(isBatchMode ? inputText : firstLine),
+    [inputText, firstLine, isBatchMode],
+  );
+  const otherLines = isBatchMode ? '' : inputText.slice(firstLine.length + 1);
+  const showSingleMode = () => {
+    setInputText((current) => nonEmptyLines(current).join('\n'));
+    setIsBatchMode(false);
+  };
 
-  const sourceForCaps = sources[0] || '';
+  const sourcesKey = sources.join('\n');
 
-  // Debounced capability resolution with race protection
+  // The options that all entered links support
   useEffect(() => {
-    if (!sourceForCaps) {
+    if (!sourcesKey) {
       setCapabilities(null);
       setCapabilitiesLoading(false);
       return;
     }
 
-    const currentRequestId = ++requestIdRef.current;
+    let current = true;
     setCapabilitiesLoading(true);
-
     const timer = setTimeout(() => {
-      resolveCapabilities(sourceForCaps)
-        .then((res) => {
-          if (requestIdRef.current === currentRequestId) {
-            setCapabilities(res);
-          }
-        })
-        .catch(() => {
-          if (requestIdRef.current === currentRequestId) {
-            setCapabilities(null);
-          }
-        })
-        .finally(() => {
-          if (requestIdRef.current === currentRequestId) {
-            setCapabilitiesLoading(false);
-          }
+      resolveCapabilities(sourcesKey.split('\n'))
+        .catch(() => null)
+        .then((result) => {
+          if (!current) return;
+          setCapabilities(result);
+          setCapabilitiesLoading(false);
         });
     }, 250);
 
     return () => {
+      current = false;
       clearTimeout(timer);
     };
-  }, [sourceForCaps]);
+  }, [sourcesKey, directEngine]);
 
   return {
     inputText,
     setInputText,
+    firstLine,
+    otherLines,
     isBatchMode,
     setIsBatchMode,
+    showSingleMode,
     showBasicOptions,
     setShowBasicOptions,
     showAdvancedOptions,

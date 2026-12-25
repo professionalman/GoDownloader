@@ -1,16 +1,17 @@
-import { useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Plus, Paperclip, ChevronDown } from 'lucide-react';
 import { cx } from '../../downloadUi';
 
 interface SourceComposerProps {
   inputText: string;
   onInputTextChange: (text: string) => void;
+  /** Several lines were pasted into the box for one link. The text contains what was in the box as well. */
+  onPasteLines: (text: string) => void;
   isBatchMode: boolean;
   expanded: boolean;
   onToggleExpanded: () => void;
   sourcesCount: number;
   onUploadTorrentFile: (file: File) => void;
-  onSubmit: (e: React.FormEvent) => void;
   isSubmitting: boolean;
   disabled?: boolean;
 }
@@ -18,24 +19,51 @@ interface SourceComposerProps {
 export function SourceComposer({
   inputText,
   onInputTextChange,
+  onPasteLines,
   isBatchMode,
   expanded,
   onToggleExpanded,
   sourcesCount,
   onUploadTorrentFile,
-  onSubmit,
   isSubmitting,
   disabled,
 }: SourceComposerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const overLimit = sourcesCount > 100;
   const isFormDisabled = disabled || isSubmitting;
+
+  // The large box replaces the small one while the user is typing in it: the cursor has to move along.
+  const multilineRef = useRef<HTMLTextAreaElement>(null);
+  const cursorAfterPaste = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    if (!isBatchMode || cursorAfterPaste.current === null) return;
+    multilineRef.current?.focus();
+    multilineRef.current?.setSelectionRange(cursorAfterPaste.current, cursorAfterPaste.current);
+    cursorAfterPaste.current = null;
+  }, [isBatchMode]);
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData
+      .getData('text')
+      .split(/\r\n|\r|\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (pasted.length < 2) return;
+    // A box for one line would join the links to a single wrong one.
+    e.preventDefault();
+    const { value, selectionStart, selectionEnd } = e.currentTarget;
+    const before = value.slice(0, selectionStart ?? value.length).trim();
+    const after = value.slice(selectionEnd ?? value.length).trim();
+    const upToCursor = [before, ...pasted].filter(Boolean).join('\n');
+    cursorAfterPaste.current = upToCursor.length;
+    onPasteLines(after ? `${upToCursor}\n${after}` : upToCursor);
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
       onUploadTorrentFile(file);
     }
+    e.target.value = ''; // the same file can be chosen again
   };
 
   return (
@@ -46,6 +74,7 @@ export function SourceComposer({
         </label>
         {isBatchMode ? (
           <textarea
+            ref={multilineRef}
             id="download-sources"
             rows={3}
             value={inputText}
@@ -59,7 +88,9 @@ export function SourceComposer({
             id="download-sources"
             type="text"
             value={inputText}
+            autoComplete="off"
             onChange={(e) => onInputTextChange(e.target.value)}
+            onPaste={handlePaste}
             placeholder="Paste a URL or magnet link"
             disabled={isFormDisabled}
             className="h-10 w-full rounded-md border border-border bg-surface-2 px-3 font-mono text-sm text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
@@ -87,8 +118,7 @@ export function SourceComposer({
 
       <button
         type="submit"
-        disabled={isFormDisabled || sourcesCount === 0 || overLimit}
-        onClick={onSubmit}
+        disabled={isFormDisabled || sourcesCount === 0}
         className="flex h-10 w-full shrink-0 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-semibold text-primary-foreground transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
       >
         <Plus className="size-4" aria-hidden="true" />

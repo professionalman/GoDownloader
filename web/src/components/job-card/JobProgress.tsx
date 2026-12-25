@@ -1,5 +1,6 @@
 import { Loader2 } from 'lucide-react';
 import type { Job } from '../../types';
+import type { SettingsSection } from '../../settingsSections';
 import {
   cx,
   formatBytes,
@@ -7,17 +8,19 @@ import {
   formatEta,
   getMediaSizeEstimate,
   getCompletedDisplaySize,
+  isUnexpectedWebPage,
 } from '../../downloadUi';
+import { JobMessage } from './JobMessage';
 
 interface JobProgressProps {
   job: Job;
+  onOpenSettings?: (section: SettingsSection) => void;
 }
 
-export function JobProgress({ job }: JobProgressProps) {
+export function JobProgress({ job, onOpenSettings }: JobProgressProps) {
   const isDownloading = job.status === 'downloading';
   const isPaused = job.status === 'paused';
   const isCompleted = job.status === 'completed';
-  const isFailed = job.status === 'failed';
   const isAnalyzing = job.status === 'analyzing';
   const isProcessing = job.status === 'processing';
   const isTorrentJob = job.type === 'torrent';
@@ -59,7 +62,7 @@ export function JobProgress({ job }: JobProgressProps) {
             <div className="h-full w-full animate-pulse bg-info" />
           </div>
           <div className="flex justify-between text-xs text-info font-medium">
-            <span>Merging video and audio with FFmpeg…</span>
+            <span>Preparing the finished file…</span>
             <span>Processing</span>
           </div>
         </div>
@@ -71,7 +74,7 @@ export function JobProgress({ job }: JobProgressProps) {
             <div className="h-full w-full animate-pulse bg-primary" />
           </div>
           <div className="flex justify-between text-xs font-medium text-primary">
-            <span>Starting media download…</span>
+            <span>{job.type === 'media' ? 'Starting video download…' : 'Starting download…'}</span>
           </div>
         </div>
       )}
@@ -115,11 +118,6 @@ export function JobProgress({ job }: JobProgressProps) {
         </div>
       )}
 
-      {/* An active download that has to wait (no network, engine unreachable) carries the reason in job.error. */}
-      {isDownloading && job.error && (
-        <p className="mt-1 text-xs text-warning" role="status">{job.error}</p>
-      )}
-
       {isCompleted && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           <span className="num font-medium text-foreground">{getCompletedDisplaySize(job)}</span>
@@ -127,10 +125,16 @@ export function JobProgress({ job }: JobProgressProps) {
         </div>
       )}
 
-      {isFailed && job.error && (
-        <div className="mt-1 text-xs font-medium text-destructive" role="alert">
-          <span>{job.error}</span>
-        </div>
+      {isUnexpectedWebPage(job) && (
+        <p className="mt-1 text-xs text-warning">
+          This link returned a web page, not a file. If you expected a file, open the link in your browser and copy the
+          direct download link.
+        </p>
+      )}
+
+      {/* A job that is not failed carries what it is waiting for in job.error. JobQueueStatus shows it for queued ones. */}
+      {!isCompleted && job.status !== 'queued' && job.status !== 'cancelled' && (
+        <JobMessage job={job} onOpenSettings={onOpenSettings} />
       )}
     </div>
   );

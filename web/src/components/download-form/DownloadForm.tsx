@@ -9,11 +9,23 @@ import type {
   SeedingPolicy,
 } from '../../types';
 import type { SettingsSection } from '../../settingsSections';
+import { errorText, hideCredentials } from '../../downloadUi';
+import { failureAction } from '../../failureActions';
+import { resolveCapabilities } from '../../api';
 import { useDownloadComposer } from './useDownloadComposer';
 import { SourceComposer } from './SourceComposer';
 import { BasicDownloadOptions } from './BasicDownloadOptions';
 import { AdvancedDownloadOptions } from './AdvancedDownloadOptions';
-import { resolveDestination, buildNetworkPolicy, parseTrackers } from './downloadPolicy';
+import {
+  resolveDestination,
+  destinationProblem,
+  networkProblem,
+  optionNames,
+  unusableOptions,
+  buildNetworkPolicy,
+  parseTrackers,
+  type NetworkPolicyInputs,
+} from './downloadPolicy';
 
 export interface DownloadFormProps {
   onSubmit: (
@@ -44,10 +56,54 @@ export interface DownloadFormProps {
   onPickFolder?: (current: string) => Promise<string | null>;
 }
 
-export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFormProps) {
-  const composer = useDownloadComposer();
+interface Problem {
+  text: string;
+  code?: string;
+}
+
+/** What happened to the links that were sent, when some of them were refused. */
+interface PartialResult {
+  added: number;
+  failures: { source: string; message: string }[];
+}
+
+function toProblem(err: unknown, fallback: string): Problem {
+  if (!(err instanceof Error)) return { text: fallback };
+  return { text: errorText(err.message), code: (err as { code?: string }).code };
+}
+
+function ProblemText({ text, code, onOpenSettings }: Problem & Pick<DownloadFormProps, 'onOpenSettings'>) {
+  const action = onOpenSettings && failureAction(text, code);
+  return (
+    <>
+      <span>{text}</span>
+      {action && (
+        <button
+          type="button"
+          className="ml-2 rounded-md border border-border bg-surface-2 px-2 py-0.5 text-xs font-medium text-foreground hover:border-border-strong"
+          onClick={() => onOpenSettings(action.section)}
+        >
+          {action.label}
+        </button>
+      )}
+    </>
+  );
+}
+
+export function DownloadForm({
+  onSubmit,
+  onUploadTorrent,
+  disabled,
+  settings,
+  categoriesVersion,
+  onOpenSettings,
+  onPickFolder,
+}: DownloadFormProps) {
+  const composer = useDownloadComposer(categoriesVersion, settings?.network?.directEngine);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [localError, setLocalError] = useState('');
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const [partialResult, setPartialResult] = useState<PartialResult | null>(null);
+  const [blockedStart, setBlockedStart] = useState<'links' | 'torrent' | null>(null);
 
   // Single expanded toggle state for top-row chevron
   const optionsOpen = composer.showBasicOptions || composer.showAdvancedOptions;
@@ -61,67 +117,121 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
     }
   };
 
+  const limits: NetworkPolicyInputs = {
+    downloadLimitMiB: composer.downloadLimitMiB,
+    uploadLimitMiB: composer.uploadLimitMiB,
+  };
+  const networkInputs: NetworkPolicyInputs = {
+    ...limits,
+    proxyMode: composer.proxyMode,
+    proxyProtocol: composer.proxyProtocol,
+    proxyHost: composer.proxyHost,
+    proxyPort: composer.proxyPort,
+    proxyUsername: composer.proxyUsername,
+    proxyPassword: composer.proxyPassword,
+    userAgent: composer.userAgent,
+    headersRaw: composer.headersRaw,
+    maxAttempts: composer.maxAttempts,
+    retryWaitSeconds: composer.retryWaitSeconds,
+    connectTimeoutSeconds: composer.connectTimeoutSeconds,
+    requestTimeoutSeconds: composer.requestTimeoutSeconds,
+    split: composer.split,
+    maxConnectionsPerServer: composer.maxConnectionsPerServer,
+    minSplitMiB: composer.minSplitMiB,
+  };
+
+  const wrongDestination = destinationProblem(
+    composer.destinationMode,
+    composer.selectedCategoryId,
+    composer.customDestDir,
+  );
+  // Computed again with every change, so the message goes away as soon as the reason is gone.
+  const blockedReason =
+    blockedStart &&
+    (wrongDestination ??
+      (blockedStart === 'links' ? networkProblem(networkInputs, composer.capabilities, composer.sources.length) : null));
+  const unusable = unusableOptions(networkInputs, composer.capabilities);
+
+  const startAttempt = () => {
+    setProblem(null);
+    setPartialResult(null);
+    setBlockedStart(null);
+  };
+
+  const blockForDestination = (attempt: 'links' | 'torrent') => {
+    composer.setShowBasicOptions(true);
+    setBlockedStart(attempt);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting || composer.sources.length === 0) return;
+    const { sources } = composer;
+    if (disabled || isSubmitting || sources.length === 0) return;
+
+    startAttempt();
+    if (wrongDestination) {
+      blockForDestination('links');
+      return;
+    }
 
     setIsSubmitting(true);
-    setLocalError('');
-
     try {
+      let capabilities = composer.capabilities;
+      if (composer.capabilitiesLoading && buildNetworkPolicy(networkInputs)) {
+        // The options were entered for other links than these.
+        capabilities = await resolveCapabilities(sources).catch(() => null);
+      }
+      if (networkProblem(networkInputs, capabilities, sources.length)) {
+        composer.setShowAdvancedOptions(true);
+        setBlockedStart('links');
+        return;
+      }
+
       const { categoryId, destinationDir } = resolveDestination(
         composer.destinationMode,
         composer.selectedCategoryId,
         composer.customDestDir,
       );
-
-      const netPolicy = buildNetworkPolicy({
-        downloadLimitMiB: composer.downloadLimitMiB,
-        uploadLimitMiB: composer.uploadLimitMiB,
-        proxyMode: composer.proxyMode,
-        proxyProtocol: composer.proxyProtocol,
-        proxyHost: composer.proxyHost,
-        proxyPort: composer.proxyPort,
-        proxyUsername: composer.proxyUsername,
-        proxyPassword: composer.proxyPassword,
-        userAgent: composer.userAgent,
-        headersRaw: composer.headersRaw,
-        maxAttempts: composer.maxAttempts,
-        retryWaitSeconds: composer.retryWaitSeconds,
-        connectTimeoutSeconds: composer.connectTimeoutSeconds,
-        requestTimeoutSeconds: composer.requestTimeoutSeconds,
-        split: composer.split,
-        maxConnectionsPerServer: composer.maxConnectionsPerServer,
-        minSplitMiB: composer.minSplitMiB,
-        supportedCapabilities: {
-          downloadLimit: composer.capabilities?.downloadLimit?.supported,
-          uploadLimit: composer.capabilities?.uploadLimit?.supported,
-          proxy: composer.capabilities?.proxy?.supported,
-          userAgent: composer.capabilities?.userAgent?.supported,
-          customHeaders: composer.capabilities?.customHeaders?.supported,
-          retryPolicy: composer.capabilities?.retryPolicy?.supported,
-          timeoutPolicy: composer.capabilities?.timeoutPolicy?.supported,
-          connections: composer.capabilities?.connections?.supported,
+      const netPolicy = buildNetworkPolicy(
+        {
+          ...networkInputs,
+          supportedCapabilities: {
+            downloadLimit: capabilities?.downloadLimit?.supported,
+            uploadLimit: capabilities?.uploadLimit?.supported,
+            proxy: capabilities?.proxy?.supported,
+            userAgent: capabilities?.userAgent?.supported,
+            customHeaders: capabilities?.customHeaders?.supported,
+            retryPolicy: capabilities?.retryPolicy?.supported,
+            timeoutPolicy: capabilities?.timeoutPolicy?.supported,
+            connections: capabilities?.connections?.supported,
+          },
         },
-      });
+        settings?.network,
+      );
 
-      const trackers = parseTrackers(composer.trackersRaw);
-
-      await onSubmit(
-        composer.sources,
+      const result = await onSubmit(
+        sources,
         composer.priority,
         categoryId,
         destinationDir,
-        composer.conflictPolicy,
+        composer.conflictPolicy || undefined,
         netPolicy,
         undefined,
-        trackers,
+        parseTrackers(composer.trackersRaw),
       );
 
-      // Successful submission: clear source text only
-      composer.setInputText('');
+      // By position: the same link can be in the list twice.
+      const failures = [...(result?.failures ?? [])]
+        .sort((a, b) => a.index - b.index)
+        .map(({ index, source, message }) => ({ source: sources[index] ?? source, message: errorText(message) }));
+      if (failures.length > 0 && sources.length === 1) {
+        setProblem({ text: failures[0].message });
+        return;
+      }
+      if (failures.length > 0) setPartialResult({ added: sources.length - failures.length, failures });
+      composer.setInputText(composer.isBatchMode ? failures.map((f) => f.source).join('\n') : composer.otherLines);
     } catch (err: unknown) {
-      setLocalError(err instanceof Error ? err.message : 'Failed to start download');
+      setProblem(toProblem(err, 'Failed to start download'));
     } finally {
       setIsSubmitting(false);
     }
@@ -130,9 +240,20 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
   const handleUploadTorrentFile = async (file: File) => {
     if (isSubmitting || !onUploadTorrent) return;
 
-    setIsSubmitting(true);
-    setLocalError('');
+    startAttempt();
+    if (wrongDestination) {
+      blockForDestination('torrent');
+      return;
+    }
+    if (composer.proxyMode === 'custom' || composer.proxyMode === 'system') {
+      composer.setProxyMode('');
+      setProblem({
+        text: 'Torrents use the proxy that is set in qBittorrent, not the one chosen here. The proxy choice was cleared. Add the file again to start it.',
+      });
+      return;
+    }
 
+    setIsSubmitting(true);
     try {
       const { categoryId, destinationDir } = resolveDestination(
         composer.destinationMode,
@@ -140,45 +261,40 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
         composer.customDestDir,
       );
 
-      const netPolicy = buildNetworkPolicy({
-        downloadLimitMiB: composer.downloadLimitMiB,
-        uploadLimitMiB: composer.uploadLimitMiB,
-        proxyMode: composer.proxyMode,
-        proxyProtocol: composer.proxyProtocol,
-        proxyHost: composer.proxyHost,
-        proxyPort: composer.proxyPort,
-        proxyUsername: composer.proxyUsername,
-        proxyPassword: composer.proxyPassword,
-        userAgent: composer.userAgent,
-        headersRaw: composer.headersRaw,
-        maxAttempts: composer.maxAttempts,
-        retryWaitSeconds: composer.retryWaitSeconds,
-        connectTimeoutSeconds: composer.connectTimeoutSeconds,
-        requestTimeoutSeconds: composer.requestTimeoutSeconds,
-        split: composer.split,
-        maxConnectionsPerServer: composer.maxConnectionsPerServer,
-        minSplitMiB: composer.minSplitMiB,
-      });
-
-      const trackers = parseTrackers(composer.trackersRaw);
-
       await onUploadTorrent(
         file,
         composer.priority,
         categoryId,
         destinationDir,
-        netPolicy,
+        buildNetworkPolicy(limits), // qBittorrent has its own settings for everything else
         undefined,
-        trackers,
+        parseTrackers(composer.trackersRaw),
       );
     } catch (err: unknown) {
-      setLocalError(err instanceof Error ? err.message : 'Failed to upload torrent');
+      setProblem(toProblem(err, 'Failed to upload torrent'));
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const overLimit = composer.sources.length > 100;
+  const handleBrowse =
+    onPickFolder &&
+    (async () => {
+      setProblem(null);
+      try {
+        const folder = await onPickFolder(composer.customDestDir);
+        if (folder) composer.setCustomDestDir(folder);
+      } catch (err: unknown) {
+        setProblem(toProblem(err, 'The folder dialog could not be opened.'));
+      }
+    });
+
+  // Links that the user removed or corrected are not listed any more. The same reason is written only once.
+  const refusedLinks = new Map<string, string[]>();
+  for (const { source, message } of partialResult?.failures ?? []) {
+    if (!composer.sources.includes(source)) continue;
+    refusedLinks.set(message, [...(refusedLinks.get(message) ?? []), source]);
+  }
 
   return (
     <form
@@ -187,21 +303,61 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
       className="rounded-lg border border-border bg-surface p-2"
     >
       <SourceComposer
-        inputText={composer.inputText}
-        onInputTextChange={composer.setInputText}
+        inputText={composer.isBatchMode ? composer.inputText : composer.firstLine}
+        onInputTextChange={(text) =>
+          composer.setInputText(composer.otherLines ? `${text}\n${composer.otherLines}` : text)
+        }
+        onPasteLines={(text) => {
+          composer.setInputText(composer.otherLines ? `${text}\n${composer.otherLines}` : text);
+          composer.setIsBatchMode(true);
+        }}
         isBatchMode={composer.isBatchMode}
         expanded={optionsOpen}
         onToggleExpanded={handleToggleOptions}
         sourcesCount={composer.sources.length}
         onUploadTorrentFile={handleUploadTorrentFile}
-        onSubmit={handleSubmit}
         isSubmitting={isSubmitting}
         disabled={disabled}
       />
 
-      {localError && (
+      {composer.otherLines && (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Only the link in the box is started.{' '}
+          <button type="button" className="text-foreground underline" onClick={() => composer.setIsBatchMode(true)}>
+            Show all links
+          </button>
+        </p>
+      )}
+
+      {(blockedReason || problem) && (
         <div className="mt-2 text-xs font-medium text-destructive" role="alert">
-          {localError}
+          {blockedReason ? blockedReason : problem && <ProblemText {...problem} onOpenSettings={onOpenSettings} />}
+        </div>
+      )}
+
+      {!blockedReason && composer.sources.length === 1 && unusable.length > 0 && (
+        <p className="mt-2 text-xs text-muted-foreground">Not used for this link: {optionNames(unusable)}.</p>
+      )}
+
+      {partialResult && refusedLinks.size > 0 && (
+        <div className="mt-2 text-xs" role="alert">
+          <p className="font-medium text-destructive">
+            {partialResult.added} added, {partialResult.failures.length} not added. The links below are still here.
+          </p>
+          <ul className="scrollbar-thin mt-1 max-h-48 space-y-1.5 overflow-y-auto">
+            {[...refusedLinks].map(([message, links]) => (
+              <li key={message}>
+                <ProblemText text={message} onOpenSettings={onOpenSettings} />
+                <ul className="mt-0.5 font-mono text-muted-foreground">
+                  {links.map((link, index) => (
+                    <li key={index} className="break-all">
+                      {hideCredentials(link)}
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -218,7 +374,7 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
                     ? 'bg-surface text-foreground shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
-                onClick={() => composer.setIsBatchMode(false)}
+                onClick={composer.showSingleMode}
               >
                 <SlidersHorizontal className="size-3.5" />
                 Single URL
@@ -240,10 +396,9 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
 
             {composer.isBatchMode && (
               <div className="text-xs text-muted-foreground px-2">
-                <span className={`num ${overLimit ? 'font-semibold text-destructive' : ''}`}>
-                  {composer.sources.length} of 100 sources
+                <span className="num">
+                  {composer.sources.length} {composer.sources.length === 1 ? 'link' : 'links'}
                 </span>
-                {overLimit && <span className="ml-1 text-destructive font-medium">(Max 100)</span>}
               </div>
             )}
           </div>
@@ -258,8 +413,10 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
             onCategoryChange={composer.setSelectedCategoryId}
             customDestDir={composer.customDestDir}
             onCustomDestDirChange={composer.setCustomDestDir}
+            onBrowse={handleBrowse}
             conflictPolicy={composer.conflictPolicy}
             onConflictPolicyChange={composer.setConflictPolicy}
+            defaultConflictPolicy={settings?.storage?.defaultConflictPolicy}
             disabled={disabled || isSubmitting}
           />
 
@@ -279,7 +436,10 @@ export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFo
           {composer.showAdvancedOptions && (
             <AdvancedDownloadOptions
               capabilities={composer.capabilities}
+              settings={settings}
               loading={composer.capabilitiesLoading}
+              hasLinks={composer.sources.length > 0}
+              unusable={unusable}
               downloadLimitMiB={composer.downloadLimitMiB}
               onDownloadLimitChange={composer.setDownloadLimitMiB}
               uploadLimitMiB={composer.uploadLimitMiB}

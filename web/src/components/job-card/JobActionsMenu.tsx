@@ -10,6 +10,7 @@ interface JobActionsMenuProps {
   onRetry?: (id: string) => void;
   onDelete?: (id: string) => void;
   onOpenFolder?: () => void;
+  onShowFile?: (id: string) => void;
   onAction: (actionFn?: (id: string) => void) => void;
 }
 
@@ -21,11 +22,14 @@ export function JobActionsMenu({
   onRetry,
   onDelete,
   onOpenFolder,
+  onShowFile,
   onAction,
 }: JobActionsMenuProps) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const itemsRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
 
   const isCompleted = job.status === 'completed';
   const isCancelled = job.status === 'cancelled';
@@ -33,9 +37,18 @@ export function JobActionsMenu({
   const isSeeding = job.status === 'seeding';
   const isTerminal = isCompleted || isCancelled || isFailed;
 
+  const enabledItems = () =>
+    Array.from(itemsRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled') ?? []);
+
+  const closeMenu = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
   // Handle outside click & Escape key
   useEffect(() => {
     if (!open) return;
+    enabledItems()[0]?.focus();
 
     const handleOutsideClick = (e: MouseEvent | PointerEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -44,9 +57,7 @@ export function JobActionsMenu({
     };
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-      }
+      if (e.key === 'Escape') closeMenu();
     };
 
     document.addEventListener('mousedown', handleOutsideClick);
@@ -57,6 +68,21 @@ export function JobActionsMenu({
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [open]);
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent) => {
+    const items = enabledItems();
+    const current = items.indexOf(document.activeElement as HTMLButtonElement);
+    const targets: Record<string, number> = {
+      ArrowDown: (current + 1) % items.length,
+      ArrowUp: (current <= 0 ? items.length : current) - 1,
+      Home: 0,
+      End: items.length - 1,
+    };
+    const target = targets[e.key];
+    if (target === undefined) return;
+    e.preventDefault();
+    items[target]?.focus();
+  };
 
   const handleCopySource = async () => {
     try {
@@ -69,8 +95,16 @@ export function JobActionsMenu({
   };
 
   return (
-    <div className="relative" ref={menuRef}>
+    <div
+      className="relative"
+      ref={menuRef}
+      onBlur={(e) => {
+        // Tab left the menu.
+        if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
       <button
+        ref={triggerRef}
         type="button"
         className="grid size-8 place-items-center rounded-md text-muted-foreground hover:bg-surface-2 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
         onClick={() => setOpen((prev) => !prev)}
@@ -83,17 +117,19 @@ export function JobActionsMenu({
 
       {open && (
         <div
+          ref={itemsRef}
+          onKeyDown={handleMenuKeyDown}
           role="menu"
           aria-label="Job options"
           className="absolute right-0 top-full z-20 mt-1 min-w-[160px] rounded-md border border-border bg-surface-2 py-1 shadow-lg focus-visible:outline-none"
         >
-          {onCancel && !isCompleted && !isCancelled && (
+          {onCancel && !isTerminal && !isSeeding && (
             <button
               type="button"
               role="menuitem"
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-destructive hover:bg-surface focus-visible:bg-surface focus-visible:outline-none"
               onClick={() => {
-                setOpen(false);
+                closeMenu();
                 onAction(onCancel);
               }}
             >
@@ -101,13 +137,13 @@ export function JobActionsMenu({
             </button>
           )}
 
-          {onRetry && (isFailed || isCancelled) && (
+          {onRetry && isFailed && (
             <button
               type="button"
               role="menuitem"
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-surface focus-visible:bg-surface focus-visible:outline-none"
               onClick={() => {
-                setOpen(false);
+                closeMenu();
                 onAction(onRetry);
               }}
             >
@@ -122,7 +158,7 @@ export function JobActionsMenu({
                 role="menuitem"
                 className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-destructive hover:bg-surface focus-visible:bg-surface focus-visible:outline-none"
                 onClick={() => {
-                  setOpen(false);
+                  closeMenu();
                   onDelete(job.id);
                 }}
               >
@@ -133,23 +169,24 @@ export function JobActionsMenu({
                 type="button"
                 role="menuitem"
                 disabled
-                title="Cancel the download first"
+                title={isSeeding ? 'Stop seeding first' : 'Cancel the download first'}
                 className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs text-muted-foreground/50 opacity-50 cursor-not-allowed"
               >
                 <span>Delete</span>
-                <span className="text-[10px] text-muted-foreground">Cancel first</span>
+                <span className="text-[10px] text-muted-foreground">{isSeeding ? 'Stop seeding first' : 'Cancel first'}</span>
               </button>
             )
           )}
 
-          {onOpenFolder && (isCompleted || isSeeding) && (
+          {/* With onShowFile the card itself leads to the right folder; the default one can be another. */}
+          {onOpenFolder && !onShowFile && (isCompleted || isSeeding) && (
             <button
               type="button"
               role="menuitem"
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-surface focus-visible:bg-surface focus-visible:outline-none"
               onClick={() => {
-                setOpen(false);
-                onOpenFolder();
+                closeMenu();
+                onAction(onOpenFolder);
               }}
             >
               Open downloads folder
@@ -171,7 +208,7 @@ export function JobActionsMenu({
             role="menuitem"
             className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-surface focus-visible:bg-surface focus-visible:outline-none"
             onClick={() => {
-              setOpen(false);
+              closeMenu();
               onToggleDetails();
             }}
           >

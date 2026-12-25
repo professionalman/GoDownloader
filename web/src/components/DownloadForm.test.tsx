@@ -210,7 +210,7 @@ describe('DownloadForm Refactored Suite', () => {
       'normal',
       'cat-1',
       undefined,
-      'rename',
+      undefined,
       undefined,
       undefined,
       undefined
@@ -244,7 +244,7 @@ describe('DownloadForm Refactored Suite', () => {
       'normal',
       undefined,
       'C:\\Custom',
-      'rename',
+      undefined,
       undefined,
       undefined,
       undefined

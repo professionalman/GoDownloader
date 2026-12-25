@@ -11,6 +11,8 @@ import {
   priorityLabel,
   priorityToneClass,
   engineLabel,
+  errorText,
+  isUnexpectedWebPage,
   sourceDomain,
   jobMatchesFilter,
   jobMatchesQuery,
@@ -129,11 +131,39 @@ describe('downloadUi labels and tones', () => {
   });
 
   it.each([
-    ['media', 'Media · yt-dlp'],
-    ['torrent', 'Torrent · qBittorrent'],
-    ['direct', 'Direct · aria2'],
-  ])('engineLabel(%s)', (type, label) => {
-    expect(engineLabel(j({ type: type as Job['type'] }))).toBe(label);
+    ['media', 'ytdlp', 'Media · yt-dlp'],
+    ['torrent', 'qbittorrent', 'Torrent · qBittorrent'],
+    ['download', 'native_http', 'Direct · built-in engine'],
+    ['download', 'aria2', 'Direct · aria2'],
+    ['download', '', 'Direct'],
+  ])('engineLabel(%s, %s)', (type, engine, label) => {
+    expect(engineLabel(j({ type, engine }))).toBe(label);
+  });
+
+  it('shows an error without codes, passwords and raw byte numbers', () => {
+    const old = (dir: string, numbers: string) =>
+      `failed to start queued download: INSUFFICIENT_DISK_SPACE: insufficient free space in ${dir} (${numbers})`;
+    expect(errorText(old('C:\\Users\\me\\Downloads', 'free: 1073741824, required: 5905580032, reserve: 536870912, remaining: 5368709120'))).toBe(
+      'Not enough free space on C:. 5.0 GiB needed, 1.0 GiB free. GoDownloader keeps 512.0 MiB free (Settings > Storage).',
+    );
+    expect(errorText(old('workdir \\\\nas\\share\\x', 'free: 2048, required: 0, reserve: 0, remaining: 0'))).toBe(
+      'Not enough free space on \\\\nas\\share. 2.0 KiB free.',
+    );
+    expect(errorText('INVALID_DESTINATION: invalid custom destination path')).toBe('invalid custom destination path');
+    expect(errorText('[ENGINE_ERROR] The engine\nis gone')).toBe('The engine\nis gone');
+    expect(errorText('Get "https://me:s3c%40ret@host.example/a?u=x@y": EOF')).toBe('Get "https://host.example/a?u=x@y": EOF');
+    expect(errorText('The server reported an error (503).')).toBe('The server reported an error (503).');
+  });
+
+  it.each([
+    ['https://site.example/watch/12', { finalPath: 'D:\\x\\12.html' }, true],
+    ['https://site.example/', { name: 'download.HTM' }, true],
+    ['https://site.example/doc.html?x=1', { finalPath: 'D:\\x\\doc.html' }, false],
+    ['https://site.example/a.zip', { finalPath: 'D:\\x\\a.zip', name: 'a.html' }, false],
+    ['https://site.example/watch/12', { finalPath: 'D:\\x\\12.html', status: 'downloading' as const }, false],
+    ['https://site.example/watch/12', { finalPath: 'D:\\x\\12.html', type: 'media' }, false],
+  ])('recognises a web page that was saved instead of a file: %s %o', (source, over, expected) => {
+    expect(isUnexpectedWebPage(j({ source, status: 'completed', type: 'download', ...over }))).toBe(expected);
   });
 
   it.each([
@@ -143,6 +173,8 @@ describe('downloadUi labels and tones', () => {
     ['file:///tmp/x', 'file:///tmp/x'],
     ['not a url', 'not a url'],
     ['   ', 'unknown source'],
+    ['https://me:secret@cdn.example.org/x', 'cdn.example.org'],
+    ['https://me:secret@bad host/x', 'https://bad host/x'],
   ])('sourceDomain(%j) = %s', (src, out) => {
     expect(sourceDomain(src)).toBe(out);
   });

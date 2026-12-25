@@ -8,6 +8,7 @@ import {
   priorityLabel,
   priorityToneClass,
   engineLabel,
+  hideCredentials,
   sourceDomain,
 } from '../../downloadUi';
 
@@ -58,7 +59,7 @@ export function JobCardHeader({ job, selected, onToggleSelect }: JobCardHeaderPr
 export function JobCardMeta({ job }: { job: Job }) {
   return (
     <div className="min-w-0">
-      <p className="truncate text-sm font-semibold leading-5 text-foreground" title={job.name || job.source}>
+      <p className="truncate text-sm font-semibold leading-5 text-foreground" title={job.name || hideCredentials(job.source)}>
         {job.name || 'Untitled'}
       </p>
 

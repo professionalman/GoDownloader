@@ -23,7 +23,7 @@ export function BulkActionBar({
     .filter((job) => job.status === 'paused')
     .map((job) => job.id);
   const retryableIds = selectedJobs
-    .filter((job) => job.status === 'failed' || job.status === 'cancelled')
+    .filter((job) => job.status === 'failed')
     .map((job) => job.id);
   const cancellableIds = selectedJobs.filter(canCancel).map((job) => job.id);
   const removableIds = selectedJobs.filter(isEnded).map((job) => job.id);

@@ -161,6 +161,8 @@ describe('BulkActionBar', () => {
     render(<BulkActionBar jobs={jobs} selectedIds={new Set(jobs.map((job) => job.id))} onAction={onAction} onClear={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Remove from list' }));
     expect(onAction).toHaveBeenCalledWith('delete', ['completed', 'failed', 'cancelled']);
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(onAction).toHaveBeenLastCalledWith('retry', ['failed']); // a cancelled download cannot be started again
     expect(screen.getByRole('button', { name: 'Clear selection' })).toBeInTheDocument();
   });
 });

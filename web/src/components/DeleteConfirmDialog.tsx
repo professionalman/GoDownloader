@@ -70,6 +70,7 @@ export function DeleteConfirmDialog({
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <p className="text-sm text-muted-foreground">
             This will remove this download from GoDownloader.
+            {job.status === 'failed' && job.type !== 'torrent' && ' What it has already loaded will be deleted.'}
           </p>
 
           <label className="flex cursor-pointer items-center gap-2.5 text-sm text-foreground select-none">

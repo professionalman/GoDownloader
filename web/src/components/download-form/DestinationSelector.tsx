@@ -9,6 +9,8 @@ interface DestinationSelectorProps {
   onCategoryChange: (id: string) => void;
   customDestDir: string;
   onCustomDestDirChange: (path: string) => void;
+  /** Opens the folder dialog. Only in the desktop version. */
+  onBrowse?: () => void;
   disabled?: boolean;
 }
 
@@ -20,6 +22,7 @@ export function DestinationSelector({
   onCategoryChange,
   customDestDir,
   onCustomDestDirChange,
+  onBrowse,
   disabled,
 }: DestinationSelectorProps) {
   return (
@@ -94,7 +97,7 @@ export function DestinationSelector({
       )}
 
       {mode === 'custom' && (
-        <div className="pt-1">
+        <div className="flex gap-1 pt-1">
           <label htmlFor="custom-dest-input" className="sr-only">
             Custom destination path
           </label>
@@ -105,8 +108,18 @@ export function DestinationSelector({
             onChange={(e) => onCustomDestDirChange(e.target.value)}
             placeholder="e.g. C:\Downloads\MyFolder"
             disabled={disabled}
-            className="h-8 w-full rounded-md border border-border bg-surface-2 px-3 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
+            className="h-8 w-full min-w-0 rounded-md border border-border bg-surface-2 px-3 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
           />
+          {onBrowse && (
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={onBrowse}
+              className="h-8 shrink-0 rounded-md border border-border bg-surface-2 px-2.5 text-xs text-foreground hover:border-border-strong disabled:opacity-50"
+            >
+              Browse…
+            </button>
+          )}
         </div>
       )}
     </div>
