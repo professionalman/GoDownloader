@@ -76,10 +76,12 @@ func TestProxyChosenForAJob(t *testing.T) {
 		wantPassword string
 		inherited    bool
 	}{
-		"the proxy of Settings without its password":        {`{"proxy":{` + settingsProxy + `}}`, "current", true},
-		"the same with other exceptions":                    {`{"proxy":{` + settingsProxy + `,"noProxy":["intranet"]}}`, "current", false},
-		"the same with an own password":                     {`{"proxy":{` + settingsProxy + `},"proxyPassword":"` + jobProxyPassword + `"}`, jobProxyPassword, false},
-		"the same without any password":                     {`{"proxy":{` + settingsProxy + `},"clearProxyPassword":true}`, "", false},
+		"the proxy of Settings without its password": {`{"proxy":{` + settingsProxy + `}}`, "current", true},
+		"the same with other exceptions":             {`{"proxy":{` + settingsProxy + `,"noProxy":["intranet"]}}`, "current", false},
+		"the same with an own password":              {`{"proxy":{` + settingsProxy + `},"proxyPassword":"` + jobProxyPassword + `"}`, jobProxyPassword, false},
+		"the same without any password":              {`{"proxy":{` + settingsProxy + `},"clearProxyPassword":true}`, "", false},
+		"the same without any password, all parts chosen": {`{"proxy":{` + settingsProxy + `},"clearProxyPassword":true,"userAgent":"U","httpHeaders":[],
+			"retryPolicy":{"maxAttempts":3},"timeoutPolicy":{},"directConnections":{"split":4,"maxConnectionsPerServer":4,"minSplitSizeBytes":20971520}}`, "", false},
 		"another proxy that claims to have a password":      {`{"proxy":{"mode":"custom","protocol":"http","host":"foreign","port":8080,"username":"user","hasPassword":true}}`, "", false},
 		"another proxy that points at the environment":      {`{"proxy":{"mode":"custom","protocol":"http","host":"foreign","port":1,"secretSource":"environment","hasPassword":true}}`, "", false},
 		"another user name":                                 {`{"proxy":{"mode":"custom","protocol":"http","host":"proxy.local","port":8080,"username":"someone"}}`, "", false},
@@ -97,7 +99,11 @@ func TestProxyChosenForAJob(t *testing.T) {
 			}
 			t.Setenv("DEFAULT_PROXY_PASSWORD", "")
 			e.save(t, strings.Replace(proxyWithPassword, "%s", "current", 1))
-			if got := e.runtime(t, "j", p).ProxyPassword; got != c.wantPassword {
+			var stored networkpolicy.JobNetworkPolicy // as it is read from the database later
+			if raw, err := json.Marshal(p); err != nil || json.Unmarshal(raw, &stored) != nil {
+				t.Fatalf("policy cannot be stored: %v", err)
+			}
+			if got := e.runtime(t, "j", stored).ProxyPassword; got != c.wantPassword {
 				t.Errorf("password = %q, want %q", got, c.wantPassword)
 			}
 		})

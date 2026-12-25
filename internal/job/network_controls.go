@@ -355,46 +355,54 @@ func (m *Manager) ApplyDirectEngineSetting(ctx context.Context) {
 	setter.SetDirectEngine(st.Network.DirectEngine)
 }
 
+// ReconcileNetworkPoliciesWithResults applies the saved network settings and says for each engine what they reach. The
+// messages are shown to the user.
 func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []appsettings.ApplicationResult {
+	const (
+		notYet      = "Not applied yet. GoDownloader tries again automatically."
+		futureMedia = "Applies to video and audio downloads that start from now on."
+	)
 	m.ApplyDirectEngineSetting(ctx)
 	results := []appsettings.ApplicationResult{{
 		Target: "settings", Status: "persisted",
-		Message: "desired network settings were persisted",
+		Message: "Saved.",
 	}}
 	if m.settings == nil {
 		return append(results,
-			appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "settings service is unavailable"},
-			appsettings.ApplicationResult{Target: "qbittorrent", Status: "unavailable", Message: "settings service is unavailable"},
-			appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: "applies when future media processes start"},
+			appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "The settings are not available."},
+			appsettings.ApplicationResult{Target: "qbittorrent", Status: "unavailable", Message: "The settings are not available."},
+			appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: futureMedia},
 		)
 	}
 
 	if _, err := m.settings.GetSettings(ctx); err != nil {
 		return append(results,
-			appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: "desired state is awaiting reconciliation"},
-			appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: "desired state is awaiting reconciliation"},
-			appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: "applies when future media processes start"},
+			appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: notYet},
+			appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: notYet},
+			appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: futureMedia},
 		)
 	}
 
 	jobs, listErr := m.repo.List(ctx)
 	if engine, ok := m.engines.Get(string(EngineFamilyNativeHTTP)); ok {
-		result := appsettings.ApplicationResult{Target: "Built-in engine", Status: "applied", Message: "Applied to running and new downloads."}
+		result := appsettings.ApplicationResult{Target: "Built-in engine", Status: "applied",
+			Message: "The global download limit applies now. Other changes apply to downloads that start or resume from now on."}
 		if err := m.applyGlobalLimit(ctx, string(EngineFamilyNativeHTTP), engine); err != nil {
-			result.Status, result.Message = "pending", "Not applied yet. GoDownloader tries again automatically."
+			result.Status, result.Message = "pending", notYet
 		}
 		results = append(results, result)
 	}
 	// aria2 matters only to someone who uses it.
 	if m.directEngineName() == "aria2" || slices.ContainsFunc(jobs, func(j Job) bool { return j.Engine == "aria2" && !isTerminalStatus(j.Status) }) {
 		if engine, ok := m.engines.Get("aria2"); !ok {
-			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "aria2 is unavailable; desired state remains pending"})
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "aria2 is not available. Your settings are saved."})
 		} else if _, supported := engine.(IGlobalDownloadLimitController); !supported || !engine.Capabilities().GlobalDownloadLimit {
-			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unsupported", Message: "aria2 global download limits are unsupported"})
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unsupported", Message: "aria2 cannot use the global download limit."})
 		} else if err := m.applyGlobalLimit(ctx, "aria2", engine); err != nil {
-			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: "aria2 is unavailable; desired state remains pending"})
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: "aria2 is not reachable. GoDownloader tries again automatically."})
 		} else {
-			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "applied", Message: "applied to the aria2 daemon aggregate"})
+			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "applied",
+				Message: "The global download limit applies now. Other changes apply to downloads that start from now on."})
 		}
 	}
 
@@ -403,13 +411,12 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 		jobs, listErr = m.repo.List(ctx) // with the outcome of the reconciliation
 	}
 	if engine, ok := m.engines.Get("qbittorrent"); !ok {
-		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unavailable", Message: "qBittorrent is unavailable; desired state remains pending"})
+		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unavailable", Message: "qBittorrent is not available. Your settings are saved."})
 	} else if !engine.Capabilities().PerJobDownloadLimit {
-		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unsupported", Message: "owned-torrent limits are unsupported"})
+		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "unsupported", Message: "Speed limits for torrents are not supported."})
 	} else if listErr != nil {
-		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: "owned-torrent reconciliation is pending"})
+		results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: notYet})
 	} else {
-		owned := 0
 		pending := false
 		for i := range jobs {
 			j := &jobs[i]
@@ -417,23 +424,22 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 				(j.Status != StatusDownloading && j.Status != StatusPaused && j.Status != StatusSeeding) {
 				continue
 			}
-			owned++
 			pending = pending || j.NetworkReconcilePending
 		}
 		if pending {
-			results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: "one or more GoDownloader-owned torrents are awaiting reconciliation"})
+			results = append(results, appsettings.ApplicationResult{Target: "qbittorrent", Status: "pending", Message: "Not applied to every torrent yet. GoDownloader tries again automatically."})
 		} else {
 			results = append(results, appsettings.ApplicationResult{
 				Target: "qbittorrent", Status: "applied",
-				Message: fmt.Sprintf("applied to %d GoDownloader-owned torrents", owned),
+				Message: "The global download limit applies to torrents added with GoDownloader.",
 			})
 		}
 	}
 
 	if _, ok := m.engines.Get("ytdlp"); ok {
-		results = append(results, appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: "applies when future media processes start"})
+		results = append(results, appsettings.ApplicationResult{Target: "yt-dlp", Status: "future_jobs_only", Message: futureMedia})
 	} else {
-		results = append(results, appsettings.ApplicationResult{Target: "yt-dlp", Status: "unavailable", Message: "yt-dlp is unavailable; future jobs retain desired settings"})
+		results = append(results, appsettings.ApplicationResult{Target: "yt-dlp", Status: "unavailable", Message: "yt-dlp is not available. Your settings are saved."})
 	}
 	return results
 }

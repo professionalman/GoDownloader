@@ -9,20 +9,21 @@ import (
 )
 
 // completeSavedDownloads completes downloads whose file was already saved but which are stored as unfinished. Up to
-// 0.9.2 the network reconciler could put a finished job back to "downloading" for good. The record of the saved file
-// is only closed after the job was completed, so it proves that nothing has to be downloaded again. If the file is
-// gone, the job is left to the normal recovery.
+// 0.9.2 the network reconciler could put a finished job back to "downloading" for good, and the next start of that
+// version made it "failed". The record of the saved file is only closed after the job was completed, so it proves that
+// nothing has to be downloaded again. If the file is gone, the job is left as it is, to the normal recovery or a retry.
 func (m *Manager) completeSavedDownloads(ctx context.Context) {
 	if m.execRepo == nil {
 		return
 	}
-	jobs, err := m.repo.ListRecoverable(ctx)
+	jobs, err := m.repo.List(ctx)
 	if err != nil {
-		return // the recovery that follows reports it
+		log.Printf("recovery: the downloads could not be checked for saved files: %v", err)
+		return
 	}
 	for i := range jobs {
 		j := &jobs[i]
-		if j.Type == TypeTorrent {
+		if j.Type == TypeTorrent || j.Status == StatusCompleted || j.Status == StatusCancelled {
 			continue
 		}
 		rec, err := m.execRepo.GetFinalizationByJobID(ctx, j.ID)

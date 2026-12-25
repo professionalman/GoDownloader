@@ -355,3 +355,142 @@ func TestConcurrentWritersOfOneJob(t *testing.T) {
 		}
 	}
 }
+
+// A command decides on the state it read. When the job started in the meantime, a late Resume, Run now or Retry must
+// not put it back into the queue.
+func TestLateCommandLeavesAStartedJobAlone(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		from JobStatus
+		call func(*Manager) (*Job, error)
+	}{
+		"resume":          {StatusPaused, func(m *Manager) (*Job, error) { return m.Resume(ctx, "j") }},
+		"run now":         {StatusPaused, func(m *Manager) (*Job, error) { return m.RunNow(ctx, "j") }},
+		"retry":           {StatusFailed, func(m *Manager) (*Job, error) { return m.Retry(ctx, "j") }},
+		"scheduled retry": {StatusFailed, func(m *Manager) (*Job, error) { return m.ScheduleRetry(ctx, "j", time.Hour) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env, _ := newLiveEnv(t)
+			env.queued(t, "j", c.from, QueueActionStart)
+			var started *Job
+			env.queue.onEnqueue = func(id string) { // between the command's read and its write
+				env.queue.onEnqueue = nil
+				started = env.stored(t, id)
+				started.Status, started.EngineID, started.Progress = StatusDownloading, "gid", 40
+				if err := env.repo.Update(ctx, started); err != nil {
+					t.Error(err)
+				}
+			}
+			_, err := c.call(env.m)
+			assertUserError(t, err, errJobChanged)
+			if got := env.stored(t, "j"); got.Status != StatusDownloading || got.Progress != 40 || !got.UpdatedAt.Equal(started.UpdatedAt) {
+				t.Fatalf("the running job was changed: %+v", got)
+			}
+		})
+	}
+}
+
+// The scheduler writes its own, older copy of the job when the engine cannot be reached or refuses the job.
+func TestLiveChangeSurvivesAFailedStart(t *testing.T) {
+	ctx := context.Background()
+	limit := int64(700)
+	for name, c := range map[string]struct {
+		action QueueAction
+		err    error
+		want   JobStatus
+	}{
+		"engine not reachable": {QueueActionStart, &testUnavailableErr{msg: "down"}, StatusQueued},
+		"start refused":        {QueueActionStart, errors.New("refused"), StatusFailed},
+		"resume refused":       {QueueActionResume, errors.New("refused"), StatusPaused},
+	} {
+		t.Run(name, func(t *testing.T) {
+			env := newOBS1Env(t)
+			base := &fakeEngine{}
+			env.mgr.engines.(*dummyRegistry).engines["aria2"] = &liveEngine{fakeEngine: base, limits: map[string]int64{}}
+			env.queueDirect(t, "j", 1)
+			env.fq.entries["j"].Action = c.action
+			changeAndFail := func(ctx context.Context, j *Job) error {
+				if _, err := env.mgr.UpdateNetworkLimits(ctx, j.ID, NetworkLimitUpdate{DownloadLimitBytesPerSecond: &limit}); err != nil {
+					t.Error(err)
+				}
+				if _, err := env.mgr.SetJobPriority(ctx, j.ID, JobPriorityHigh); err != nil {
+					t.Error(err)
+				}
+				return c.err
+			}
+			base.startFunc = func(ctx context.Context, j *Job, _ string) (string, error) { return "", changeAndFail(ctx, j) }
+			base.resumeFunc = changeAndFail
+			if err := env.s.dispatchSingle(&QueuedJob{JobID: "j", Action: c.action}); err != nil {
+				t.Fatal(err)
+			}
+			if got := env.job(t, "j"); got.Status != c.want || got.NetworkPolicy.DownloadLimitBytesPerSecond != limit || got.Priority != JobPriorityHigh {
+				t.Fatalf("%s (want %s), limit %d, priority %s", got.Status, c.want, got.NetworkPolicy.DownloadLimitBytesPerSecond, got.Priority)
+			}
+		})
+	}
+
+	t.Run("failure before the start", func(t *testing.T) {
+		env, _ := newLiveEnv(t)
+		qj := env.queued(t, "j", StatusQueued, QueueActionStart)
+		older := env.stored(t, "j")
+		env.setLimit(t, "j", limit)
+		assertHandled(t, env.m.persistDispatchFailure(ctx, older, qj, StatusFailed, errors.New("disk full")))
+		if got := env.stored(t, "j"); got.Status != StatusFailed || got.NetworkPolicy.DownloadLimitBytesPerSecond != limit {
+			t.Fatalf("%s, limit %d", got.Status, got.NetworkPolicy.DownloadLimitBytesPerSecond)
+		}
+	})
+}
+
+// A retried download is a new task in the engine, which knows nothing of the limit the earlier one had.
+func TestRetryKeepsTheLimit(t *testing.T) {
+	ctx := context.Background()
+	env, eng := newLiveEnv(t)
+	env.m.SetScheduler(NewScheduler(env.repo, env.queue, func(context.Context) int { return 1 }, env.m.DispatchQueuedJob))
+	snapshot := env.running(t, "j")
+	env.setLimit(t, "j", 1000)
+	mon := NewMonitor(env.m, time.Second)
+	mon.consecutiveFailures["j"] = maxConsecutiveFailures
+	mon.recordFailure(ctx, snapshot, "gone")
+	eng.mu.Lock()
+	delete(eng.limits, "j")
+	eng.mu.Unlock()
+
+	if _, err := env.m.Retry(ctx, "j"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.m.dispatchQueuedJob(ctx, &QueuedJob{JobID: "j", Action: QueueActionStart}); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.stored(t, "j"); got.Status != StatusDownloading || got.EffectiveDownloadLimitBytesPerSecond != 1000 || eng.limit("j") != 1000 {
+		t.Fatalf("%s, stored limit %d, engine limit %d", got.Status, got.EffectiveDownloadLimitBytesPerSecond, eng.limit("j"))
+	}
+}
+
+// failingReads is a repository whose reads fail while fail is set.
+type failingReads struct {
+	*fakeJobRepository
+	fail bool
+}
+
+func (r *failingReads) GetByID(ctx context.Context, id string) (*Job, error) {
+	if r.fail {
+		return nil, errors.New("database is locked")
+	}
+	return r.fakeJobRepository.GetByID(ctx, id)
+}
+
+// The engine runs: a database that cannot be read for a moment must not leave the download without a monitor.
+func TestStartedJobIsWatchedAfterAFailedRead(t *testing.T) {
+	env, _ := newLiveEnv(t)
+	repo := &failingReads{fakeJobRepository: env.repo}
+	env.m.repo = repo
+	qj := env.queued(t, "j", StatusQueued, QueueActionStart)
+	env.eng.startFunc = func(context.Context, *Job, string) (string, error) { return "gid", nil }
+	env.queue.onDelete = func(string) { repo.fail = true }
+	if err := env.m.dispatchQueuedJob(context.Background(), qj); err != nil {
+		t.Fatal(err)
+	}
+	if env.status(t, "j") != StatusDownloading || !env.active("j") || !env.leaseHeld("j") {
+		t.Fatalf("status %s, active %v, slot held %v", env.status(t, "j"), env.active("j"), env.leaseHeld("j"))
+	}
+}

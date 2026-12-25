@@ -851,6 +851,7 @@ func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType s
 		Proxy: st.Network.Proxy, UserAgent: st.Network.UserAgent,
 		HTTPHeaders: append([]networkpolicy.HTTPHeader(nil), st.Network.HTTPHeaders...),
 		RetryPolicy: st.Network.RetryPolicy, TimeoutPolicy: st.Network.TimeoutPolicy,
+		Inherited: []string{},
 	}
 	inherit := func(part string, chosen bool) {
 		if !chosen && jobType != "torrent" {
@@ -1022,7 +1023,7 @@ func (s *SettingsService) jobProxyPassword(ctx context.Context, jobID string, p 
 			if password := s.readSecret(ctx, "job", jobID, "proxy_password"); password != "" {
 				return password
 			}
-		} else if len(p.Inherited) > 0 {
+		} else if p.Inherited != nil {
 			return "" // the user wants none; jobs added before 0.9.3 do not say
 		}
 		if !p.Proxy.SameServer(settingsProxy) {

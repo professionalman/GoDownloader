@@ -57,6 +57,7 @@ type Manager struct {
 	terminalLocks                   map[string]*sync.Mutex
 	reconcileCancel                 context.CancelFunc
 	reconcilerRunning               atomic.Bool
+	stopping                        atomic.Bool // set by SignalStop: work that ends now was not cancelled by the user
 	// dispatching holds job IDs whose dispatch (engine start + DOWNLOADING transition) is in flight.
 	// cancelledDuringDispatch marks those whose cancellation committed meanwhile: the cancel then leaves the
 	// transfer-lease release to endDispatch, which runs after the dispatch stopped any engine it started.
@@ -313,6 +314,7 @@ func (m *Manager) BackgroundWorkers() BackgroundWorkerStatus {
 // and metadata tasks. It never blocks and is idempotent, so a shutdown that cannot wait for a stuck worker still
 // stops all the others.
 func (m *Manager) SignalStop() {
+	m.stopping.Store(true)
 	if m.reconcileCancel != nil {
 		m.reconcileCancel()
 	}
@@ -1342,17 +1344,23 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		log.Printf("acquireTorrentMetadata: job %s not found", jobID)
 		return
 	}
+	if j.Status != StatusAnalyzing {
+		log.Printf("acquireTorrentMetadata: job %s is %s, nothing to fetch", jobID, j.Status)
+		return
+	}
 
 	// Fetching the metadata can take minutes. A job that was cancelled or removed meanwhile stays as it is: save then
 	// reports false.
-	waiting := j.Status
+	abandoned := false
 	save := func() bool {
 		j.UpdatedAt = time.Now()
-		won, saveErr := m.saveIfStatus(ctx, j, waiting)
+		won, saveErr := m.saveIfStatus(ctx, j, StatusAnalyzing)
 		if saveErr != nil {
 			log.Printf("acquireTorrentMetadata: failed to save job %s: %v", jobID, saveErr)
+			return ctx.Err() == nil
 		}
-		return won || saveErr != nil
+		abandoned = !won
+		return won
 	}
 	fail := func(reason string) {
 		j.Status = StatusFailed
@@ -1395,6 +1403,20 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 			expectedHash = strings.ToLower(hash)
 		}
 	}
+
+	// Cancel can only remove a torrent the job already knows. One that qBittorrent was just adding is removed here. When
+	// the app closes it stays, and the next start goes on with it.
+	var infoHash string
+	defer func() {
+		if !abandoned && (ctx.Err() == nil || m.stopping.Load()) {
+			return
+		}
+		hash := infoHash
+		if hash == "" {
+			hash = expectedHash
+		}
+		m.removeOwnedTorrentAfterCancel(context.Background(), &Job{ID: jobID, EngineID: hash})
+	}()
 
 	reconcileOwnership := func(ownership *TorrentOwnership) (bool, error) {
 		if ownership == nil {
@@ -1466,8 +1488,6 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 		}
 	}
 
-	var infoHash string
-
 	// 2. Check qBittorrent before Add (if hash is known)
 	if expectedHash != "" {
 		ownership, checkErr := torrentEng.GetTorrentOwnership(ctx, expectedHash)
@@ -1489,11 +1509,17 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 
 	// 3. If not already present/reconciled, call Add
 	if infoHash == "" {
+		if ctx.Err() != nil {
+			return
+		}
+		// Not interrupted by a cancellation: qBittorrent could add the torrent all the same, after the check that
+		// removes it.
+		addCtx := context.WithoutCancel(ctx)
 		var addErr error
 		if torrentFilePath != "" {
-			infoHash, addErr = torrentEng.AddTorrentFile(ctx, torrentFilePath, saveDir, jobID)
+			infoHash, addErr = torrentEng.AddTorrentFile(addCtx, torrentFilePath, saveDir, jobID)
 		} else {
-			infoHash, addErr = torrentEng.AddMagnet(ctx, source, saveDir, jobID)
+			infoHash, addErr = torrentEng.AddMagnet(addCtx, source, saveDir, jobID)
 		}
 
 		if addErr != nil {
@@ -1535,8 +1561,7 @@ func (m *Manager) acquireTorrentMetadata(jobID, source, torrentFilePath string) 
 	infoHash = strings.ToLower(infoHash)
 	j.EngineID = infoHash
 	if !save() {
-		log.Printf("acquireTorrentMetadata: job %s changed while its torrent was added; removing the torrent", jobID)
-		_ = torrentEng.RemoveTorrent(context.Background(), infoHash, false)
+		log.Printf("acquireTorrentMetadata: job %s was cancelled while its torrent was added", jobID)
 		return
 	}
 
@@ -1635,9 +1660,7 @@ loop:
 			current, err := m.repo.GetByID(ctx, jobID)
 			if err != nil || current == nil || current.Status == StatusCancelled {
 				log.Printf("acquireTorrentMetadata: job %s cancelled in DB", jobID)
-				if infoHash != "" {
-					_ = torrentEng.RemoveTorrent(context.Background(), infoHash, false)
-				}
+				abandoned = err == nil
 				return
 			}
 
@@ -1766,9 +1789,7 @@ loop:
 	current, err := m.repo.GetByID(ctx, jobID)
 	if err != nil || current == nil || current.Status == StatusCancelled {
 		log.Printf("acquireTorrentMetadata: job %s was cancelled before completion", jobID)
-		if infoHash != "" {
-			_ = torrentEng.RemoveTorrent(context.Background(), infoHash, false)
-		}
+		abandoned = err == nil
 		return
 	}
 
@@ -1779,7 +1800,6 @@ loop:
 	j.Status = StatusAwaitingSelection
 	if !save() {
 		log.Printf("acquireTorrentMetadata: job %s changed before completion", jobID)
-		_ = torrentEng.RemoveTorrent(context.Background(), infoHash, false)
 		return
 	}
 
@@ -4239,7 +4259,8 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 			}
 			j.EngineID = engineID
 		}
-		if err := m.applyJobLimits(ctx, j, eng, false); err != nil {
+		// Always sent: after a retry the engine works on a new task that has no limit yet.
+		if err := m.applyJobLimits(ctx, j, eng, true); err != nil {
 			j.NetworkReconcilePending = true
 			return err
 		}
@@ -4321,7 +4342,12 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 	// into the active set or announced as DOWNLOADING.
 	stateLock.Lock()
 	stored, getErr := m.repo.GetByID(ctx, j.ID)
-	running := getErr == nil && stored != nil && engineObservable(stored.Status) && !m.dispatchCancelled(j.ID)
+	if getErr != nil {
+		// The engine runs: without the registration nobody would notice the end of the download.
+		log.Printf("dispatchQueuedJob: job %s could not be read again after its start: %v", j.ID, getErr)
+		stored = j
+	}
+	running := stored != nil && engineObservable(stored.Status) && !m.dispatchCancelled(j.ID)
 	if running {
 		copyUserSettings(j, stored)
 		active := *j

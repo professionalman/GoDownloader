@@ -7,8 +7,10 @@ import (
 )
 
 // Several parts of the program change the same stored job: the progress monitor, the scheduler, the network reconciler
-// and the user. A whole row is only ever written from a copy that was read, or refreshed, while the job's state lock is
-// held, and only while the stored status is still the expected one. So no writer brings back what another one changed.
+// and the user. New code writes a whole row only from a copy that was read, or refreshed, while the job's state lock is
+// held, and only while the stored status is still the expected one (mutateJob, saveIfStatus). So no writer brings back
+// what another one changed. Older code still writes rows without this check: startup recovery, the saving of finished
+// files, and the completion and later removal of torrents, which hold the job's terminalLock instead.
 
 var (
 	errJobBusy    = &AppError{Code: ErrInvalidJobState, Message: "The file is being saved. Try again in a moment."}
@@ -144,12 +146,7 @@ func (m *Manager) saveIfStatus(ctx context.Context, j *Job, expected JobStatus) 
 	lock := m.jobStateLock(j.ID)
 	lock.Lock()
 	defer lock.Unlock()
-	return saveKeepingUserSettings(ctx, m.repo, j, expected)
-}
-
-// saveKeepingUserSettings is saveIfStatus for a caller that holds the job's state lock.
-func saveKeepingUserSettings(ctx context.Context, repo IJobRepository, j *Job, expected JobStatus) (bool, error) {
-	stored, err := repo.GetByID(ctx, j.ID)
+	stored, err := m.repo.GetByID(ctx, j.ID)
 	if err != nil {
 		return false, err
 	}
@@ -157,5 +154,5 @@ func saveKeepingUserSettings(ctx context.Context, repo IJobRepository, j *Job, e
 		return false, nil
 	}
 	copyUserSettings(j, stored)
-	return repo.UpdateIfStatus(ctx, j, expected)
+	return m.repo.UpdateIfStatus(ctx, j, expected)
 }

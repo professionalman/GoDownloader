@@ -237,7 +237,7 @@ func TestNetworkSettingsApplicationResultsNameTheEnginesInUse(t *testing.T) {
 	}
 
 	got := messages()
-	if got["Built-in engine"] != "applied: Applied to running and new downloads." || builtIn.applied != 2048 {
+	if got["Built-in engine"] != "applied: The global download limit applies now. Other changes apply to downloads that start or resume from now on." || builtIn.applied != 2048 {
 		t.Fatalf("built-in engine: %v, limit %d", got, builtIn.applied)
 	}
 	if line, ok := got["aria2"]; ok {
