@@ -26,13 +26,15 @@ Roadmap markers:
 | `DESK-3` | Partly met | Install, upgrade, crash and uninstall passed for [V0.9.2](docs/implementation/V0.9.2_DESK3_INSTALL_ACCEPTANCE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md); code signing is missing |
 | `HTTP-1` to `HTTP-3` | Implemented | The native engine is `DEFAULT` since V0.9.2; [V0.9.3 engine report](docs/implementation/V0.9.3_HTTP_ENGINE.md) |
 | `SPK-SYN3-01` (Wails v3) | Accepted | [Viability report](docs/implementation/SPK-SYN3-01_WAILS_V3_VIABILITY.md) |
-| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), there also interrupted, failed and forged updates. Missing: a check of the free disk space before an update, and a signed installer |
+| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), there also interrupted, failed and forged updates. V0.9.4 checks the free disk space before an update. Missing: a signed installer |
 | `SPK-SYN3-07` (process trees) | **Waiting for the owner** | Evidence and recommendation in the [V0.9.1 report](docs/implementation/V0.9.1_BETA_READINESS_HARDENING.md), section 11 |
 | yt-dlp inventory/provenance | **Waiting for the owner** | Same report, section 12 |
 | Licence | Decided | Apache-2.0, 2026-12-12 ([RELEASING.md](docs/RELEASING.md)) |
 | Windows signing identity | **Waiting for the owner** | No certificate yet; every build is unsigned |
 | Support and update-channel policy | **Waiting for the owner** | The channels stable and beta are implemented; how long a version is supported is not decided |
-| Component list (SBOM), performance and long-run tests | Open | Required for V1.0; the licence notices exist |
+| Component list (SBOM) and long-run tests | Implemented | Part of V0.9.4: [readiness report](docs/implementation/V0.9.4_READINESS.md) |
+| Performance baseline | Open | Required for V1.0: measured values that a later version is compared with |
+| `SPK-SYN3-05` (browser extension) | Implemented for Chromium browsers | Not required for V1.0: [V0.9.4 report](docs/implementation/V0.9.4_BROWSER_CAPTURE.md). Missing: a store release, Firefox |
 
 FFmpeg and Deno can already be installed from **Settings → Dependencies**, earlier than this roadmap asks for. The V1.0
 contract below is unchanged: it does not promise zero-setup media.
@@ -264,7 +266,8 @@ For V1, FFmpeg is system/user provided and must pass version/configuration/capab
 
 ## Browser Track
 
-Browser capture is post-V1. The initial target is:
+Browser capture is not part of the V1.0 contract. A first version for Chromium browsers came early, with V0.9.4
+([report](docs/implementation/V0.9.4_BROWSER_CAPTURE.md)). Its design:
 
 ```text
 Browser extension

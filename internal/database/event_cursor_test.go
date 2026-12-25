@@ -47,6 +47,10 @@ func TestEventNumbersDoNotWaitForABusyDatabase(t *testing.T) {
 	if took := time.Since(began); took > 5*time.Second {
 		t.Errorf("50 events took %s", took)
 	}
+	// A window that loads its list now has to know about them.
+	if n, err := repo.GetEventCursor(ctx, "global"); err != nil || n != last {
+		t.Errorf("the current number is %d, %v, want %d", n, err, last)
+	}
 	// Started while the database is busy: the numbers go on after the stored one.
 	if n, err := NewSQLiteExecutionRepository(db).AdvanceEventCursor(ctx, "global"); err != nil || n != 4 {
 		t.Errorf("a new start got %d, %v", n, err)
@@ -55,7 +59,7 @@ func TestEventNumbersDoNotWaitForABusyDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	next()
-	if stored, err := repo.GetEventCursor(ctx, "global"); err != nil || stored != last {
+	if stored, err := NewSQLiteExecutionRepository(db).GetEventCursor(ctx, "global"); err != nil || stored != last {
 		t.Fatalf("stored %d, %v, want %d", stored, err, last)
 	}
 

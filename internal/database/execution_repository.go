@@ -20,9 +20,11 @@ var _ job.IExecutionRepository = (*SQLiteExecutionRepository)(nil)
 // SQLiteExecutionRepository implements job.IExecutionRepository using SQLite.
 type SQLiteExecutionRepository struct {
 	db *DB
-	// cursorMu guards the event numbers: the last one of each scope, and whether it could not be stored.
-	cursorMu   sync.Mutex
-	lastCursor map[string]int64
+	// cursorMu is held while an event number is stored; cursorBusy says that the last one could not be stored.
+	cursorMu sync.Mutex
+	// lastCursor holds the last event number given out for each scope. It is separate from cursorMu so that reading it does
+	// not wait for the database.
+	lastCursor sync.Map
 	cursorBusy bool
 }
 
@@ -608,17 +610,21 @@ func (r *SQLiteExecutionRepository) ListToolRecords(ctx context.Context, name st
 
 // --- Event Cursors ---
 
-// GetEventCursor retrieves the current sequence number for a given scope.
+// GetEventCursor retrieves the current sequence number for a given scope. That is the last one given out, also when it could
+// not be stored yet: a window that loads its list with an older number would not notice that it missed an event.
 func (r *SQLiteExecutionRepository) GetEventCursor(ctx context.Context, scope string) (int64, error) {
 	var seq int64
 	err := r.db.conn.QueryRowContext(ctx, `SELECT sequence_number FROM event_cursors WHERE scope = ?`, scope).Scan(&seq)
-	if err == sql.ErrNoRows {
-		return 0, nil
-	}
-	if err != nil {
+	if err != nil && err != sql.ErrNoRows {
 		return 0, fmt.Errorf("get event cursor for scope %s: %w", scope, err)
 	}
-	return seq, nil
+	return max(seq, r.givenCursor(scope)), nil
+}
+
+func (r *SQLiteExecutionRepository) givenCursor(scope string) int64 {
+	last, _ := r.lastCursor.Load(scope)
+	n, _ := last.(int64)
+	return n
 }
 
 // cursorWait is how long a new event number waits for its turn to write. Events are published while downloads are locked, so
@@ -639,18 +645,15 @@ func (r *SQLiteExecutionRepository) AdvanceEventCursor(ctx context.Context, scop
 	var sqliteErr sqlite3.Error
 	r.cursorBusy = errors.As(err, &sqliteErr) && (sqliteErr.Code == sqlite3.ErrBusy || sqliteErr.Code == sqlite3.ErrLocked)
 	if r.cursorBusy {
-		stored, readErr := r.GetEventCursor(ctx, scope) // reading does not need a turn
+		last, readErr := r.GetEventCursor(ctx, scope) // reading does not need a turn
 		if readErr != nil {
 			return 0, err
 		}
-		next = max(stored, r.lastCursor[scope]) + 1
+		next = last + 1
 	} else if err != nil {
 		return 0, err
 	}
-	if r.lastCursor == nil {
-		r.lastCursor = make(map[string]int64)
-	}
-	r.lastCursor[scope] = next
+	r.lastCursor.Store(scope, next)
 	return next, nil
 }
 
@@ -681,7 +684,7 @@ func (r *SQLiteExecutionRepository) storeNextCursor(ctx context.Context, scope s
 	if err != nil && err != sql.ErrNoRows {
 		return 0, fmt.Errorf("query current cursor for scope %s: %w", scope, err)
 	}
-	next = max(stored, r.lastCursor[scope]) + 1
+	next = max(stored, r.givenCursor(scope)) + 1
 	if _, err := tx.ExecContext(ctx, `INSERT INTO event_cursors (scope, sequence_number, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(scope) DO UPDATE SET sequence_number = excluded.sequence_number, updated_at = excluded.updated_at`,
 		scope, next, time.Now()); err != nil {

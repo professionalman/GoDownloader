@@ -1,6 +1,7 @@
 // Command soak is a stress test of the download core. It downloads from a local server that misbehaves in several ways,
 // while it pauses, resumes, cancels, retries and deletes at random, and it restarts the core halfway. It compares every
-// finished file byte by byte and watches memory, goroutines, handles and the size of the database.
+// finished file byte by byte and watches memory, goroutines, handles and the size of the database. Only the files of the kind
+// "slow" come at a limited speed, so that there are always downloads to pause.
 //
 //	go run ./tools/soak                     one minute
 //	go run ./tools/soak -duration 10m -seed 7

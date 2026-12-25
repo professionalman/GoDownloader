@@ -134,7 +134,7 @@ func (s *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "busy", http.StatusServiceUnavailable)
 		return
 	}
-	out := &pacedWriter{ResponseWriter: w, r: r, perSecond: 24 << 20, left: -1}
+	out := &pacedWriter{ResponseWriter: w, r: r, left: -1}
 	if f.kind == kindSlow {
 		out.perSecond = 2 << 20
 	}
@@ -154,7 +154,8 @@ func (s *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// pacedWriter sends at a limited speed and, when left is not negative, breaks the connection after that many bytes.
+// pacedWriter sends as fast as it can, or at perSecond bytes per second when that is set. When left is not negative, it
+// breaks the connection after that many bytes.
 type pacedWriter struct {
 	http.ResponseWriter
 	r         *http.Request
@@ -176,6 +177,9 @@ func (p *pacedWriter) Write(b []byte) (int, error) {
 	}
 	n, err := p.ResponseWriter.Write(b)
 	p.sent += int64(n)
+	if p.perSecond == 0 {
+		return n, err
+	}
 	due := time.Duration(float64(p.sent) / float64(p.perSecond) * float64(time.Second))
 	if wait := due - time.Since(p.start); err == nil && wait > 5*time.Millisecond {
 		select {
