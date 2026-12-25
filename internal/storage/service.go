@@ -40,6 +40,7 @@ type StorageService struct {
 	volumeOf             func(path string) string // names the drive of a path
 	keepsUnfinishedFiles func(dir string) bool
 	stagingMu            sync.Mutex // creating a work folder and removing the empty folder it is in
+	cleanupMu            sync.Mutex // removing a work folder: the marker goes first, so a second caller would find it missing
 }
 
 // NewStorageService creates a new StorageService.
@@ -291,6 +292,8 @@ func (s *StorageService) CleanupWorkDir(ctx context.Context, jobID, workDir stri
 	if workDir == "" {
 		return nil
 	}
+	s.cleanupMu.Lock()
+	defer s.cleanupMu.Unlock()
 
 	fi, err := os.Stat(workDir)
 	if errors.Is(err, os.ErrNotExist) {

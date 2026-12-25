@@ -429,12 +429,14 @@ func (s *soak) finishAll() {
 
 func (s *soak) filesLeft() []string {
 	var left []string
-	_ = filepath.WalkDir(s.cfg.DownloadDir, func(path string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			left = append(left, path)
-		}
-		return nil
-	})
+	for _, dir := range []string{s.cfg.DownloadDir, filepath.Join(s.cfg.DataDir, "tmp")} { // finished and unfinished ones
+		_ = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				left = append(left, path)
+			}
+			return nil
+		})
+	}
 	return left
 }
 

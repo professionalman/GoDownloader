@@ -117,8 +117,11 @@ func TestUnsavedFileOfAria2(t *testing.T) {
 	finished := filepath.Join(j.WorkDir, "f.bin")
 	put(t, finished, "new")
 	running, _ := e.jobs.GetByID(ctx, j.ID)
-	e.manager.UpdateJobFromEngine(ctx, running, &job.EngineStatus{Status: job.StatusCompleted, OutputPath: finished}, true)
+	e.manager.UpdateJobFromEngine(ctx, running, &job.EngineStatus{Status: job.StatusCompleted, OutputPath: finished, CompletedBytes: 3, TotalBytes: 3, Progress: 100}, true)
 	failed, _ := e.jobs.GetByID(ctx, j.ID)
+	if failed.CompletedBytes != 0 || failed.Progress != 0 {
+		t.Errorf("the removed file still counts: %d bytes, %v %%", failed.CompletedBytes, failed.Progress)
+	}
 	if failed.Status != job.StatusFailed || !strings.HasSuffix(failed.Error, "a file with this name already exists. Retry downloads it again.") {
 		t.Fatalf("%s: %q", failed.Status, failed.Error)
 	}

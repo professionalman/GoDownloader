@@ -206,9 +206,8 @@ func (m *Monitor) tick(ctx context.Context) {
 }
 
 // saveInBackground completes a job whose file has to be moved to its folder. To another drive the file is copied, which can
-// take minutes, and the other downloads go on meanwhile. The job's state lock is held all the time, as for every other
-// observation, so that a cancel or pause waits for the outcome. Stop waits for the copy too; one that is cut off is
-// done again at the next start.
+// take minutes, and the other downloads go on meanwhile. Stop waits for the copy; one that is cut off, or was still waiting
+// for its turn, is done at the next start.
 func (m *Monitor) saveInBackground(ctx context.Context, j *Job, status *EngineStatus) {
 	m.mu.Lock()
 	m.saving[j.ID] = true
@@ -221,7 +220,7 @@ func (m *Monitor) saveInBackground(ctx context.Context, j *Job, status *EngineSt
 			delete(m.saving, j.ID)
 			m.mu.Unlock()
 		}()
-		m.manager.UpdateJobFromEngine(ctx, j, status, true)
+		m.manager.saveFinished(ctx, m.stopCh, j, status)
 	}()
 }
 

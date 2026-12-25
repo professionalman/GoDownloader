@@ -286,6 +286,8 @@ func (m *Manager) failSaving(ctx context.Context, j *Job, err error) {
 	if isStagedDirect(j) && j.Engine != string(EngineFamilyNativeHTTP) {
 		if cleanErr := removeWorkDirFilesKeepingMarker(j.ID, j.WorkDir); cleanErr != nil {
 			log.Printf("failSaving: the unsaved file of job %s stays in its work folder: %v", j.ID, cleanErr)
+		} else {
+			j.CompletedBytes, j.Progress = 0, 0
 		}
 	}
 	m.failJobWithReason(ctx, j, fmt.Sprintf("The %s is downloaded, but it could not be saved to %s: %s. %s", what, j.DestinationDir, storage.Reason(err), retry))
@@ -335,6 +337,12 @@ func shownError(err error) string {
 // finalizeMediaArtifact orchestrates durable journaled finalization of a completed staged artifact: media downloads
 // and, since D-6, staged direct (aria2) downloads. srcFile must lie inside the Job's work directory.
 func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64) {
+	m.publishArtifact(ctx, j, srcFile, expectedSize, nil)
+}
+
+// publishArtifact is finalizeMediaArtifact for a caller that may have reserved the job's folder already: unlockFolder ends
+// that, or is nil.
+func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64, unlockFolder func()) {
 	// observed is the live state the completion observation was made in; the COMPLETED commit is conditional on it.
 	observed := j.Status
 	// Checked before the file is moved: Retry must not find an unusable file in the destination.
@@ -343,11 +351,13 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 		m.failJobWithReason(ctx, j, errFileUnusable)
 		return
 	}
-	m.announceSaving(j, srcFile)
 	// Held from the choice of the name through the journal to the move: a second job with the same file name chooses after
 	// the first file is there. A file that another program creates in between is not replaced (see below).
-	publishUnlock := storage.LockFolder(j.DestinationDir)
-	defer publishUnlock()
+	if unlockFolder == nil {
+		m.announceSaving(j, srcFile)
+		unlockFolder = storage.LockFolder(j.DestinationDir)
+		defer unlockFolder()
+	}
 	targetPath := filepath.Join(j.DestinationDir, filepath.Base(srcFile))
 	if m.storageService != nil {
 		resolved, err := m.storageService.ResolveFinalPath(srcFile, j.DestinationDir, storage.FilenameConflictPolicy(j.ConflictPolicy))
@@ -400,7 +410,7 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 	} else {
 		finErr = storage.MoveOrCopyFileExact(srcFile, targetPath, allowOverwrite)
 	}
-	publishUnlock()
+	unlockFolder()
 
 	if finErr != nil {
 		log.Printf("finalizeMediaArtifact: media finalization failed for job %s: %v", j.ID, finErr)
