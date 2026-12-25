@@ -9,12 +9,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
+
+	"downloader/internal/buildinfo"
+	"downloader/internal/sysproxy"
 )
 
 // DefaultRepository is where releases are published.
@@ -32,7 +37,8 @@ var defaultAllowedHosts = map[string]bool{
 type Client struct {
 	Repository   string
 	APIBase      string
-	Key          ed25519.PublicKey
+	Keys         []ed25519.PublicKey // a manifest signed by any of them is valid
+	Channel      string              // channel of the running copy; a stable one is offered stable releases only
 	HTTP         *http.Client
 	AllowedHosts map[string]bool
 	RequireHTTPS bool
@@ -40,15 +46,16 @@ type Client struct {
 
 // testReleaseAPI points update checks at a local release server. Only test builds set it, with
 // -ldflags "-X downloader/internal/updater.testReleaseAPI=http://127.0.0.1:<port>"; release builds use GitHub over
-// HTTPS. Manifests must still be signed by the built-in key.
+// HTTPS. Manifests must still be signed by a built-in key.
 var testReleaseAPI = ""
 
-// NewClient returns a client for the default repository and key.
-func NewClient(key ed25519.PublicKey) *Client {
+// NewClient returns a client for the default repository, for the channel of the running build.
+func NewClient(keys []ed25519.PublicKey) *Client {
 	c := &Client{
 		Repository:   DefaultRepository,
 		APIBase:      "https://api.github.com",
-		Key:          key,
+		Keys:         keys,
+		Channel:      buildinfo.Channel,
 		AllowedHosts: defaultAllowedHosts,
 		RequireHTTPS: true,
 	}
@@ -59,7 +66,7 @@ func NewClient(key ed25519.PublicKey) *Client {
 	}
 	c.HTTP = &http.Client{
 		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
+			Proxy:                 sysproxy.Proxy,
 			DialContext:           (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
 			TLSHandshakeTimeout:   15 * time.Second,
 			ResponseHeaderTimeout: 30 * time.Second,
@@ -103,19 +110,23 @@ type Available struct {
 	installer ghAsset
 }
 
-// Latest returns the newest release whose manifest is validly signed, or nil when none is newer than current.
-// Releases without a valid signature are ignored (and reported only when no valid release exists at all).
+// Latest returns the newest release for this copy whose manifest is validly signed, or nil when none is newer than
+// current. A release that is badly signed or incomplete is skipped. When GitHub does not answer a request, the result is
+// an error and never "none", unless a newer release was found anyway.
 func (c *Client) Latest(ctx context.Context, current Version) (*Available, error) {
 	var releases []ghRelease
-	if err := c.getJSON(ctx, fmt.Sprintf("%s/repos/%s/releases?per_page=20", c.APIBase, c.Repository), &releases); err != nil {
+	if err := c.getJSON(ctx, fmt.Sprintf("%s/repos/%s/releases?per_page=50", c.APIBase, c.Repository), &releases); err != nil {
 		return nil, err
 	}
 	var best *Available
-	var bestVersion Version
-	var lastErr error
-	validFound := false
+	newest := current
+	var failed error
 	for _, rel := range releases {
 		if rel.Draft {
+			continue
+		}
+		// GitHub allows few requests per hour, so nothing is downloaded for a release that cannot be newer.
+		if tag, err := ParseVersion(rel.TagName); err == nil && tag.Compare(newest) <= 0 {
 			continue
 		}
 		var manifestAsset, sigAsset *ghAsset
@@ -133,39 +144,45 @@ func (c *Client) Latest(ctx context.Context, current Version) (*Available, error
 		if manifestAsset == nil || sigAsset == nil {
 			continue
 		}
-		data, err := c.download(ctx, *manifestAsset, maxSmallAsset)
-		if err != nil {
-			lastErr = err
+		m, err := c.manifest(ctx, *manifestAsset, *sigAsset)
+		var request *requestError
+		if errors.As(err, &request) {
+			failed = err
 			continue
 		}
-		sig, err := c.download(ctx, *sigAsset, maxSmallAsset)
 		if err != nil {
-			lastErr = err
+			log.Printf("update check: release %s skipped: %v", rel.TagName, err)
 			continue
 		}
-		m, err := VerifyManifest(data, sig, c.Key)
-		if err != nil {
-			lastErr = fmt.Errorf("release %s: %w", rel.TagName, err)
+		if c.Channel == ChannelStable && m.Channel != ChannelStable {
 			continue
 		}
-		validFound = true
 		inst, ok := assets[m.Installer.Name]
 		if !ok || inst.Size != m.Installer.Size {
-			lastErr = fmt.Errorf("release %s: installer asset missing or of the wrong size", rel.TagName)
+			log.Printf("update check: release %s skipped: installer missing or of the wrong size", rel.TagName)
 			continue
 		}
-		v, _ := ParseVersion(m.Version)
-		if v.Compare(current) <= 0 {
-			continue
-		}
-		if best == nil || v.Compare(bestVersion) > 0 {
-			best, bestVersion = &Available{Manifest: *m, installer: inst}, v
+		if v, _ := ParseVersion(m.Version); v.Compare(newest) > 0 {
+			best, newest = &Available{Manifest: *m, installer: inst}, v
 		}
 	}
-	if best == nil && !validFound && lastErr != nil && errors.Is(lastErr, ErrBadSignature) {
-		return nil, lastErr
+	if best == nil && failed != nil {
+		return nil, failed
 	}
 	return best, nil
+}
+
+// manifest downloads and verifies the manifest of one release.
+func (c *Client) manifest(ctx context.Context, manifest, signature ghAsset) (*Manifest, error) {
+	data, err := c.download(ctx, manifest, maxSmallAsset)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := c.download(ctx, signature, maxSmallAsset)
+	if err != nil {
+		return nil, err
+	}
+	return VerifyManifest(data, sig, c.Keys)
 }
 
 // Download saves the installer into dir and verifies its size and SHA-256 before returning its path. A partial file
@@ -217,7 +234,7 @@ func (c *Client) Download(ctx context.Context, av *Available, dir string, progre
 		if rerr != nil {
 			f.Close()
 			os.Remove(partial)
-			return "", fmt.Errorf("installer download interrupted: %w", rerr)
+			return "", unreachable(rerr)
 		}
 	}
 	if err := f.Sync(); err != nil {
@@ -264,15 +281,19 @@ func (c *Client) getJSON(ctx context.Context, rawURL string, v any) error {
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "GoDownloader-Updater")
-	resp, err := c.HTTP.Do(req)
+	resp, err := c.do(req)
 	if err != nil {
-		return fmt.Errorf("could not reach GitHub: %w", sanitize(err))
+		return err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("GitHub answered %d", resp.StatusCode)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxReleaseList))
+	if err != nil {
+		return unreachable(err)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(v)
+	if err := json.Unmarshal(data, v); err != nil {
+		return &requestError{reason: badAnswer, cause: err}
+	}
+	return nil
 }
 
 func (c *Client) open(ctx context.Context, a ghAsset) (*http.Response, error) {
@@ -289,15 +310,79 @@ func (c *Client) open(ctx context.Context, a ghAsset) (*http.Response, error) {
 	}
 	req.Header.Set("Accept", "application/octet-stream")
 	req.Header.Set("User-Agent", "GoDownloader-Updater")
+	return c.do(req)
+}
+
+// do sends req and returns the response when it is a success; every failure is a *requestError.
+func (c *Client) do(req *http.Request) (*http.Response, error) {
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("could not download %s: %w", a.Name, sanitize(err))
+		return nil, unreachable(err)
 	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		return nil, fmt.Errorf("downloading %s: server answered %d", a.Name, resp.StatusCode)
+	if resp.StatusCode == http.StatusOK {
+		return resp, nil
 	}
-	return resp, nil
+	resp.Body.Close()
+	failed := &requestError{reason: badAnswer, cause: fmt.Errorf("%s answered %s", resp.Request.URL.Host, resp.Status)}
+	if isRateLimited(resp) {
+		failed.limited, failed.retryAt = true, rateLimitReset(resp)
+	}
+	return nil, failed
+}
+
+const (
+	noConnection = "GitHub could not be reached"
+	badAnswer    = "GitHub did not answer as expected"
+)
+
+// requestError is a request to GitHub that failed because of the network or the server. reason is for the user, cause
+// for the log.
+type requestError struct {
+	reason  string
+	limited bool   // GitHub refuses requests from this network for a while
+	retryAt string // local time at which that ends ("" = unknown)
+	cause   error
+}
+
+func (e *requestError) Error() string { return e.reason + ": " + e.cause.Error() }
+func (e *requestError) Unwrap() error { return e.cause }
+
+func unreachable(err error) error {
+	return &requestError{reason: noConnection, cause: sanitize(err)}
+}
+
+// userText tells the user that what (for example "Could not check for updates") happened, why, and what comes next.
+func userText(what string, err error, next string) string {
+	var request *requestError
+	if !errors.As(err, &request) {
+		return what + ": " + err.Error() + "."
+	}
+	if !request.limited {
+		return what + ": " + request.reason + ". " + next
+	}
+	if request.retryAt == "" {
+		return "GitHub limits update checks per network. Try again later."
+	}
+	return "GitHub limits update checks per network. Try again after " + request.retryAt + "."
+}
+
+// isRateLimited recognises GitHub's hourly limit (no requests remaining) and its short-term limit (Retry-After).
+func isRateLimited(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusForbidden && resp.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	return resp.Header.Get("X-RateLimit-Remaining") == "0" || resp.Header.Get("Retry-After") != ""
+}
+
+// rateLimitReset returns the local time at which the limit ends, or "".
+func rateLimitReset(resp *http.Response) string {
+	if sec, err := strconv.Atoi(resp.Header.Get("Retry-After")); err == nil && sec > 0 {
+		return time.Now().Add(time.Duration(sec) * time.Second).Format("15:04")
+	}
+	if sec, err := strconv.ParseInt(resp.Header.Get("X-RateLimit-Reset"), 10, 64); err == nil && sec > 0 {
+		return time.Unix(sec, 0).Format("15:04")
+	}
+	return ""
 }
 
 func (c *Client) download(ctx context.Context, a ghAsset, limit int64) ([]byte, error) {
@@ -311,7 +396,7 @@ func (c *Client) download(ctx context.Context, a ghAsset, limit int64) ([]byte, 
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, unreachable(err)
 	}
 	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("%s is too large", a.Name)

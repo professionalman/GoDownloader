@@ -86,3 +86,15 @@ func TestCurrent_InvalidInjectedCommitIsUnknown(t *testing.T) {
 		t.Fatalf("empty configuration must report development, got %q", info.Configuration)
 	}
 }
+
+// A stable copy is offered stable releases only, so the channel of a build must be visible from outside.
+func TestCurrentReportsTheChannel(t *testing.T) {
+	orig := Channel
+	t.Cleanup(func() { Channel = orig })
+	for _, channel := range []string{"", "stable"} {
+		Channel = channel
+		if got := Current().Channel; got != channel {
+			t.Errorf("channel %q, want %q", got, channel)
+		}
+	}
+}

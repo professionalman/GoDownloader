@@ -1,9 +1,23 @@
-; GoDownloader Windows Desktop Beta - NSIS Installer Fixture
-; DSK-4E Implementation Milestone
+; GoDownloader installer for Windows (NSIS).
+;
+; Switches: /S installs without a window, /D=<folder> chooses the folder (must come last), /ALLOWDOWNGRADE replaces a
+; newer version without asking.
+; Exit codes: 0 installed, 1 cancelled, 2 refused (GoDownloader is running, the WebView2 Runtime is missing, or Windows
+; is not 64-bit), 3 a newer version is installed, 4 GoDownloader.exe could not be replaced. Unless it is 0, the
+; installed version still works.
+
+Unicode true
 
 !include "MUI2.nsh"
 !include "x64.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "WordFunc.nsh"
+
+; Written by: go run ./tools/release setversion
+!define APP_VERSION "0.9.2"
+
+!define MSG_RUNNING "GoDownloader is still running. Right-click its icon next to the clock and choose Quit, then press Retry."
 
 ; BIN_DIR must be given explicitly (makensis /DBIN_DIR=<absolute output directory>). There is deliberately no default:
 ; a fallback directory could package a stale executable and overwrite an unrelated installer.
@@ -17,12 +31,12 @@ InstallDir "$LOCALAPPDATA\Programs\GoDownloader"
 InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "InstallLocation"
 RequestExecutionLevel user
 
-VIProductVersion "0.9.2.0"
+VIProductVersion "${APP_VERSION}.0"
 VIAddVersionKey "ProductName" "GoDownloader"
-VIAddVersionKey "ProductVersion" "0.9.2"
-VIAddVersionKey "FileVersion" "0.9.2.0"
-VIAddVersionKey "FileDescription" "GoDownloader Windows Desktop Beta Setup"
-VIAddVersionKey "LegalCopyright" "© 2026 GoDownloader"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey "FileVersion" "${APP_VERSION}.0"
+VIAddVersionKey "FileDescription" "GoDownloader Setup"
+VIAddVersionKey "LegalCopyright" "${U+00A9} 2026 GoDownloader"
 
 !define MUI_ICON "icon.ico"
 !define MUI_UNICON "icon.ico"
@@ -30,6 +44,9 @@ VIAddVersionKey "LegalCopyright" "© 2026 GoDownloader"
 
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
+!define MUI_FINISHPAGE_RUN "$INSTDIR\GoDownloader.exe"
+!define MUI_FINISHPAGE_RUN_TEXT "Start GoDownloader"
+!insertmacro MUI_PAGE_FINISH
 
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
@@ -41,7 +58,7 @@ Function .onInit
 
     ; 1. Require 64-bit Windows
     ${IfNot} ${RunningX64}
-        MessageBox MB_ICONSTOP|MB_OK "GoDownloader Windows Desktop Beta requires 64-bit Windows." /SD IDOK
+        MessageBox MB_ICONSTOP|MB_OK "GoDownloader needs 64-bit Windows." /SD IDOK
         Abort
     ${EndIf}
 
@@ -54,10 +71,11 @@ Function .onInit
     ${EndIf}
 
     ; 3. Check for running GoDownloader core via exclusive lock
+check_running:
     Call CheckRunningCore
     Pop $0
     ${If} $0 == "1"
-        MessageBox MB_ICONSTOP|MB_OK "Another GoDownloader runtime is currently active.$\r$\nPlease close GoDownloader and try again." /SD IDOK
+        MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "${MSG_RUNNING}" /SD IDCANCEL IDRETRY check_running
         Abort
     ${EndIf}
 FunctionEnd
@@ -103,12 +121,75 @@ lock_not_found:
     Push "0"
 FunctionEnd
 
+; Ends the installation when the program in $INSTDIR is newer than this one, unless the user wants the older one. The
+; version is read from the file: a rolled back update restores the program, but not the registry.
+Function RefuseDowngrade
+    ClearErrors
+    GetDLLVersion "$INSTDIR\GoDownloader.exe" $R0 $R1
+    IfErrors done ; not installed, or not a program with a version
+    IntOp $R2 $R0 >> 16
+    IntOp $R3 $R0 & 0xFFFF
+    IntOp $R4 $R1 >> 16
+    IntOp $R5 $R1 & 0xFFFF
+    ${VersionCompare} "$R2.$R3.$R4.$R5" "${APP_VERSION}.0" $R6
+    ${If} $R6 != 1
+        Goto done
+    ${EndIf}
+
+    ${GetParameters} $R7
+    ClearErrors
+    ${GetOptions} $R7 "/ALLOWDOWNGRADE" $R8
+    IfErrors 0 done
+
+    MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "A newer version of GoDownloader ($R2.$R3.$R4) is installed. Install the older version ${APP_VERSION} anyway?" /SD IDNO IDYES done
+    SetErrorLevel 3
+    Quit
+done:
+    ClearErrors
+FunctionEnd
+
+; Puts GoDownloader.exe.new in the place of GoDownloader.exe in one step, so that a complete program is there at every
+; moment, also after a power cut. A virus scanner may hold the new file for a moment, so it is tried for ten seconds.
+Function ReplaceProgram
+    StrCpy $R0 "$INSTDIR\GoDownloader.exe.new"
+    StrCpy $R1 "$INSTDIR\GoDownloader.exe"
+    StrCpy $R2 0
+
+    ; The content must be on the disk before the name changes. (GENERIC_WRITE, FILE_SHARE_READ, OPEN_EXISTING)
+    System::Call 'kernel32::CreateFile(t R0, i 0x40000000, i 1, p 0, i 3, i 0, p 0) p .R3'
+    ${If} $R3 P<> -1
+        System::Call 'kernel32::FlushFileBuffers(p R3)'
+        System::Call 'kernel32::CloseHandle(p R3)'
+    ${EndIf}
+
+    ${Do}
+        ; MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
+        System::Call 'kernel32::MoveFileEx(t R0, t R1, i 9) i .R4'
+        ${If} $R4 != 0
+            Return
+        ${EndIf}
+        IntOp $R2 $R2 + 1
+        ${If} $R2 >= 20
+            ${ExitDo}
+        ${EndIf}
+        Sleep 500
+    ${Loop}
+
+    Delete "$R0"
+    MessageBox MB_ICONSTOP|MB_OK "GoDownloader.exe could not be replaced. Your installed version has not been changed.$\r$\n$\r$\nClose GoDownloader if it is running, then run setup again." /SD IDOK
+    SetErrorLevel 4
+    Quit
+FunctionEnd
+
 Section "Install" SecInstall
     SetShellVarContext current
+    Call RefuseDowngrade
     SetOutPath "$INSTDIR"
 
-    ; Deliver payload binary
-    File "/oname=GoDownloader.exe" "${BIN_DIR}\GoDownloader.exe"
+    ; Nothing else is changed before the program is in place. If the drive is full, NSIS ends here with exit code 2.
+    Delete "$INSTDIR\GoDownloader.exe.new"
+    File "/oname=GoDownloader.exe.new" "${BIN_DIR}\GoDownloader.exe"
+    Call ReplaceProgram
 
     ; Generate uninstaller
     WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -119,7 +200,7 @@ Section "Install" SecInstall
 
     ; Register uninstall entry in HKCU
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "DisplayName" "GoDownloader"
-    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "DisplayVersion" "0.9.2"
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "DisplayVersion" "${APP_VERSION}"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "Publisher" "GoDownloader"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "InstallLocation" "$INSTDIR"
     WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -132,6 +213,7 @@ Function un.onInit
     SetShellVarContext current
 
     ; Check if running core is holding the runtime lock
+un_check_running:
     IfFileExists "$APPDATA\GoDownloader\downloader.db.runtime.lock" 0 un_lock_not_found
     ClearErrors
     FileOpen $0 "$APPDATA\GoDownloader\downloader.db.runtime.lock" "w"
@@ -139,7 +221,7 @@ Function un.onInit
     FileClose $0
     Return
 un_lock_held:
-    MessageBox MB_ICONSTOP|MB_OK "GoDownloader is currently running.$\r$\nPlease close GoDownloader and try again." /SD IDOK
+    MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "${MSG_RUNNING}" /SD IDCANCEL IDRETRY un_check_running
     Abort
 un_lock_not_found:
 FunctionEnd
@@ -149,6 +231,8 @@ Section "Uninstall"
 
     ; 1. Remove binaries
     Delete "$INSTDIR\GoDownloader.exe"
+    Delete "$INSTDIR\GoDownloader.exe.new" ; left behind by an interrupted installation
+    Delete "$INSTDIR\GoDownloader.exe.tmp" ; left behind by an interrupted rollback
     Delete "$INSTDIR\Uninstall.exe"
     RMDir "$INSTDIR"
 

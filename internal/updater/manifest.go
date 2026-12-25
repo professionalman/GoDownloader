@@ -2,7 +2,7 @@
 //
 // Each GitHub release of the application carries three files: the NSIS installer, update-manifest.json (version,
 // installer name, size and SHA-256) and update-manifest.json.sig (an Ed25519 signature of the manifest's exact
-// bytes). An update is offered only when the manifest is signed by the key built into the application and names a
+// bytes). An update is offered only when the manifest is signed by a key built into the application and names a
 // newer version. Installation runs through a helper process that waits for the application to exit, keeps a backup
 // of the installed program, runs the installer silently, and restores the backup if the installer fails or the new
 // version does not report a healthy start, so exactly one runnable version remains.
@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -29,6 +30,13 @@ const (
 	// MaxInstallerBytes bounds an installer download.
 	MaxInstallerBytes = 512 << 20
 	maxSmallAsset     = 64 << 10
+	maxReleaseList    = 8 << 20
+)
+
+// Channels of a release. Beta copies are offered both, stable copies only stable releases.
+const (
+	ChannelStable = "stable"
+	ChannelBeta   = "beta"
 )
 
 // Manifest describes one release.
@@ -36,6 +44,7 @@ type Manifest struct {
 	Schema    int       `json:"schema"`
 	App       string    `json:"app"`
 	Version   string    `json:"version"`
+	Channel   string    `json:"channel,omitempty"` // missing means beta
 	Published string    `json:"published,omitempty"`
 	Notes     string    `json:"notes,omitempty"`
 	Installer Installer `json:"installer"`
@@ -52,17 +61,17 @@ type Installer struct {
 // with a path separator.
 var installerName = regexp.MustCompile(`^GoDownloader-[0-9A-Za-z.\-]+\.exe$`)
 
-// ErrBadSignature means the manifest is not signed by the application's update key.
+// ErrBadSignature means the manifest is not signed by one of the application's update keys.
 var ErrBadSignature = errors.New("update manifest signature is not valid")
 
 // VerifyManifest checks the Ed25519 signature (base64 in sig) over the exact manifest bytes, then parses and
-// validates the manifest. Nothing in an unsigned or invalid manifest is trusted.
-func VerifyManifest(data, sig []byte, key ed25519.PublicKey) (*Manifest, error) {
-	if len(key) != ed25519.PublicKeySize {
+// validates the manifest. Any of keys may have signed it. Nothing in an unsigned or invalid manifest is trusted.
+func VerifyManifest(data, sig []byte, keys []ed25519.PublicKey) (*Manifest, error) {
+	if len(keys) == 0 {
 		return nil, errors.New("no update key configured")
 	}
 	raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(sig)))
-	if err != nil || len(raw) != ed25519.SignatureSize || !ed25519.Verify(key, data, raw) {
+	if err != nil || !slices.ContainsFunc(keys, func(key ed25519.PublicKey) bool { return ed25519.Verify(key, data, raw) }) {
 		return nil, ErrBadSignature
 	}
 	var m Manifest
@@ -82,6 +91,8 @@ func (m *Manifest) Validate() error {
 		return fmt.Errorf("update manifest: unsupported schema %d", m.Schema)
 	case m.App != AppName:
 		return fmt.Errorf("update manifest: for %q, not %s", m.App, AppName)
+	case m.Channel != "" && m.Channel != ChannelStable && m.Channel != ChannelBeta:
+		return fmt.Errorf("update manifest: unknown channel %q", m.Channel)
 	case !installerName.MatchString(m.Installer.Name):
 		return fmt.Errorf("update manifest: unexpected installer name %q", m.Installer.Name)
 	case m.Installer.Size <= 0 || m.Installer.Size > MaxInstallerBytes:

@@ -25,6 +25,10 @@ var Modified = ""
 // development build.
 var Configuration = ""
 
+// Channel is the release channel of the build ("stable" or "beta"), injected via -ldflags. Empty means a development
+// build.
+var Channel = ""
+
 var hexRevisionRegex = regexp.MustCompile(`^[0-9a-fA-F]{7,40}$`)
 
 // Info represents truthful build identity information.
@@ -36,6 +40,7 @@ type Info struct {
 	Platform string `json:"platform"`
 	// Configuration is the build configuration ("production" for packaged builds, "development" otherwise).
 	Configuration string `json:"configuration"`
+	Channel       string `json:"channel,omitempty"`
 	// CommitSource tells how Commit was obtained: "injected" (release build metadata), "vcs" (Go toolchain VCS
 	// stamping), or "none".
 	CommitSource string `json:"commitSource"`
@@ -117,6 +122,7 @@ func Current() Info {
 		Dirty:         dirty,
 		Platform:      runtime.GOOS + "/" + runtime.GOARCH,
 		Configuration: config,
+		Channel:       strings.TrimSpace(Channel),
 		CommitSource:  source,
 	}
 }

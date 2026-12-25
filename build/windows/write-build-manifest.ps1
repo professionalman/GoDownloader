@@ -15,6 +15,7 @@
       check runs before the executable is ever started;
     - the desktop executable does not contain the --print-build-info flag (a stale or foreign binary is never
       executed: an old build that does not know the flag would start the full application instead);
+    - the desktop executable contains the user profile folder of this PC, and with it the Windows account name;
     - the provenance probe does not finish within the timeout;
     - the embedded commit differs from the repository HEAD (stale or foreign build);
     - the executable claims a clean build but the working tree is modified (mislabelled build);
@@ -48,17 +49,14 @@ function Get-CommandOutput([string]$exe, [string[]]$arguments) {
     }
 }
 
-function Test-ContainsAscii([string]$path, [string]$marker) {
-    $bytes = [System.IO.File]::ReadAllBytes($path)
-    $needle = [System.Text.Encoding]::ASCII.GetBytes($marker)
-    $last = $bytes.Length - $needle.Length
-    for ($i = 0; $i -le $last; $i++) {
-        if ($bytes[$i] -ne $needle[0]) { continue }
-        $match = $true
-        for ($j = 1; $j -lt $needle.Length; $j++) {
-            if ($bytes[$i + $j] -ne $needle[$j]) { $match = $false; break }
-        }
-        if ($match) { return $true }
+# Reports whether the file contains one of the texts (as UTF-8, in any case of the letters A to Z). Latin-1 maps every
+# byte to one character, so the fast string search of .NET can be used on a binary file.
+function Test-ContainsText([string]$path, [string[]]$texts) {
+    $latin1 = [System.Text.Encoding]::GetEncoding(28591)
+    $content = $latin1.GetString([System.IO.File]::ReadAllBytes($path))
+    foreach ($text in $texts) {
+        $needle = $latin1.GetString([System.Text.Encoding]::UTF8.GetBytes($text))
+        if ($content.IndexOf($needle, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
     }
     return $false
 }
@@ -135,8 +133,13 @@ if ($subsystem -ne 2) {
     $kind = if ($subsystem -eq 3) { 'console, WINDOWS_CUI' } else { 'not WINDOWS_GUI' }
     throw "$($appExe.Name) is not a Windows GUI executable (PE subsystem $subsystem, $kind; expected 2, WINDOWS_GUI); refusing."
 }
-if (-not (Test-ContainsAscii $appExe.FullName '--print-build-info')) {
+if (-not (Test-ContainsText $appExe.FullName @('--print-build-info'))) {
     throw "$($appExe.Name) does not support --print-build-info (stale or foreign build); refusing to execute it."
+}
+# The message must not repeat the folder. Go writes paths with forward slashes, C compilers with either kind.
+$userProfile = ([string]$env:USERPROFILE).TrimEnd('\')
+if ($userProfile -and (Test-ContainsText $appExe.FullName @($userProfile, $userProfile.Replace('\', '/')))) {
+    throw "$($appExe.Name) contains the user profile folder of this PC; refusing. Build it with 'wails3 task windows:package', which uses -trimpath, and make sure that mingw64\bin is the first C compiler on PATH."
 }
 $embedded = Get-EmbeddedBuildInfo $appExe.FullName $ProbeTimeoutSeconds
 if ($null -eq $embedded -or -not $embedded.commit -or $embedded.commitSource -ne 'injected') {
