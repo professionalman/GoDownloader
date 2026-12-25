@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"downloader/internal/storage"
 )
 
 // States of the update service.
@@ -69,6 +71,7 @@ type Service struct {
 	SelfExe     func() (string, error)
 
 	checkRetry, planMaxAge time.Duration
+	freeOnDrive            func(path string) (drive string, free int64, err error)
 }
 
 // Options configure NewService.
@@ -93,6 +96,8 @@ func NewService(o Options) *Service {
 		planMaxAge: planMaxAge,
 		client:     o.Client,
 		SelfExe:    os.Executable,
+
+		freeOnDrive: storage.FreeOnDrive,
 		StartHelper: func(helperExe, planPath string) error {
 			cmd := exec.Command(helperExe, HelperFlag, planPath)
 			if err := cmd.Start(); err != nil {
@@ -215,10 +220,16 @@ func (s *Service) Download(ctx context.Context) Status {
 	s.status.State, s.status.Error, s.status.Downloaded = StateDownloading, "", 0
 	s.mu.Unlock()
 
-	dir := filepath.Join(s.stateDir, av.Manifest.Version)
-	path, err := s.client.Download(ctx, av, dir, func(done, total int64) {
-		s.set(func(st *Status) { st.Downloaded, st.Total = done, total })
-	})
+	_, target, err := s.programs()
+	if err == nil {
+		err = s.checkSpace(av, target)
+	}
+	var path string
+	if err == nil {
+		path, err = s.client.Download(ctx, av, filepath.Join(s.stateDir, av.Manifest.Version), func(done, total int64) {
+			s.set(func(st *Status) { st.Downloaded, st.Total = done, total })
+		})
+	}
 	s.set(func(st *Status) {
 		if err != nil {
 			log.Printf("update download: %v", err)
@@ -231,6 +242,16 @@ func (s *Service) Download(ctx context.Context) Status {
 	return s.Status()
 }
 
+// programs returns the running program and the installed one that an update replaces.
+func (s *Service) programs() (self, target string, err error) {
+	self, err = s.SelfExe()
+	target = s.targetExe
+	if target == "" {
+		target = self
+	}
+	return self, target, err
+}
+
 // Install hands the verified installer to the update helper and closes the application. The helper waits for the
 // application to exit, installs, and restarts GoDownloader (rolling back on failure). An error is a text for the user.
 func (s *Service) Install() error {
@@ -239,7 +260,7 @@ func (s *Service) Install() error {
 		s.mu.Unlock()
 		return errors.New("no verified update is ready to install")
 	}
-	installer, to := s.installer, s.available.Manifest.Version
+	installer, av := s.installer, s.available
 	s.status.State = StateInstalling
 	s.mu.Unlock()
 
@@ -249,13 +270,12 @@ func (s *Service) Install() error {
 		s.set(func(st *Status) { st.State, st.Error = StateReady, text })
 		return errors.New(text)
 	}
-	self, err := s.SelfExe()
+	self, target, err := s.programs()
 	if err != nil {
 		return fail(err)
 	}
-	target := s.targetExe
-	if target == "" {
-		target = self
+	if err := s.checkSpace(av, target); err != nil {
+		return fail(err)
 	}
 	// The helper runs from a copy: the installer replaces the installed GoDownloader.exe.
 	helperExe := filepath.Join(s.stateDir, "helper", "GoDownloader-update-helper.exe")
@@ -263,7 +283,7 @@ func (s *Service) Install() error {
 		return fail(err)
 	}
 	plan := Plan{
-		FromVersion: s.currentRaw, ToVersion: to, Installer: installer, TargetExe: target,
+		FromVersion: s.currentRaw, ToVersion: av.Manifest.Version, Installer: installer, TargetExe: target,
 		DBPath: s.dbPath, WaitPID: os.Getpid(), StateDir: s.stateDir, CreatedAt: time.Now(),
 	}
 	planPath := filepath.Join(s.stateDir, planFile)

@@ -402,7 +402,7 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "pending", Message: "aria2 is not reachable. GoDownloader tries again automatically."})
 		} else {
 			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "applied",
-				Message: "The global download limit applies now. Other changes apply to downloads that start from now on."})
+				Message: "The global download limit applies now. Other changes apply to downloads that start or resume from now on."})
 		}
 	}
 

@@ -57,9 +57,9 @@ offer it in **Settings → About**, and install it only when the user clicks.
        -key <key folder>\update-signing.key -notes "What changed, in a sentence or two" -out release-<version>
    ```
 
-   `release-<version>\` then holds the installer, `update-manifest.json` and `update-manifest.json.sig`. Nothing is signed unless the build manifest next to the installer says that it is a clean build of the current commit, with the right version and channel, and the checksum of the installer matches. A test build (see "Setup") is refused too. The signature must also verify with a key built into the app.
+   `release-<version>\` then holds the installer, `update-manifest.json`, `update-manifest.json.sig` and the component list (SBOM, `*.cdx.json`). Nothing is signed unless the build manifest next to the installer says that it is a clean build of the current commit, with the right version and channel, and the checksum of the installer matches. A test build (see "Setup") is refused too. The signature must also verify with a key built into the app.
 
-7. **Publish** a GitHub release of `professionalman/GoDownloader` and attach the three files. The tag must be exactly `v<version>`: installed copies skip a release whose tag is not higher than their own version. Draft releases are ignored by the app, so you can prepare one as a draft and publish it when ready.
+7. **Publish** a GitHub release of `professionalman/GoDownloader` and attach the four files. The tag must be exactly `v<version>`: installed copies skip a release whose tag is not higher than their own version. Draft releases are ignored by the app, so you can prepare one as a draft and publish it when ready.
 
 ## Channels
 
@@ -91,6 +91,10 @@ offer it in **Settings → About**, and install it only when the user clicks.
 
 Test builds can use their own key and release server, so that an update can be tried without publishing: see the variables in `internal/updater/key.go` and `internal/updater/client.go`. Never publish such a build: a copy of it cannot be updated by a real release. `--print-build-info` shows `"releaseUpdates": false` for it.
 
+## Stress test
+
+`go run ./tools/soak` downloads for a minute from a local server that breaks connections, refuses requests and changes files, while it pauses, resumes, cancels, retries and deletes at random. Run it for ten minutes (`-duration 10m`) before a release. It uses a folder and a key of its own and needs about 1 GB of free disk space.
+
 ## Checks on GitHub
 
 - **Windows Product Build** (`ci.yml`) builds the program and the installer of every change like step 4 and compares the generated bindings. It signs and uploads nothing.
@@ -99,7 +103,6 @@ Test builds can use their own key and release server, so that an update can be t
 ## Not covered yet
 
 - **Code signing (Authenticode).** Without it Windows SmartScreen may warn on first install. Updates are verified by the update key either way.
-- **Free disk space** is not checked before an update. A full drive ends in an error or in the previous version.
 
 ## Release history
 

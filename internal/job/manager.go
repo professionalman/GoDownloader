@@ -2437,6 +2437,14 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 	// authoritative state, which now carries the engine ID to cancel.
 	observed := j.Status
 
+	// Checked before the engine is told: a file that is being saved cannot be cancelled any more, and a copy to a slow
+	// drive takes too long to wait for it.
+	if stateLock, err := m.lockJobState(ctx, id, userActionWait); err != nil {
+		return nil, err
+	} else {
+		stateLock.Unlock()
+	}
+
 	// If job has an EngineID, cancel in engine first and enforce success
 	if j.EngineID != "" {
 		eng, ok := m.engines.Get(j.Engine)
@@ -2595,7 +2603,14 @@ func isPathInsideDir(targetPath, baseDir string) bool {
 
 // Delete removes a terminal download job from GoDownloader, optionally deleting owned user files from storage.
 func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) error {
+	// A download is stored as completed a moment before its work folder is gone. Whoever ended it holds the state lock
+	// until then, and a job that has ended under the lock is not touched by the engine side any more.
+	stateLock, err := m.lockJobState(ctx, id, userActionWait)
+	if err != nil {
+		return err
+	}
 	j, err := m.getJobOrError(ctx, id)
+	stateLock.Unlock()
 	if err != nil {
 		return err
 	}
@@ -2855,7 +2870,7 @@ func (m *Manager) Delete(ctx context.Context, id string, opts DeleteJobOptions) 
 		log.Printf("Delete: DB cascade deletion failed for job %s: %v", id, err)
 		return &AppError{
 			Code:    ErrInternalError,
-			Message: fmt.Sprintf("failed to delete job from database: %v", err),
+			Message: "The download could not be removed from the list. Delete it again.",
 		}
 	}
 
@@ -3046,10 +3061,14 @@ func (m *Manager) dropUnusedQueueEntry(ctx context.Context, id string, cause err
 	}
 }
 
+// resetForRetry prepares j for a new start. The part of a file that is already downloaded stays known: the engine continues
+// after it, and until then the user must be asked before Cancel deletes it.
 func resetForRetry(j *Job) {
 	j.Error = ""
-	j.Progress = 0
-	j.CompletedBytes = 0
+	if j.Type != TypeDownload {
+		j.Progress = 0
+		j.CompletedBytes = 0
+	}
 	j.SpeedBytesPerSecond = 0
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()
@@ -3242,12 +3261,40 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 	if j == nil || status == nil {
 		return
 	}
-	// j is a snapshot taken by the monitor; observed is the lifecycle state that snapshot saw. Every write below is
-	// conditional on the persisted state (see persistObservedState), and the whole observation is applied under the
-	// job's state lock so it cannot interleave with a cancellation's commit, active-set removal and announcement.
 	stateLock := m.jobStateLock(j.ID)
 	stateLock.Lock()
 	defer stateLock.Unlock()
+	m.applyEngineStatus(ctx, j, status, persistNow, nil)
+}
+
+// saveFinished applies a status that completes j and moves its file to its folder. Files for the same folder take turns.
+// While j waits for its turn, its state lock is free and it can still be cancelled. During the move the lock is held, as
+// for every other observation.
+func (m *Manager) saveFinished(ctx context.Context, stop <-chan struct{}, j *Job, status *EngineStatus) {
+	m.announceSaving(j, status.OutputPath)
+	unlockFolder := storage.LockFolder(j.DestinationDir)
+	defer unlockFolder()
+	stateLock := m.jobStateLock(j.ID)
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	select {
+	case <-stop:
+		return
+	default:
+	}
+	if current, err := m.repo.GetByID(ctx, j.ID); err != nil || current == nil || !engineObservable(current.Status) {
+		log.Printf("saveFinished: job %s has ended before its file was saved (%v)", j.ID, err)
+		return
+	}
+	m.applyEngineStatus(ctx, j, status, true, unlockFolder)
+}
+
+// applyEngineStatus is UpdateJobFromEngine for a caller that holds the job's state lock. unlockFolder is not nil when the
+// caller has reserved the job's folder with storage.LockFolder.
+func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineStatus, persistNow bool, unlockFolder func()) {
+	// j is a snapshot taken by the monitor; observed is the lifecycle state that snapshot saw. Every write below is
+	// conditional on the persisted state (see persistObservedState), and the whole observation is applied under the
+	// job's state lock so it cannot interleave with a cancellation's commit, active-set removal and announcement.
 	m.refreshFromActive(j)
 	observed := j.Status
 	persist := func() bool {
@@ -3372,7 +3419,7 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 				}
 				return
 			}
-			m.finalizeMediaArtifact(ctx, j, srcFile, fi.Size())
+			m.publishArtifact(ctx, j, srcFile, fi.Size(), unlockFolder)
 			return
 		}
 
@@ -3396,7 +3443,7 @@ func (m *Manager) UpdateJobFromEngine(ctx context.Context, j *Job, status *Engin
 				}
 				return
 			}
-			m.finalizeMediaArtifact(ctx, j, status.OutputPath, size)
+			m.publishArtifact(ctx, j, status.OutputPath, size, unlockFolder)
 			return
 		}
 
@@ -4228,9 +4275,9 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		return &DispatchHandledError{Err: fmt.Errorf("job %s cancelled during dispatch", j.ID)}
 	}
 
-	if qj.Action != QueueActionStart && j.Engine == string(EngineFamilyNativeHTTP) {
-		// The built-in engine runs in-process: resuming rebuilds its HTTP client, which needs the runtime policy
-		// (proxy password, sensitive header values, effective limits) like a fresh start.
+	if qj.Action != QueueActionStart && isDirectHTTPEngine(j.Engine) {
+		// A download continues with the current network settings. The runtime policy also carries what the stored one
+		// does not: the proxy password, sensitive header values and effective limits.
 		if err := m.prepareNetworkDispatch(ctx, j, eng); err != nil {
 			return err
 		}

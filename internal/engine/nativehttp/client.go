@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 
@@ -242,7 +241,7 @@ func proxyFunc(pp networkpolicy.ProxyPolicy, runtime *networkpolicy.RuntimePolic
 		if pp.Host == "" || pp.Port <= 0 {
 			return nil, errors.New("custom proxy needs a host and port")
 		}
-		u := &url.URL{Scheme: scheme, Host: net.JoinHostPort(pp.Host, strconv.Itoa(pp.Port))}
+		u := &url.URL{Scheme: scheme, Host: pp.Address()}
 		if pp.Username != "" {
 			password := ""
 			if runtime != nil {

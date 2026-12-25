@@ -40,6 +40,7 @@ type StorageService struct {
 	volumeOf             func(path string) string // names the drive of a path
 	keepsUnfinishedFiles func(dir string) bool
 	stagingMu            sync.Mutex // creating a work folder and removing the empty folder it is in
+	cleanupMu            sync.Mutex // removing a work folder: the marker goes first, so a second caller would find it missing
 }
 
 // NewStorageService creates a new StorageService.
@@ -234,20 +235,15 @@ func (s *StorageService) Preflight(ctx context.Context, destinationDir, workDir 
 	return nil
 }
 
-// ResolveFinalPath determines the final destination path for a file under policy without moving it.
+// ResolveFinalPath determines the final destination path for a file under policy without moving it. The name stays free
+// for the caller only while it holds LockFolder.
 func (s *StorageService) ResolveFinalPath(srcPath, destinationDir string, policy FilenameConflictPolicy) (string, error) {
-	finalizationMu.Lock()
-	defer finalizationMu.Unlock()
-
 	return ResolveFinalPath(srcPath, destinationDir, policy)
 }
 
 // FinalizeFileToPath moves srcPath to exactDestPath without re-resolving or selecting an alternate path.
 // If exactDestPath exists and allowOverwrite is false, it returns ErrFileConflict, preserving both source and destination.
 func (s *StorageService) FinalizeFileToPath(ctx context.Context, srcPath, exactDestPath string, allowOverwrite bool) error {
-	finalizationMu.Lock()
-	defer finalizationMu.Unlock()
-
 	if _, err := os.Stat(srcPath); err != nil {
 		return fmt.Errorf("%w: source file %s does not exist: %v", ErrStorageError, srcPath, err)
 	}
@@ -266,8 +262,7 @@ func (s *StorageService) FinalizeFileToPath(ctx context.Context, srcPath, exactD
 
 // FinalizeFile safely moves a completed file from srcPath to destinationDir according to policy.
 func (s *StorageService) FinalizeFile(ctx context.Context, srcPath, destinationDir string, policy FilenameConflictPolicy) (string, error) {
-	finalizationMu.Lock()
-	defer finalizationMu.Unlock()
+	defer LockFolder(destinationDir)()
 
 	if _, err := os.Stat(srcPath); err != nil {
 		return "", fmt.Errorf("%w: source file %s does not exist: %v", ErrStorageError, srcPath, err)
@@ -297,6 +292,8 @@ func (s *StorageService) CleanupWorkDir(ctx context.Context, jobID, workDir stri
 	if workDir == "" {
 		return nil
 	}
+	s.cleanupMu.Lock()
+	defer s.cleanupMu.Unlock()
 
 	fi, err := os.Stat(workDir)
 	if errors.Is(err, os.ErrNotExist) {

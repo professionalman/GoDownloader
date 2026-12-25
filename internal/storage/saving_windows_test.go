@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -207,5 +208,26 @@ func TestMarkOfTheWeb(t *testing.T) {
 	}
 	if err := MarkFromWeb(path+".missing", "https://example.com/"); err == nil || exists(path+".missing") {
 		t.Errorf("a missing file was created (%v)", err)
+	}
+}
+
+// Two spellings of a folder must not be two folders: both downloads would choose the same free name.
+func TestLockFolderKnowsEverySpelling(t *testing.T) {
+	dir := t.TempDir()
+	want := folderKey(filepath.Join(dir, "Videos", "New"))
+	for _, spelling := range []string{
+		filepath.Join(strings.ToUpper(dir), "videos", "NEW"),
+		dir + `\Videos\..\Videos\New\`,
+		strings.ReplaceAll(filepath.Join(dir, "Videos", "New"), `\`, "/"),
+	} {
+		if got := folderKey(spelling); got != want {
+			t.Errorf("%s: %q, want %q", spelling, got, want)
+		}
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "Videos", "New"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := folderKey(filepath.Join(dir, "Videos", "New")); got != want {
+		t.Errorf("after the folder was created: %q, want %q", got, want)
 	}
 }

@@ -466,6 +466,25 @@ func TestRetryKeepsTheLimit(t *testing.T) {
 	}
 }
 
+// The window asks before Cancel deletes a part that is already downloaded. It must also ask while a retried download
+// waits in the queue.
+func TestRetryRemembersTheKeptPart(t *testing.T) {
+	ctx := context.Background()
+	env, _ := newLiveEnv(t)
+	env.m.SetScheduler(NewScheduler(env.repo, env.queue, func(context.Context) int { return 1 }, env.m.DispatchQueuedJob))
+	j := env.running(t, "j")
+	j.Status, j.Error, j.TotalBytes, j.CompletedBytes, j.Progress = StatusFailed, "gone", 1000, 400, 40
+	if err := env.repo.Update(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.m.Retry(ctx, "j"); err != nil {
+		t.Fatal(err)
+	}
+	if got := env.stored(t, "j"); got.Status != StatusQueued || got.CompletedBytes != 400 || got.Progress != 40 || got.Error != "" {
+		t.Fatalf("%s, %d bytes, %v%%, %q", got.Status, got.CompletedBytes, got.Progress, got.Error)
+	}
+}
+
 // failingReads is a repository whose reads fail while fail is set.
 type failingReads struct {
 	*fakeJobRepository

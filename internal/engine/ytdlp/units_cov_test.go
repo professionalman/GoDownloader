@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"testing"
 
+	"downloader/internal/applog"
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
 )
@@ -270,6 +272,30 @@ func TestIsNativeAutoCaption_Heuristics(t *testing.T) {
 				t.Fatalf("isNativeAutoCaption(%q) = %v, want %v", tc.lang, got, tc.want)
 			}
 		})
+	}
+}
+
+// What yt-dlp gets must lead back to exactly the host, user name and password of the settings, and the log must hide it.
+func TestProxySignInIsEscaped(t *testing.T) {
+	redactor := applog.NewRedactor("")
+	for _, host := range []string{"proxy.local", "[2001:db8::7]", "2001:db8::1"} {
+		for _, secret := range []string{"p@ss:w/o?r#d %41+\\\"'<>&=", "geheim ü€"} {
+			raw := proxyURL(networkpolicy.ProxyPolicy{Protocol: networkpolicy.ProxyProtocolSOCKS5, Host: host, Port: 1080, Username: `DOM\` + secret}, secret)
+			u, err := url.Parse(raw)
+			if err != nil {
+				t.Fatalf("%s: %v", raw, err)
+			}
+			password, _ := u.User.Password()
+			if u.Hostname() != strings.Trim(host, "[]") || u.Port() != "1080" || u.User.Username() != `DOM\`+secret || password != secret {
+				t.Errorf("%s leads to host %s, port %s, user %s, password %s", raw, u.Hostname(), u.Port(), u.User.Username(), password)
+			}
+			if strings.Contains(raw, "+") {
+				t.Errorf("%s: yt-dlp reads the plus sign as a space", raw)
+			}
+			if got, want := redactor.Redact("proxy "+raw+" failed"), "proxy socks5://<redacted>@"+u.Host+" failed"; got != want {
+				t.Errorf("log %q, want %q", got, want)
+			}
+		}
 	}
 }
 

@@ -43,9 +43,14 @@ var licenseFile = regexp.MustCompile(`(?i)^(licen[cs]e|copying|notice|unlicense)
 
 // GoModules returns the third-party Go modules linked into the shipped binaries.
 func GoModules(repoRoot string) ([]Component, error) {
-	args := append([]string{"list", "-deps", "-json"}, MainPackages...)
-	cmd := exec.Command("go", args...)
+	return linkedModules(repoRoot, nil, MainPackages...)
+}
+
+// linkedModules returns the third-party modules that a build with the arguments and additional environment links.
+func linkedModules(repoRoot string, env []string, buildArgs ...string) ([]Component, error) {
+	cmd := exec.Command("go", append([]string{"list", "-deps", "-json"}, buildArgs...)...)
 	cmd.Dir = repoRoot
+	cmd.Env = append(os.Environ(), env...)
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, fmt.Errorf("go list: %w", err)

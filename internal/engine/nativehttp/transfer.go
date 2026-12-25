@@ -76,7 +76,7 @@ func newTransfer(j *job.Job, dir string) *transfer {
 	if runtime == nil {
 		runtime = &networkpolicy.RuntimePolicy{Policy: j.NetworkPolicy}
 	}
-	return &transfer{
+	t := &transfer{
 		jobID:   j.ID,
 		source:  j.Source,
 		dir:     dir,
@@ -84,7 +84,12 @@ func newTransfer(j *job.Job, dir string) *transfer {
 		limit:   newLimiter(runtime.Policy.DownloadLimitBytesPerSecond),
 		state:   job.StatusQueued,
 		total:   unknownLength,
+		done:    j.CompletedBytes, // what is known until the first attempt has looked at the file
 	}
+	if j.TotalBytes > 0 {
+		t.total = j.TotalBytes
+	}
+	return t
 }
 
 func (t *transfer) running() bool {

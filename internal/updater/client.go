@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"downloader/internal/buildinfo"
+	"downloader/internal/storage"
 	"downloader/internal/sysproxy"
 )
 
@@ -358,6 +359,9 @@ func unreachable(err error) error {
 func userText(what string, err error, next string) string {
 	var request *requestError
 	if !errors.As(err, &request) {
+		if space := storage.UserText(err); space != "" {
+			return what + ". " + space + " Free some space and try again."
+		}
 		if isDiskFull(err) {
 			next = "Free some space and try again."
 		}

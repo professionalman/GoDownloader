@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -319,5 +320,32 @@ func TestVolumeOf(t *testing.T) {
 	s := NewStorageService(nil, settings.NewSettingsService(covSettingsRepo{}, dir, dir), nil, dir, dir)
 	if s.NeedsCopy(filepath.Join(dir, "a"), filepath.Join(dir, "b")) {
 		t.Fatal("two folders of one drive")
+	}
+}
+
+// Cancel and Delete can remove the same work folder at the same time. The marker goes first, so the second one used to find
+// a folder without a marker and refused.
+func TestCleanupWorkDirTwiceAtOnce(t *testing.T) {
+	ctx, dir := context.Background(), t.TempDir()
+	s := NewStorageService(nil, nil, nil, filepath.Join(dir, "downloads"), dir)
+	for round := range 20 {
+		workDir := filepath.Join(dir, "tmp", "job")
+		if err := s.PrepareWorkDir(ctx, "job", workDir); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 20 {
+			if err := os.WriteFile(filepath.Join(workDir, fmt.Sprint(i)), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		results := make(chan error, 3)
+		for range cap(results) {
+			go func() { results <- s.CleanupWorkDir(ctx, "job", workDir) }()
+		}
+		for range cap(results) {
+			if err := <-results; err != nil {
+				t.Fatalf("round %d: %v", round, err)
+			}
+		}
 	}
 }

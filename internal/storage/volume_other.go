@@ -5,6 +5,7 @@ package storage
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"syscall"
 )
 
@@ -19,6 +20,8 @@ func volumeOf(path string) string {
 	}
 	return ""
 }
+
+func finalPath(path string) (string, error) { return filepath.EvalSymlinks(path) }
 
 // keepsUnfinishedFiles is used by the desktop version for Windows only.
 func keepsUnfinishedFiles(string) bool { return false }
