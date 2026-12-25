@@ -51,6 +51,13 @@ export interface JobNetworkPolicy {
     "retryPolicy": RetryPolicy;
     "timeoutPolicy": TimeoutPolicy;
     "directConnections"?: DirectConnectionPolicy | null;
+
+    /**
+     * Inherited names the parts the user did not choose for this job. Each start takes them from the current Settings;
+     * the values above are those at the time the job was added. It is empty when the user chose every part, and nil only
+     * for a job added before 0.9.3; omitzero keeps the two apart in the stored JSON.
+     */
+    "inherited"?: string[] | null;
 }
 
 export interface NetworkSettings {

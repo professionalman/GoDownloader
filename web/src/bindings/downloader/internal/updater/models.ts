@@ -24,6 +24,10 @@ export interface Status {
     "currentVersion": string;
     "availableVersion"?: string;
     "notes"?: string;
+
+    /**
+     * in the states available and ready: the last attempt failed
+     */
     "error"?: string;
     "downloaded"?: number;
     "total"?: number;

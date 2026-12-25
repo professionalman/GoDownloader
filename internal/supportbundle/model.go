@@ -327,6 +327,8 @@ type SafeRecoveryDTO struct {
 	ReconciledFinalizations       int            `json:"reconciledFinalizations"`
 	ReattachedTransfers           int            `json:"reattachedTransfers"`
 	RestartedMetadataAcquisitions int            `json:"restartedMetadataAcquisitions"`
+	RequeuedMediaJobs             int            `json:"requeuedMediaJobs"`
+	RestartedMediaAnalyses        int            `json:"restartedMediaAnalyses"`
 	InterruptedMediaJobs          int            `json:"interruptedMediaJobs"`
 	IssueCountsByKind             map[string]int `json:"issueCountsByKind"`
 }

@@ -235,8 +235,8 @@ export function InstallManagedComponent(name: string): $CancellablePromise<toolm
 }
 
 /**
- * InstallUpdate closes GoDownloader and installs the downloaded update; GoDownloader restarts by itself. Running
- * downloads are checkpointed by the normal shutdown and continue after the restart.
+ * InstallUpdate closes GoDownloader and installs the downloaded update; GoDownloader restarts by itself. The normal
+ * shutdown saves the running downloads: files continue afterwards, videos start again.
  */
 export function InstallUpdate(): $CancellablePromise<void> {
     return $Call.ByID(894177249);
@@ -257,6 +257,14 @@ export function PauseJob(id: string): $CancellablePromise<job$0.Job | null> {
     return $Call.ByID(2560643508, id);
 }
 
+/**
+ * PickFolder shows the Windows folder dialog, starting in current when that folder exists. An empty result means that
+ * the user cancelled.
+ */
+export function PickFolder(current: string): $CancellablePromise<string> {
+    return $Call.ByID(271684348, current);
+}
+
 export function Quit(): $CancellablePromise<void> {
     return $Call.ByID(1821349302);
 }
@@ -269,7 +277,8 @@ export function RecordDiagnosticDelivery(token: string): $CancellablePromise<voi
 }
 
 /**
- * RecordStateSyncCompleted records completion of frontend StateSync initialization or catch-up.
+ * RecordStateSyncCompleted records completion of frontend StateSync initialization or catch-up. The page calls it at
+ * every start once it is shown, so it also tells a waiting update helper that this version works.
  */
 export function RecordStateSyncCompleted(cursor: number): $CancellablePromise<void> {
     return $Call.ByID(1972263043, cursor);
@@ -329,6 +338,14 @@ export function SetCloseToTray(enabled: boolean): $CancellablePromise<$models.De
 
 export function SetJobPriority(id: string, priority: string): $CancellablePromise<job$0.Job | null> {
     return $Call.ByID(492972990, id, priority);
+}
+
+/**
+ * ShowJobFile opens the folder of a download in Explorer with the finished file selected. A torrent, or a download
+ * without a finished file, opens its folder.
+ */
+export function ShowJobFile(id: string): $CancellablePromise<void> {
+    return $Call.ByID(2422974625, id);
 }
 
 export function ShowNativeDialog(title: string, message: string): $CancellablePromise<void> {

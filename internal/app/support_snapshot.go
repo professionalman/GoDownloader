@@ -201,6 +201,8 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 			ReconciledFinalizations:       recSummary.ReconciledFinalizations,
 			ReattachedTransfers:           recSummary.ReattachedTransfers,
 			RestartedMetadataAcquisitions: recSummary.RestartedMetadataAcquisitions,
+			RequeuedMediaJobs:             recSummary.RequeuedMediaJobs,
+			RestartedMediaAnalyses:        recSummary.RestartedMediaAnalyses,
 			InterruptedMediaJobs:          recSummary.InterruptedMediaJobs,
 			IssueCountsByKind:             issueCounts,
 		}

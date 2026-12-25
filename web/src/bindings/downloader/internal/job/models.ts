@@ -251,7 +251,17 @@ export enum RecoveryIssueKind {
 export interface RecoverySummary {
     "reconciledFinalizations": number;
     "reattachedTransfers": number;
+
+    /**
+     * torrents
+     */
     "restartedMetadataAcquisitions": number;
+    "restartedMediaAnalyses": number;
+
+    /**
+     * videos that start again by themselves
+     */
+    "requeuedMediaJobs": number;
     "interruptedMediaJobs": number;
     "issues"?: RecoveryIssue[] | null;
 }
