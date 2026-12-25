@@ -12,8 +12,9 @@
 //	go run ./tools/release setversion -version 0.9.2
 //	    Writes the version, and the channel that build/config.yml names, into every build file that repeats them.
 //	go run ./tools/release package -installer <built installer> -key <path>/update-signing.key [-manifest <build manifest>] [-notes "..."] -out <folder>
-//	    Checks that the installer is the clean build of the current commit, and puts it, its signed update-manifest.json
-//	    and update-manifest.json.sig into <folder>, ready to attach to the GitHub release. See docs/RELEASING.md.
+//	    Checks that the installer is the clean build of the current commit, and puts it, its signed update-manifest.json,
+//	    update-manifest.json.sig and the component list (SBOM) into <folder>, ready to attach to the GitHub release. See
+//	    docs/RELEASING.md.
 package main
 
 import (
@@ -34,6 +35,7 @@ import (
 	"strings"
 	"time"
 
+	"downloader/internal/notices"
 	"downloader/internal/releasever"
 	"downloader/internal/updater"
 )
@@ -242,7 +244,15 @@ func pkg(args []string) error {
 	if entries, err := os.ReadDir(*out); err == nil && len(entries) > 0 {
 		return fmt.Errorf("%s is not empty", *out)
 	}
+	sbom, err := notices.SBOM(".", release.Version)
+	if err != nil {
+		return fmt.Errorf("component list: %w", err)
+	}
 	if err := os.MkdirAll(*out, 0o755); err != nil {
+		return err
+	}
+	sbomPath := filepath.Join(*out, release.SBOMName())
+	if err := os.WriteFile(sbomPath, sbom, 0o644); err != nil {
 		return err
 	}
 	dst := filepath.Join(*out, filepath.Base(*installer))
@@ -259,7 +269,7 @@ func pkg(args []string) error {
 	if err := verify([]string{"-in", manifestPath}); err != nil {
 		return fmt.Errorf("the signed manifest does not verify with a key built into the application: %w", err)
 	}
-	fmt.Printf("\nAttach these files to the GitHub release with the tag v%s:\n  %s\n  %s\n  %s\n", release.Version, dst, manifestPath, manifestPath+".sig")
+	fmt.Printf("\nAttach these files to the GitHub release with the tag v%s:\n  %s\n  %s\n  %s\n  %s\n", release.Version, dst, manifestPath, manifestPath+".sig", sbomPath)
 	return nil
 }
 

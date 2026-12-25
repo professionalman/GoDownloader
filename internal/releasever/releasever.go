@@ -36,6 +36,11 @@ func (r Release) BuildManifestName() string {
 	return fmt.Sprintf("GoDownloader-%s-windows-amd64-build-manifest.json", r.label())
 }
 
+// SBOMName is the file name of the component list of the release.
+func (r Release) SBOMName() string {
+	return fmt.Sprintf("GoDownloader-%s-windows-amd64-sbom.cdx.json", r.label())
+}
+
 var plainVersion = regexp.MustCompile(`^(\d+)\.(\d+)\.(\d+)$`)
 
 // Numeric is the four-part Windows version ("0.9.2" -> "0.9.2.0").

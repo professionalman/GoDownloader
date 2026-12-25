@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -97,6 +98,59 @@ func TestPackageNeedsABuildManifest(t *testing.T) {
 	}
 	if _, err := os.Stat(out); !os.IsNotExist(err) {
 		t.Fatal("the output folder was created")
+	}
+}
+
+// A release gets its component list. The key of this test is not built into the program, so the command ends with an error
+// after everything is written.
+func TestPackageWritesTheComponentList(t *testing.T) {
+	t.Chdir("../..")
+	if _, err := os.Stat("web/node_modules"); err != nil {
+		t.Skip("web/node_modules not installed")
+	}
+	release, err := releasever.Current(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	commit, err := exec.Command("git", "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Skip("not a git checkout")
+	}
+	dir := t.TempDir()
+	if err := genkey([]string{"-out", dir}); err != nil {
+		t.Fatal(err)
+	}
+	installer := filepath.Join(dir, release.InstallerName())
+	if err := os.WriteFile(installer, []byte("installer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sha, err := fileSHA256(installer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := buildManifest(sha)
+	m["version"] = release.Version
+	m["source"] = map[string]any{"repositoryHead": strings.TrimSpace(string(commit)),
+		"embeddedBuildInfo": map[string]any{"version": release.Version, "channel": release.Channel, "releaseUpdates": true}}
+	m["artifacts"] = []any{map[string]any{"fileName": release.InstallerName(), "sha256": sha}}
+	data, _ := json.Marshal(m)
+	if err := os.WriteFile(filepath.Join(dir, release.BuildManifestName()), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(dir, "out")
+	err = pkg([]string{"-installer", installer, "-key", filepath.Join(dir, "update-signing.key"), "-out", out})
+	if err == nil || !strings.Contains(err.Error(), "does not verify with a key built into") {
+		t.Fatalf("error %v", err)
+	}
+	var list struct {
+		BOMFormat string `json:"bomFormat"`
+		Metadata  struct {
+			Component struct{ Version string }
+		}
+	}
+	data, err = os.ReadFile(filepath.Join(out, release.SBOMName()))
+	if err != nil || json.Unmarshal(data, &list) != nil || list.BOMFormat != "CycloneDX" || list.Metadata.Component.Version != release.Version {
+		t.Fatalf("component list %+v, %v", list, err)
 	}
 }
 
