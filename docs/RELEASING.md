@@ -95,6 +95,10 @@ Test builds can use their own key and release server, so that an update can be t
 
 `go run ./tools/soak` downloads for a minute from a local server that breaks connections, refuses requests and changes files, while it pauses, resumes, cancels, retries and deletes at random. Run it for ten minutes (`-duration 10m`) before a release. It uses a folder and a key of its own and needs about 1 GB of free disk space.
 
+## Speed and memory
+
+`go run ./tools/perf -compare <file>` measures the start with a long list, downloads from a local server, memory and processor time in about a minute, and says which values are clearly worse than the saved ones. `-out <file>` saves new values. Values of different PCs cannot be compared, so keep a file for each PC, close other programs first, and measure the last release and the new version one after the other. It needs about 1 GB of free disk space.
+
 ## Checks on GitHub
 
 - **Windows Product Build** (`ci.yml`) builds the program and the installer of every change like step 4 and compares the generated bindings. It signs and uploads nothing.
