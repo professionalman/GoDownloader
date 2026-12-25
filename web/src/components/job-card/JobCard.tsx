@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { Job, QueuedJob } from '../../types';
+import type { SettingsSection } from '../../settingsSections';
 import { useJobCapabilities } from '../../hooks/useJobCapabilities';
 import { cx } from '../../downloadUi';
 import { JobCardHeader, JobCardMeta } from './JobCardHeader';
@@ -26,6 +27,10 @@ export interface JobCardProps {
   onSelectTorrentFiles?: (id: string) => void;
   onStopSeeding?: (id: string) => void;
   onJobUpdated?: (job: Job) => void;
+  /** Desktop only: opens the folder with the finished file selected. */
+  onShowFile?: (id: string) => void;
+  onOpenSettings?: (section: SettingsSection) => void;
+  categoryName?: string;
 }
 
 export function JobCard({

@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import { Layers, SlidersHorizontal, Settings2 } from 'lucide-react';
 import type {
+  AddDownloadsResult,
+  AppSettings,
   JobPriority,
   FilenameConflictPolicy,
   JobNetworkPolicyOverride,
   SeedingPolicy,
 } from '../../types';
+import type { SettingsSection } from '../../settingsSections';
 import { useDownloadComposer } from './useDownloadComposer';
 import { SourceComposer } from './SourceComposer';
 import { BasicDownloadOptions } from './BasicDownloadOptions';
@@ -22,7 +25,7 @@ export interface DownloadFormProps {
     networkPolicy?: JobNetworkPolicyOverride,
     seedingPolicy?: SeedingPolicy,
     trackers?: string[],
-  ) => Promise<void>;
+  ) => Promise<AddDownloadsResult | void>;
   onUploadTorrent?: (
     file: File,
     priority: JobPriority,
@@ -33,6 +36,12 @@ export interface DownloadFormProps {
     trackers?: string[],
   ) => Promise<void>;
   disabled?: boolean;
+  settings?: AppSettings | null;
+  /** Changes when categories were added, changed or removed in the settings. */
+  categoriesVersion?: number;
+  onOpenSettings?: (section: SettingsSection) => void;
+  /** Desktop only. Resolves to null when the user cancels. */
+  onPickFolder?: (current: string) => Promise<string | null>;
 }
 
 export function DownloadForm({ onSubmit, onUploadTorrent, disabled }: DownloadFormProps) {

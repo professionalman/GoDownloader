@@ -469,10 +469,20 @@ export interface RecoveryIssue {
   kind: RecoveryIssueKind;
 }
 
+/** What happened to the links that were added together. The index is the position in the list that was sent. */
+export interface AddDownloadsResult {
+  failures: { index: number; source: string; message: string }[];
+}
+
 export interface RecoverySummary {
   reconciledFinalizations: number;
   reattachedTransfers: number;
+  /** Torrents whose file list is loaded again. */
   restartedMetadataAcquisitions: number;
+  /** Videos whose details are loaded again. */
+  restartedMediaAnalyses?: number;
+  /** Videos that were interrupted and start again by themselves. */
+  requeuedMediaJobs?: number;
   interruptedMediaJobs: number;
   issues?: RecoveryIssue[];
 }

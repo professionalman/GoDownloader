@@ -38,6 +38,7 @@ import { PowerSettingsPanel } from './PowerSettingsPanel';
 import { MediaAuthPanel } from './MediaAuthPanel';
 import { YtdlpToolPanel } from './YtdlpToolPanel';
 import { MediaDependenciesPanel } from './MediaDependenciesPanel';
+import type { SettingsSection } from '../settingsSections';
 
 interface SettingsPanelProps {
   settings: AppSettings | null;
@@ -45,7 +46,6 @@ interface SettingsPanelProps {
   onClose: () => void;
 }
 
-type SettingsSection = 'general' | 'storage' | 'categories' | 'media-auth' | 'network' | 'direct' | 'torrents' | 'trackers' | 'dependencies' | 'diagnostics' | 'about';
 
 const baseSections: Array<{ id: SettingsSection; label: string; icon: typeof Settings2 }> = [
   { id: 'general', label: 'General', icon: Settings2 },
