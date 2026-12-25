@@ -84,7 +84,7 @@ describe('DownloadForm Refactored Suite', () => {
     fireEvent.click(startBtn);
 
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(input).toHaveValue('');
+    await waitFor(() => expect(input).toHaveValue(''));
   });
 
   it('11. Failed single URL creation preserves source', async () => {

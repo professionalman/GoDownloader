@@ -238,9 +238,11 @@ func TestTorrentSync_StartTransitionRace_AvoidsPausedSplitBrain(t *testing.T) {
 		t.Fatalf("expected job to reach StatusDownloading without Resume, got status=%v (error=%s)", current.Status, current.Error)
 	}
 
-	// Active jobs must contain this job
-	active := mgr.GetActiveJobs()
-	if _, ok := active[j.ID]; !ok {
+	// Active jobs must contain this job; it is added right after the state is stored
+	for time.Now().Before(deadline) && mgr.GetActiveJobs()[j.ID] == nil {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if mgr.GetActiveJobs()[j.ID] == nil {
 		t.Fatalf("job %s must be present in activeJobs", j.ID)
 	}
 
