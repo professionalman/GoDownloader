@@ -9,10 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"downloader/internal/sysproxy"
 )
 
 // ---------------------------------------------------------------- store
@@ -321,6 +324,13 @@ func TestReleaseClient_RedirectStripsCredentialHeaders(t *testing.T) {
 		if req.Header.Get(h) != "" {
 			t.Fatalf("%s forwarded to release CDN", h)
 		}
+	}
+}
+
+func TestReleaseClient_UsesTheWindowsProxy(t *testing.T) {
+	proxy := newReleaseClient(nil).client.Transport.(*http.Transport).Proxy
+	if reflect.ValueOf(proxy).Pointer() != reflect.ValueOf(sysproxy.Proxy).Pointer() {
+		t.Fatal("tool downloads do not use the proxy that Windows is configured with")
 	}
 }
 
