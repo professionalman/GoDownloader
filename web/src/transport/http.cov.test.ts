@@ -556,3 +556,12 @@ describe('connectSSE and HttpEventSubscription', () => {
     expect(es.closed).toBe(true);
   });
 });
+
+describe('opening the folder from the browser', () => {
+  it('says when the folder could not be opened', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'The folder does not exist.' } }), { status: 500 }),
+    );
+    await expect(new HttpBackendClient().jobs.openFolder()).rejects.toThrow('The folder does not exist.');
+  });
+});

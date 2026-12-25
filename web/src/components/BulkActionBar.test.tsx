@@ -142,4 +142,25 @@ describe('BulkActionBar', () => {
     fireEvent.click(screen.getByRole('button', { name: /Clear/i }));
     expect(onClear).toHaveBeenCalledTimes(1);
   });
+
+  it('pauses waiting downloads too, but no video that is being downloaded', () => {
+    const onAction = vi.fn();
+    const jobs = [
+      { ...sampleJobs[0], id: 'waiting', status: 'queued' as const },
+      { ...sampleJobs[0], id: 'waiting-video', status: 'queued' as const, type: 'media' },
+      { ...sampleJobs[0], id: 'running-video', type: 'media' },
+    ];
+    render(<BulkActionBar jobs={jobs} selectedIds={new Set(jobs.map((job) => job.id))} onAction={onAction} onClear={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    expect(onAction).toHaveBeenCalledWith('pause', ['waiting', 'waiting-video']);
+  });
+
+  it('removes only downloads that ended, and says that "Clear selection" clears the selection', () => {
+    const onAction = vi.fn();
+    const jobs = (['completed', 'failed', 'cancelled', 'seeding', 'paused'] as const).map((status) => ({ ...sampleJobs[0], id: status, status }));
+    render(<BulkActionBar jobs={jobs} selectedIds={new Set(jobs.map((job) => job.id))} onAction={onAction} onClear={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from list' }));
+    expect(onAction).toHaveBeenCalledWith('delete', ['completed', 'failed', 'cancelled']);
+    expect(screen.getByRole('button', { name: 'Clear selection' })).toBeInTheDocument();
+  });
 });

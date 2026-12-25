@@ -268,3 +268,19 @@ describe('AppShell', () => {
     expect(screen.queryByTestId('settings-panel')).not.toBeInTheDocument();
   });
 });
+
+describe('AppShell error bar', () => {
+  const shell = { downloadCount: 0, queueCount: 0, connectionState: 'connected' as const, onViewModeChange: vi.fn(), onOpenSettings: vi.fn(), children: null };
+
+  it.each(['downloads', 'queue'] as const)('shows every line of a problem above the view %s until it is closed', (viewMode) => {
+    const onDismissError = vi.fn();
+    const { rerender } = render(<AppShell {...shell} viewMode={viewMode} error={'First line.\nSecond line.'} onDismissError={onDismissError} />);
+    const bar = screen.getByRole('alert');
+    expect(bar).toHaveTextContent('First line. Second line.');
+    expect(within(bar).getByText(/First line/)).toHaveClass('whitespace-pre-line');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Dismiss error' }));
+    expect(onDismissError).toHaveBeenCalledTimes(1);
+    rerender(<AppShell {...shell} viewMode={viewMode} error="" onDismissError={onDismissError} />);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

@@ -689,3 +689,218 @@ describe('App queue view and settings', () => {
     expect(sub.close).toHaveBeenCalled();
   });
 });
+
+function withData(id: string, status: string, completedBytes: number, type = 'direct'): Job {
+  return { ...job(id, status), type, completedBytes } as Job;
+}
+
+function results(ids: string[], failing: string[] = []) {
+  return {
+    results: ids.map((id) =>
+      failing.includes(id)
+        ? { jobId: id, success: false, error: { code: 'BUSY', message: 'The file is in use.' } }
+        : { jobId: id, success: true },
+    ),
+  } as never;
+}
+
+describe('App: many links at once', () => {
+  const links = Array.from({ length: 250 }, (_, i) => `https://e/${i}`);
+
+  it('sends groups of 100, goes on after a failed group and returns the place of every failed link', async () => {
+    m.createBatchJobs
+      .mockResolvedValueOnce({ items: [{ index: 3, error: { code: 'X', message: 'Not a link.' } }, { index: 4, job: job('n4') }] } as never)
+      .mockRejectedValueOnce(new Error('No answer.'))
+      .mockResolvedValueOnce({ items: [{ index: 49, error: { code: 'X', message: 'Not a link.' } }] } as never);
+    await renderApp();
+    let result!: { failures: { index: number; source: string; message: string }[] };
+    await act(async () => {
+      result = await props.DownloadForm.onSubmit(links, 'normal');
+    });
+    expect(m.createBatchJobs.mock.calls.map(([inputs]) => inputs.length)).toEqual([100, 100, 50]);
+    expect(result.failures).toHaveLength(102);
+    expect(result.failures[0]).toEqual({ index: 3, source: links[3], message: 'Not a link.' });
+    expect(result.failures[1]).toEqual({ index: 100, source: links[100], message: 'No answer.' });
+    expect(result.failures[101]).toEqual({ index: 249, source: links[249], message: 'Not a link.' });
+    expect(result.failures.every((failure) => failure.source === links[failure.index])).toBe(true);
+    expect(screen.getByTestId('job-n4')).toBeInTheDocument();
+  });
+
+  it('fails as a whole only when nothing could be sent', async () => {
+    m.createBatchJobs.mockRejectedValue(new Error('No answer.'));
+    await renderApp();
+    let caught: unknown;
+    await act(async () => {
+      await props.DownloadForm.onSubmit(links, 'normal').catch((err: unknown) => { caught = err; });
+    });
+    expect(m.createBatchJobs).toHaveBeenCalledTimes(3);
+    expect((caught as Error).message).toBe('No answer.');
+  });
+});
+
+describe('App: clearing finished downloads', () => {
+  const finished = Array.from({ length: 250 }, (_, i) => job(`f${i}`, i % 5 === 0 ? 'cancelled' : 'completed'));
+
+  beforeEach(() => {
+    m.getSyncSnapshot.mockResolvedValue(snapshot([job('run', 'downloading'), job('bad', 'failed'), ...finished], 5));
+  });
+
+  it('asks first, removes in groups of 100 and lists what could not be removed', async () => {
+    const stuck = ['f7', ...finished.slice(200, 211).map((entry) => entry.id)];
+    m.bulkAction.mockImplementation(async (_action, ids) => results(ids, stuck));
+    await renderApp();
+    act(() => props.DownloadsPanel.onClearFinished());
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove 250 finished and cancelled downloads from the list?' });
+    expect(dialog).toHaveTextContent('The downloaded files stay on your disk.');
+    expect(m.bulkAction).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove from list' }));
+    });
+    expect(m.bulkAction.mock.calls.map(([action, ids]) => [action, ids.length])).toEqual([['delete', 100], ['delete', 100], ['delete', 50]]);
+    expect(m.bulkAction.mock.calls.flatMap(([, ids]) => ids)).toEqual(finished.map((entry) => entry.id));
+    // The running and the failed download stay, and so do those that could not be removed.
+    expect(screen.getByTestId('count').textContent).toBe('14');
+    expect(screen.getByTestId('job-run')).toBeInTheDocument();
+    expect(screen.getByTestId('job-bad')).toBeInTheDocument();
+
+    const lines = screen.getByRole('alert').textContent!.split('\n');
+    expect(lines[0]).toBe('12 of 250 downloads could not be removed from the list.');
+    expect(lines[1]).toBe('name-f7: The file is in use.');
+    expect(lines).toHaveLength(12);
+    expect(lines[11]).toBe('and 2 more');
+  });
+
+  it('goes on with the next group when one is not answered, and events for removed downloads change nothing', async () => {
+    m.bulkAction
+      .mockRejectedValueOnce(new Error('No answer.'))
+      .mockImplementation(async (_action, ids) => results(ids));
+    await renderApp();
+    await waitFor(() => expect(latestSub().options.getCursor!()).toBe(5));
+    act(() => props.DownloadsPanel.onClearFinished());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove from list' }));
+    });
+    expect(m.bulkAction).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('count').textContent).toBe('102');
+    expect(screen.getByRole('alert')).toHaveTextContent('100 of 250 downloads could not be removed from the list.');
+    act(() => latestSub().options.onEvent('job.deleted', job('f249'), 6));
+    expect(screen.getByTestId('count').textContent).toBe('102');
+  });
+
+  it('asks before selected downloads leave the list, and does nothing when the user keeps them', async () => {
+    await renderApp();
+    await act(async () => {
+      await props.DownloadsPanel.onBulkAction('delete', ['bad']);
+    });
+    expect(screen.getByRole('alertdialog', { name: 'Remove 1 download from the list?' })).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(m.bulkAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('App: cancelling', () => {
+  const open = async (jobs: Job[]) => {
+    m.getSyncSnapshot.mockResolvedValue(snapshot(jobs, 5));
+    await renderApp();
+    await waitFor(() => expect(latestSub().options.getCursor!()).toBe(5));
+  };
+  const cancel = (id: string) => act(async () => { await props.DownloadsPanel.onCancel(id); });
+  const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+
+  it('does not ask when nothing was downloaded yet', async () => {
+    m.cancelJob.mockResolvedValue(job('a', 'cancelled'));
+    await open([withData('a', 'queued', 0)]);
+    await cancel('a');
+    expect(m.cancelJob).toHaveBeenCalledWith('a');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('says how much is lost and offers to pause instead', async () => {
+    m.pauseJob.mockResolvedValue(job('a', 'paused'));
+    await open([withData('a', 'downloading', 3 * 1024 ** 2)]);
+    await cancel('a');
+    expect(screen.getByRole('alertdialog', { name: 'Cancel this download?' })).toHaveTextContent(
+      '3.0 MiB already downloaded will be deleted. To keep it, choose Pause instead.',
+    );
+    expect(screen.getByRole('button', { name: 'Keep downloading' })).toHaveFocus();
+    await press('Pause');
+    expect(m.pauseJob).toHaveBeenCalledWith('a');
+    expect(m.cancelJob).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('offers no pause for a video that is being downloaded', async () => {
+    m.cancelJob.mockResolvedValue(job('v', 'cancelled'));
+    await open([withData('v', 'downloading', 1024, 'media')]);
+    await cancel('v');
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent('Pause');
+    await press('Cancel download');
+    expect(m.cancelJob).toHaveBeenCalledWith('v');
+  });
+
+  it('asks in the queue view too', async () => {
+    await open([withData('a', 'queued', 1024)]);
+    act(() => props.AppShell.onViewModeChange('queue'));
+    await act(async () => { await props.QueueSection.onCancel('a'); });
+    await press('Keep downloading');
+    expect(m.cancelJob).not.toHaveBeenCalled();
+  });
+
+  it('closes the question when the download finishes meanwhile', async () => {
+    await open([withData('a', 'downloading', 1024)]);
+    await cancel('a');
+    act(() => latestSub().options.onEvent('job.completed', job('a', 'completed'), 6));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    act(() => latestSub().options.onEvent('job.updated', withData('a', 'downloading', 1024), 7));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('asks once for several downloads', async () => {
+    m.bulkAction.mockImplementation(async (_action, ids) => results(ids));
+    await open([withData('a', 'downloading', 1024), withData('b', 'queued', 0)]);
+    await act(async () => { await props.DownloadsPanel.onBulkAction('cancel', ['a', 'b']); });
+    expect(screen.getByRole('alertdialog', { name: 'Cancel 2 downloads?' })).toHaveTextContent(
+      'What they have already downloaded will be deleted.',
+    );
+    await press('Cancel 2 downloads');
+    expect(m.bulkAction).toHaveBeenCalledWith('cancel', ['a', 'b']);
+  });
+});
+
+describe('App: browser and desktop', () => {
+  it('offers folder and file buttons only where they work', async () => {
+    await renderApp();
+    expect(props.DownloadsPanel.onShowFile).toBeUndefined();
+    expect(props.DownloadForm.onPickFolder).toBeUndefined();
+    cleanup();
+
+    m.hasDesktopFiles.mockReturnValue(true);
+    m.showJobFile.mockRejectedValue(new Error('The file was moved.'));
+    await renderApp();
+    expect(props.DownloadForm.onPickFolder).toBe(m.pickFolder);
+    await act(async () => { await props.DownloadsPanel.onShowFile('a'); });
+    expect(m.showJobFile).toHaveBeenCalledWith('a');
+    expect(screen.getByRole('alert')).toHaveTextContent('The file was moved.');
+  });
+
+  it('opens the settings where another part of the page needs them, and passes on changed categories', async () => {
+    m.getCategories.mockResolvedValueOnce([{ id: 'c1', name: 'Films' }] as never);
+    m.getSettings.mockRejectedValueOnce(new Error('busy'));
+    await renderApp();
+    expect(props.DownloadsPanel.categoryNames.get('c1')).toBe('Films');
+    const loads = m.getSettings.mock.calls.length;
+    act(() => props.DownloadsPanel.onOpenSettings('media-auth'));
+    expect(props.SettingsPanel.initialSection).toBe('media-auth');
+    // The first attempt to load the settings failed, so opening them tries again.
+    await waitFor(() => expect(m.getSettings).toHaveBeenCalledTimes(loads + 1));
+
+    const version = props.DownloadForm.categoriesVersion;
+    m.getCategories.mockResolvedValueOnce([{ id: 'c1', name: 'Movies' }] as never);
+    act(() => props.SettingsPanel.onCategoriesChanged());
+    expect(props.DownloadForm.categoriesVersion).toBe(version + 1);
+    await waitFor(() => expect(props.DownloadsPanel.categoryNames.get('c1')).toBe('Movies'));
+  });
+});
