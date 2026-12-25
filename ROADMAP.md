@@ -10,14 +10,40 @@ Roadmap markers:
 - **CONDITIONAL** — applies only to a named platform or capability after its gate passes.
 - **DEFERRED** — deliberately outside the near-term roadmap.
 
-## Current Baseline
+## Current Status (December 2026)
 
 | Field | Current truth |
 |---|---|
+| Product form | Windows desktop application (Go core, Wails v3 window, React UI, NSIS installer); the web version remains as a fallback |
+| Published | V0.9.2 as a public **BETA** (pre-release of 2026-12-12), unsigned |
+| In development | V0.9.3 on the branch `dev`: a further beta on the way to V1.0, not released |
+| Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
+
+| Gate or milestone | State | Evidence and what is missing |
+|---|---|---|
+| `FND-1` to `FND-5` | Implemented | [V0.8.0 completion report](docs/implementation/V0.8.0_DURABLE_CORE_PREVIEW_COMPLETION.md) |
+| `DESK-0` to `DESK-2`, `TOR-EXT`, `MED-OWN` | Implemented | Reports in [docs/implementation](docs/implementation) |
+| `DESK-3` | Partly met | Install, upgrade, crash and uninstall [passed 12 of 12 checks](docs/implementation/V0.9.2_DESK3_INSTALL_ACCEPTANCE.md); code signing is missing |
+| `HTTP-1` to `HTTP-3` | Implemented | The native engine is `DEFAULT` since V0.9.2; [V0.9.3 engine report](docs/implementation/V0.9.3_HTTP_ENGINE.md) |
+| `SPK-SYN3-01` (Wails v3) | Accepted | [Viability report](docs/implementation/SPK-SYN3-01_WAILS_V3_VIABILITY.md) |
+| `SPK-SYN3-06` (updates) | **Met with caveats** | [6 of 6 checks passed](docs/implementation/V0.9.2_SELF_UPDATE.md) for V0.9.2. Missing: an interrupted update in the Sandbox (V0.9.3 contains the repair and automated tests for it), a check of the free disk space before an update, and a signed installer |
+| `SPK-SYN3-07` (process trees) | **Waiting for the owner** | Evidence and recommendation in the [V0.9.1 report](docs/implementation/V0.9.1_BETA_READINESS_HARDENING.md), section 11 |
+| yt-dlp inventory/provenance | **Waiting for the owner** | Same report, section 12 |
+| Licence | Decided | Apache-2.0, 2026-12-12 ([RELEASING.md](docs/RELEASING.md)) |
+| Windows signing identity | **Waiting for the owner** | No certificate yet; every build is unsigned |
+| Support and update-channel policy | **Waiting for the owner** | The channels stable and beta are implemented; how long a version is supported is not decided |
+| Component list (SBOM), performance and long-run tests | Open | Required for V1.0; the licence notices exist |
+
+FFmpeg and Deno can already be installed from **Settings → Dependencies**, earlier than this roadmap asks for. The V1.0
+contract below is unchanged: it does not promise zero-setup media.
+
+## Research Baseline
+
+| Field | Value |
+|---|---|
 | Branch | `main` |
 | Research-pinned baseline | `8ae063e7189da0fd4a0c0a9d20002178924d897d` |
-| Delivered through | V0.7.2 |
-| Product form | Go + React local web application with SQLite and external transfer/media engines |
+| Delivered at that point | V0.7.2 |
 
 The SHA is the architecture and roadmap research baseline. It is not a promise that later roadmap-documentation commits or implementation work will retain the same `HEAD`.
 
@@ -264,19 +290,19 @@ macOS and Linux remain `CODE TARGET` and parallel CI/acceptance tracks until the
 
 ## Integrated Product Version Sequence
 
-### V0.8.0 — Durable Core Preview — **PLANNED**
+### V0.8.0 — Durable Core Preview — **DONE** (engineering milestone, not published)
 
 Integrates `FND-1` through `FND-5`. The existing web product becomes migration-safe, more recoverable, more secure, and more diagnosable. It makes no desktop support claim.
 
-### V0.9.0 — Windows Desktop Technical Preview — **PLANNED**
+### V0.9.0 — Windows Desktop Technical Preview — **DONE** (not published)
 
 Integrates `DESK-0` and `DESK-1` into an installable technical preview. Native HTTP may still be experimental. aria2 compatibility, external qB, user yt-dlp, and system FFmpeg remain valid disclosed dependencies. Web mode remains a fallback.
 
-### V0.9.1 — Windows Desktop Beta — **PLANNED**
+### V0.9.1 — Windows Desktop Beta — **IMPLEMENTED** (not published; owner acceptances waiting)
 
 Integrates `DESK-2`, `TOR-EXT`, and `MED-OWN`; accepted native HTTP candidate work may also be included. Adds tray/background lifecycle, safer shared-qB ownership, managed yt-dlp, durable media recovery, and beta packaging. External qB and system FFmpeg remain.
 
-### V0.9.2 — Windows Release Candidate — **PLANNED**
+### V0.9.2 — Windows Release Candidate — **PUBLISHED AS A BETA** (release candidate gates open)
 
 Converges `HTTP-3` default readiness, `DESK-3`, the production automatic updater, signing, release/provenance, upgrade/recovery, and support closure. The exact V1 contract must be demonstrably satisfied. Browser capture, private qB, managed FFmpeg, and macOS/Linux stable support remain outside this release.
 

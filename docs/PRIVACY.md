@@ -1,0 +1,50 @@
+# Privacy
+
+GoDownloader has no account, no advertising and no usage statistics. Nothing about you or your downloads is sent to the
+makers of GoDownloader. This page lists what the Windows program does.
+
+## Connections it makes by itself
+
+| When | To | Why |
+|---|---|---|
+| One minute after the start, then once a day; once more 30 minutes after a failed check | GitHub (`api.github.com` and its download servers) | To look for a new version. GitHub sees your IP address. There is no switch to turn this off yet |
+| Regularly, but only if you added tracker lists in Settings → Tracker Sources | The addresses you entered | To keep the lists up to date |
+| After the start | The servers of unfinished downloads | To continue them |
+| At the start and while it runs | qBittorrent at the address in Settings, and aria2; normally both are on your own PC | To see whether they are running and to show the progress of downloads |
+
+The window is drawn by Microsoft Edge WebView2, a part of Windows. It may contact Microsoft by itself, for example for its own
+updates. GoDownloader does not control that.
+
+## Connections it makes when you ask for something
+
+- **Downloads** go to the servers of the links you add. They see your IP address, like in a browser.
+- **Videos** are read and downloaded by yt-dlp from the site of the video. **The preview pictures are loaded by the window
+  directly from the site, not through the proxy you may have set in GoDownloader.**
+- **Torrents** are downloaded by qBittorrent. Other people who share the same torrent see your IP address.
+- **Updates, yt-dlp, FFmpeg and Deno** are downloaded from GitHub, only when you click on it.
+
+Update checks and the downloads of these programs use the proxy that is set in Windows, not the one in the settings of
+GoDownloader.
+
+## What is stored on your PC
+
+Everything is in `%APPDATA%\GoDownloader`, in your Windows profile. In some companies this folder is copied to a server when
+you sign out of Windows (a "roaming" profile).
+
+- **The list of downloads with their links**, and your settings, in `downloader.db`. The links are not encrypted, so a link
+  that contains a password or an access code can be read there.
+- **Passwords, secret headers and imported cookies**, encrypted. The key is in the Windows Credential Manager.
+- **Log files** in the folder `logs`, about 15 MB at most. They contain server names, file names and error messages. Known
+  passwords, the part of a link after the `?`, magnet links and the path of your Windows profile are removed before writing.
+  A log can still say something about what you downloaded. It stays on your PC.
+- **Unfinished downloads**, and the installers of updates.
+
+WebView2, which draws the window, keeps its own files in `%APPDATA%\GoDownloader.exe`.
+
+Uninstalling removes the program and keeps these folders. Delete them yourself if you want everything to be gone.
+
+## The support file
+
+**Settings → Diagnostics** saves a ZIP file on your PC. It is sent nowhere; you decide who gets it. It contains the version,
+the state of the engines and tools, a part of your settings, and how many downloads are in which state. It contains no links,
+file names, folders, passwords or logs.
