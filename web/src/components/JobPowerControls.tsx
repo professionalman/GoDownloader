@@ -71,6 +71,11 @@ export const JobPowerControls: React.FC<JobPowerControlsProps> = ({
 
   if (!capabilities) return null;
   const hasControls = capabilities.downloadLimit.supported || capabilities.uploadLimit.supported || capabilities.trackers.supported || capabilities.seedingPolicy.supported;
+  // A direct download never uploads: saying "unlimited" there would be wrong.
+  const inEffect = [
+    capabilities.downloadLimit.supported && `↓ ${limitText(job.effectiveDownloadLimitBytesPerSecond)}`,
+    capabilities.uploadLimit.supported && `↑ ${limitText(job.effectiveUploadLimitBytesPerSecond)}`,
+  ].filter(Boolean);
   if (!hasControls) return null;
 
   const saveLimits = async () => {
@@ -108,7 +113,7 @@ export const JobPowerControls: React.FC<JobPowerControlsProps> = ({
           <button type="button" className="btn btn-sm btn-secondary" onClick={() => saveSeeding().catch((error) => setMessage(error.message))}>Apply seeding policy</button>
         </>}
       </div>
-      <div className="setting-hint">In effect: ↓ {limitText(job.effectiveDownloadLimitBytesPerSecond)} · ↑ {limitText(job.effectiveUploadLimitBytesPerSecond)}{job.networkReconcilePending ? ' · the change is still being applied' : ''}</div>
+      {inEffect.length > 0 && <div className="setting-hint">In effect: {inEffect.join(' · ')}{job.networkReconcilePending ? ' · the change is still being applied' : ''}</div>}
       {job.status === 'seeding' && <div className="active-seeding-summary" aria-label="Active seeding status">
         <div>Ratio: {job.torrentInfo?.ratio?.toFixed(2) ?? '0.00'}{job.seedingPolicy?.ratioLimit != null ? ` / ${job.seedingPolicy.ratioLimit.toFixed(2)}` : ''}</div>
         <div>Seeding time: {formatDuration(job.torrentInfo?.seedingTimeSeconds ?? 0)}{job.seedingPolicy?.timeLimitSeconds != null ? ` / ${formatDuration(job.seedingPolicy.timeLimitSeconds)}` : ''}</div>

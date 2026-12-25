@@ -65,6 +65,14 @@ describe('JobPowerControls capability-driven mutations', () => {
     expect(screen.queryByLabelText('Add trackers')).not.toBeInTheDocument();
   });
 
+  it('names only the limits that this download can have', async () => {
+    vi.mocked(api.getJobCapabilities).mockResolvedValue(capabilities({ uploadLimit: unsupported() }));
+    render(<JobPowerControls job={torrentJob()} />);
+    const line = await screen.findByText(/In effect:/);
+    expect(line).toHaveTextContent('↓');
+    expect(line).not.toHaveTextContent('↑');
+  });
+
   it('mutates capability-supported download and upload limits', async () => {
     render(<JobPowerControls job={torrentJob()} />);
     fireEvent.change(await screen.findByLabelText('Download limit (MiB/s)'), { target: { value: '2' } });

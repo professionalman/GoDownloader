@@ -399,7 +399,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 type="number"
                 min="1"
                 max="16"
-                    value={props.maxConnectionsPerServer}
+                value={props.maxConnectionsPerServer}
                 onChange={(e) => props.onMaxConnectionsPerServerChange(e.target.value)}
                 placeholder={String(connections.maxConnectionsPerServer)}
                 disabled={props.disabled}
@@ -416,7 +416,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 type="number"
                 min="1"
                 max="1024"
-                    value={props.minSplitMiB}
+                value={props.minSplitMiB}
                 onChange={(e) => props.onMinSplitMiBChange(e.target.value)}
                 placeholder={String(Number((connections.minSplitSizeBytes / (1024 * 1024)).toFixed(2)))}
                 disabled={props.disabled}
