@@ -76,7 +76,7 @@ offer it in **Settings → About**, and install it only when the user clicks.
 
 - They offer a release only if its manifest is signed by a built-in key and names a newer version. They then download the installer and check its size and SHA-256 against the signed manifest. Badly signed or incomplete releases are skipped and noted in the log.
 - **Install and restart**:
-  - GoDownloader closes. File downloads and torrents continue afterwards; videos start again from the beginning.
+  - GoDownloader closes. The downloads continue afterwards where they stopped. (Up to 0.9.4, videos start again from the beginning.)
   - A helper backs up the installed program and runs the installer silently.
   - It starts the new version and waits until its window has loaded.
   - If the installer fails, the previous program is restored and started again. The same happens at once when the new version ends with an error, and after two minutes when its window has not loaded, also while it shows an error message that nobody closes.

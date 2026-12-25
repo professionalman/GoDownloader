@@ -364,7 +364,7 @@ func (f *fakeJobRepository) ListRecoverable(ctx context.Context) ([]Job, error) 
 	}
 	var list []Job
 	for _, j := range f.jobs {
-		if j.Status == StatusDownloading || j.Status == StatusQueued || j.Status == StatusAnalyzing || j.Status == StatusAwaitingSelection || j.Status == StatusSeeding {
+		if !isTerminalStatus(j.Status) {
 			list = append(list, *j)
 		}
 	}

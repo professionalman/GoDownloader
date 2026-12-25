@@ -385,10 +385,10 @@ func TestEngine_UsageGateAccessorSharesState(t *testing.T) {
 
 func TestEngine_CapabilitiesAreStartupOnlyMediaControls(t *testing.T) {
 	caps := NewEngine("yt-dlp", "").Capabilities()
-	if caps.Pause || caps.Resume || caps.Connections || caps.FileSelection || caps.Trackers || caps.SeedingPolicy || caps.PerJobUploadLimit {
-		t.Fatalf("yt-dlp cannot pause, resume or select files: %+v", caps)
+	if caps.Connections || caps.FileSelection || caps.Trackers || caps.SeedingPolicy || caps.PerJobUploadLimit {
+		t.Fatalf("yt-dlp cannot select files: %+v", caps)
 	}
-	if !caps.Cancel || !caps.Retry || !caps.GlobalDownloadLimit || !caps.PerJobDownloadLimit || !caps.Proxy ||
+	if !caps.Pause || !caps.Resume || !caps.Cancel || !caps.Retry || !caps.GlobalDownloadLimit || !caps.PerJobDownloadLimit || !caps.Proxy ||
 		!caps.UserAgent || !caps.CustomHeaders || !caps.RetryPolicy || !caps.TimeoutPolicy {
 		t.Fatalf("missing media controls: %+v", caps)
 	}
@@ -452,17 +452,6 @@ func TestEngine_AvailableResolution(t *testing.T) {
 		if got := tc.e.Available(); got != tc.want {
 			t.Errorf("%s: Available() = %v, want %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestEngine_PauseAndResumeAreUnsupported(t *testing.T) {
-	e := NewEngine("yt-dlp", "")
-	j := &job.Job{ID: "m1", Type: job.TypeMedia}
-	if err := e.Pause(context.Background(), j); err == nil || err.Error() != "pause is not supported for media downloads" {
-		t.Fatalf("Pause = %v", err)
-	}
-	if err := e.Resume(context.Background(), j); err == nil || err.Error() != "resume is not supported for media downloads" {
-		t.Fatalf("Resume = %v", err)
 	}
 }
 

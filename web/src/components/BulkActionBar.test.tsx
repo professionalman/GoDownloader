@@ -143,16 +143,17 @@ describe('BulkActionBar', () => {
     expect(onClear).toHaveBeenCalledTimes(1);
   });
 
-  it('pauses waiting downloads too, but no video that is being downloaded', () => {
+  it('pauses waiting and running downloads, also videos', () => {
     const onAction = vi.fn();
     const jobs = [
       { ...sampleJobs[0], id: 'waiting', status: 'queued' as const },
       { ...sampleJobs[0], id: 'waiting-video', status: 'queued' as const, type: 'media' },
       { ...sampleJobs[0], id: 'running-video', type: 'media' },
+      { ...sampleJobs[0], id: 'saving', status: 'processing' as const },
     ];
     render(<BulkActionBar jobs={jobs} selectedIds={new Set(jobs.map((job) => job.id))} onAction={onAction} onClear={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
-    expect(onAction).toHaveBeenCalledWith('pause', ['waiting', 'waiting-video']);
+    expect(onAction).toHaveBeenCalledWith('pause', ['waiting', 'waiting-video', 'running-video']);
   });
 
   it('removes only downloads that ended, and says that "Clear selection" clears the selection', () => {

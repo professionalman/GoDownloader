@@ -74,7 +74,7 @@ GoDownloader looks for a new version one minute after it starts and then once a 
 **Settings → About**, download the update and choose **Install and restart**.
 
 - Only updates that are signed by this project are accepted.
-- Files that are being downloaded continue afterwards. Videos start again from the beginning.
+- Downloads that are running continue afterwards where they stopped.
 - If the new version does not start, the old one comes back by itself, after two minutes at the latest.
 
 ## If something goes wrong
@@ -96,7 +96,8 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 
 - The installer and the program are not signed yet, so Windows can warn about them.
 - FTP links are not supported by the built-in engine.
-- Interrupted videos start again from the beginning, and videos cannot be paused.
+- A video starts again from the beginning if the PC or GoDownloader crashes, or if you use **Retry** after an error. It continues
+  after a pause and after you quit GoDownloader.
 - qBittorrent is not included and must be installed and running for torrents.
 - The browser extension does not take over downloads by itself and does not pass on your sign-in, so a file behind a sign-in
   may not load. There is no extension for Firefox.

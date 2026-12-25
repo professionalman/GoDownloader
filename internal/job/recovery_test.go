@@ -319,6 +319,7 @@ func TestRecovery_Torrent_Paused_Reattaches(t *testing.T) {
 		UpdatedAt: time.Now(),
 	}
 	m.repo.Create(ctx, j)
+	m.torrentRepo.CreateTorrentJob(ctx, &TorrentJobRecord{JobID: j.ID, InfoHash: j.EngineID})
 
 	m.recover(ctx)
 

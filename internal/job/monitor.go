@@ -107,6 +107,8 @@ func (m *Monitor) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			m.tick(ctx)
+		case <-m.manager.checkNow:
+			m.tick(ctx)
 		}
 	}
 }
@@ -150,6 +152,7 @@ func (m *Monitor) tick(ctx context.Context) {
 			continue
 		}
 
+		ended := m.manager.takeEnded(j.ID)
 		m.mu.Lock()
 		lastPoll := m.lastPolled[j.ID]
 		now := time.Now()
@@ -159,6 +162,7 @@ func (m *Monitor) tick(ctx context.Context) {
 		} else {
 			due = lastPoll.IsZero() || now.Sub(lastPoll) >= 1*time.Second
 		}
+		due = due || ended
 		if due {
 			m.lastPolled[j.ID] = now
 		}

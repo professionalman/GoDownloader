@@ -67,6 +67,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -119,8 +120,10 @@ func main() {
 		}
 	}
 
-	fmt.Println("__GODOWNLOADER_PROGRESS__:50.0%|500000|1000000|1000000|500000|1")
-	fmt.Println("__GODOWNLOADER_PROGRESS__:100.0%|1000000|1000000|1000000|1000000|0")
+	if os.Getenv("FAKE_YTDLP_CHUNKS") == "" {
+		fmt.Println("__GODOWNLOADER_PROGRESS__:50.0%|500000|1000000|1000000|500000|1")
+		fmt.Println("__GODOWNLOADER_PROGRESS__:100.0%|1000000|1000000|1000000|1000000|0")
+	}
 	var outPath string
 	for i, arg := range os.Args {
 		if arg == "-o" && i+1 < len(os.Args) {
@@ -132,7 +135,25 @@ func main() {
 	if outPath == "" {
 		outPath = filepath.Join(os.TempDir(), "video.mp4")
 	}
-	_ = os.WriteFile(outPath, []byte("dummy video content"), 0600)
+	if chunks, _ := strconv.Atoi(os.Getenv("FAKE_YTDLP_CHUNKS")); chunks > 0 {
+		// Numbered lines of 5 bytes, continued where the .part file ends.
+		part, _ := os.OpenFile(outPath+".part", os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+		info, _ := part.Stat()
+		first := int(info.Size() / 5)
+		if starts, err := os.OpenFile(os.Getenv("FAKE_YTDLP_STARTS"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+			fmt.Fprintln(starts, first)
+			starts.Close()
+		}
+		for n := first; n < chunks; n++ {
+			fmt.Fprintf(part, "%04d\n", n)
+			fmt.Printf("__GODOWNLOADER_PROGRESS__:%d.0%%|%d|%d|%d|1000|1\n", (n+1)*100/chunks, (n+1)*5, chunks*5, chunks*5)
+			time.Sleep(20 * time.Millisecond)
+		}
+		part.Close()
+		_ = os.Rename(outPath+".part", outPath)
+	} else {
+		_ = os.WriteFile(outPath, []byte("dummy video content"), 0600)
+	}
 	fmt.Printf("[Merger] Merging formats into %q\n", outPath)
 	os.Exit(0)
 }

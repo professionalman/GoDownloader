@@ -47,7 +47,7 @@ export function JobPrimaryAction({
   if (isDownloading) {
     const canPause =
       capabilities?.pause.supported && capabilities?.pause.mutableNow;
-    const fallbackAllow = !capabilities && !isMediaJob && onPause;
+    const fallbackAllow = !capabilities && onPause;
 
     if ((canPause || fallbackAllow) && onPause) {
       return (

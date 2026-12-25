@@ -286,6 +286,43 @@ func TestRetryOfAnOldDownloadSavesTheNewFile(t *testing.T) {
 	}
 }
 
+// resumableVideo is an engine whose download can continue; it notes the network settings and the progress it gets.
+type resumableVideo struct {
+	videoEngine
+	resumed []job.Job
+}
+
+func (v *resumableVideo) Resume(_ context.Context, j *job.Job) error {
+	v.mu.Lock()
+	v.resumed = append(v.resumed, *j)
+	v.mu.Unlock()
+	return os.WriteFile(filepath.Join(j.WorkDir, "video.mp4"), []byte(v.content), 0o644)
+}
+
+// GoDownloader was closed in order during a video. It continues with what is there, however often that happens.
+func TestVideoContinuesAfterClosing(t *testing.T) {
+	ctx := context.Background()
+	e := newNetworkEnv(t, false)
+	engine := &resumableVideo{videoEngine: videoEngine{content: "video"}}
+	e.registry.Register("ytdlp", engine)
+	j := e.interruptedVideo(t, "video-1", job.StatusDownloading, 12)
+	j.EngineID, j.Progress, j.CompletedBytes, j.TotalBytes = j.ID, 40, 40, 100
+	if err := errors.Join(e.jobs.Update(ctx, j), storage.SealWorkDir(j.WorkDir, j.ID)); err != nil {
+		t.Fatal(err)
+	}
+	e.run(t)
+	e.waitStatus(t, j.ID, job.StatusCompleted)
+	if len(engine.started()) != 0 || len(engine.resumed) != 1 {
+		t.Fatalf("started %q, resumed %d times", engine.started(), len(engine.resumed))
+	}
+	if got := engine.resumed[0]; got.Progress != 40 || got.CompletedBytes != 40 || got.RuntimeNetworkPolicy() == nil {
+		t.Errorf("resumed with %+v", got)
+	}
+	if latest, err := e.history.GetLatestExecution(ctx, j.ID); err != nil || latest.AttemptNumber != 12 {
+		t.Errorf("counted as another start: %+v, %v", latest, err)
+	}
+}
+
 // wholeFileEngine finishes a download at once in the folder it is given.
 type wholeFileEngine struct{ fakeEngine }
 

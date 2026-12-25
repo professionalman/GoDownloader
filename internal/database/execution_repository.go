@@ -20,11 +20,13 @@ var _ job.IExecutionRepository = (*SQLiteExecutionRepository)(nil)
 // SQLiteExecutionRepository implements job.IExecutionRepository using SQLite.
 type SQLiteExecutionRepository struct {
 	db *DB
-	// cursorMu is held while an event number is stored; cursorBusy says that the last one could not be stored.
+	// cursorMu is held while an event number is given out; cursorBusy says that the last block could not be stored.
 	cursorMu sync.Mutex
 	// lastCursor holds the last event number given out for each scope. It is separate from cursorMu so that reading it does
 	// not wait for the database.
 	lastCursor sync.Map
+	// cursorEnd is the last number of the stored block for each scope.
+	cursorEnd  map[string]int64
 	cursorBusy bool
 }
 
@@ -610,15 +612,33 @@ func (r *SQLiteExecutionRepository) ListToolRecords(ctx context.Context, name st
 
 // --- Event Cursors ---
 
-// GetEventCursor retrieves the current sequence number for a given scope. That is the last one given out, also when it could
-// not be stored yet: a window that loads its list with an older number would not notice that it missed an event.
+// cursorBlock is how many event numbers are reserved at once, so that not every event has to be stored. After a restart the
+// numbers go on after the block: a window that was open before then loads its list again.
+const cursorBlock = 1000
+
+// GetEventCursor retrieves the current sequence number for a given scope. That is the last one given out, or the end of the
+// stored block when none was given out since the start.
 func (r *SQLiteExecutionRepository) GetEventCursor(ctx context.Context, scope string) (int64, error) {
+	if last := r.givenCursor(scope); last > 0 {
+		return last, nil
+	}
+	// The end of a block that is being stored for the first event is not the current number yet.
+	r.cursorMu.Lock()
+	defer r.cursorMu.Unlock()
+	return r.currentCursor(ctx, scope)
+}
+
+// currentCursor is GetEventCursor for a caller that holds cursorMu.
+func (r *SQLiteExecutionRepository) currentCursor(ctx context.Context, scope string) (int64, error) {
+	if last := r.givenCursor(scope); last > 0 {
+		return last, nil
+	}
 	var seq int64
 	err := r.db.conn.QueryRowContext(ctx, `SELECT sequence_number FROM event_cursors WHERE scope = ?`, scope).Scan(&seq)
 	if err != nil && err != sql.ErrNoRows {
 		return 0, fmt.Errorf("get event cursor for scope %s: %w", scope, err)
 	}
-	return max(seq, r.givenCursor(scope)), nil
+	return seq, nil
 }
 
 func (r *SQLiteExecutionRepository) givenCursor(scope string) int64 {
@@ -632,33 +652,44 @@ func (r *SQLiteExecutionRepository) givenCursor(scope string) int64 {
 const cursorWait = 500 * time.Millisecond
 
 // AdvanceEventCursor atomically increments and returns the next sequence number for a scope. While somebody else keeps the
-// database busy, the numbers go on in memory, and the next one that can be stored continues after them.
+// database busy, the numbers go on without a stored block, and the next block that can be stored starts after them.
 func (r *SQLiteExecutionRepository) AdvanceEventCursor(ctx context.Context, scope string) (int64, error) {
 	r.cursorMu.Lock()
 	defer r.cursorMu.Unlock()
+
+	if last := r.givenCursor(scope); last > 0 && last < r.cursorEnd[scope] {
+		r.lastCursor.Store(scope, last+1)
+		return last + 1, nil
+	}
 
 	wait := cursorWait
 	if r.cursorBusy {
 		wait = 0 // many events in a row must not wait one after the other
 	}
-	next, err := r.storeNextCursor(ctx, scope, wait)
+	next, err := r.storeCursorBlock(ctx, scope, wait)
 	var sqliteErr sqlite3.Error
 	r.cursorBusy = errors.As(err, &sqliteErr) && (sqliteErr.Code == sqlite3.ErrBusy || sqliteErr.Code == sqlite3.ErrLocked)
 	if r.cursorBusy {
-		last, readErr := r.GetEventCursor(ctx, scope) // reading does not need a turn
+		last, readErr := r.currentCursor(ctx, scope) // reading does not need a turn
 		if readErr != nil {
 			return 0, err
 		}
 		next = last + 1
 	} else if err != nil {
 		return 0, err
+	} else {
+		if r.cursorEnd == nil {
+			r.cursorEnd = make(map[string]int64)
+		}
+		r.cursorEnd[scope] = next + cursorBlock - 1
 	}
 	r.lastCursor.Store(scope, next)
 	return next, nil
 }
 
-// storeNextCursor stores the number after the stored one and after the last one given out. The caller holds cursorMu.
-func (r *SQLiteExecutionRepository) storeNextCursor(ctx context.Context, scope string, wait time.Duration) (next int64, err error) {
+// storeCursorBlock reserves the numbers after the stored block and after the last one given out, and returns the first of
+// them. The caller holds cursorMu.
+func (r *SQLiteExecutionRepository) storeCursorBlock(ctx context.Context, scope string, wait time.Duration) (next int64, err error) {
 	conn, err := r.db.conn.Conn(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("advance cursor for scope %s: %w", scope, err)
@@ -687,7 +718,7 @@ func (r *SQLiteExecutionRepository) storeNextCursor(ctx context.Context, scope s
 	next = max(stored, r.givenCursor(scope)) + 1
 	if _, err := tx.ExecContext(ctx, `INSERT INTO event_cursors (scope, sequence_number, updated_at) VALUES (?, ?, ?)
 		ON CONFLICT(scope) DO UPDATE SET sequence_number = excluded.sequence_number, updated_at = excluded.updated_at`,
-		scope, next, time.Now()); err != nil {
+		scope, next+cursorBlock-1, time.Now()); err != nil {
 		return 0, fmt.Errorf("update cursor for scope %s: %w", scope, err)
 	}
 	if err := tx.Commit(); err != nil {

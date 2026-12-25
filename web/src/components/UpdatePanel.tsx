@@ -95,7 +95,7 @@ export function UpdatePanel() {
       )}
       {s?.state === 'ready' && (
         <p className="text-xs text-muted-foreground">
-          The update is downloaded and verified. GoDownloader closes and starts again. File downloads continue where they stopped; video downloads start again from the beginning.
+          The update is downloaded and verified. GoDownloader closes and starts again. Your downloads continue where they stopped.
         </p>
       )}
       {s?.notes && (s.state === 'available' || s.state === 'ready') && <p className="whitespace-pre-wrap text-xs">{s.notes}</p>}

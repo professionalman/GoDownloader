@@ -164,6 +164,12 @@ type ITorrentEngine interface {
 }
 
 // IShutdownableEngine is optionally implemented by engines that require cleanup on backend shutdown.
+// IFinishNotifier is an engine that says at once when a download has completed or failed, so that nobody has to wait for the
+// next look at its status. The function is called without a lock of the engine and must return soon.
+type IFinishNotifier interface {
+	NotifyFinished(func(jobID string))
+}
+
 type IShutdownableEngine interface {
 	Shutdown()
 }

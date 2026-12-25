@@ -68,15 +68,15 @@ describe('JobPrimaryAction', () => {
     expect(onAction).toHaveBeenCalledWith(onPause);
   });
 
-  it('falls back to allowing pause for non-media jobs with unknown capabilities', () => {
+  it('allows pausing while the capabilities are unknown', () => {
     const onPause = vi.fn();
     renderAction(makeJob(), { onPause, pendingAction: true });
     expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   });
 
   it.each([
-    ['media job without capabilities', makeJob({ type: 'media' }), null],
     ['pause not mutable now', makeJob(), caps({ pause: off })],
+    ['a video that cannot be paused now', makeJob({ type: 'media' }), caps({ pause: off })],
   ])('hides pause for %s', (_label, job, capabilities) => {
     renderAction(job, { capabilities, onPause: vi.fn() });
     expect(screen.queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument();

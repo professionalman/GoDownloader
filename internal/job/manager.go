@@ -71,6 +71,10 @@ type Manager struct {
 	skipSharedDataCleanup bool
 
 	monitor *Monitor
+	// ended holds the jobs that an engine reported as ended and whose outcome was not read yet; guarded by mu. checkNow
+	// tells the monitor about them.
+	ended    map[string]bool
+	checkNow chan struct{}
 
 	fallbackCursor int64
 	// saveLater collects, during the start only, the files whose copy to another drive goes on after the start, by job.
@@ -99,6 +103,7 @@ func NewManager(repo IJobRepository, engines IEngineRegistry, bus IEventBus, dow
 		pendingMediaAnalysisResumptions: make([]string, 0),
 		appliedLimits:                   make(map[string]int64),
 		terminalLocks:                   make(map[string]*sync.Mutex),
+		checkNow:                        make(chan struct{}, 1),
 	}
 	return m
 }
@@ -229,6 +234,7 @@ func (m *Manager) GetRecoverySummary() RecoverySummary {
 // StartBackgroundTasks starts recovery, queue cleanup, scheduler, and progress monitor.
 // Call this after creating the Manager.
 func (m *Manager) StartBackgroundTasks(ctx context.Context) {
+	m.listenForFinishes() // before the recovery, which starts downloads
 	// 1. Run recovery first
 	m.completeSavedDownloads(ctx)
 	m.saveLater = make(map[string]interruptedSaving)
@@ -2222,6 +2228,10 @@ func (m *Manager) Pause(ctx context.Context, id string) (*Job, error) {
 			return m.finishedInsteadOfPaused(ctx, id)
 		}
 		if pauseErr != nil {
+			var appErr *AppError
+			if errors.As(pauseErr, &appErr) {
+				return nil, appErr
+			}
 			return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine pause failed: %v", pauseErr)}
 		}
 	}
@@ -4296,7 +4306,7 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		return &DispatchHandledError{Err: fmt.Errorf("job %s cancelled during dispatch", j.ID)}
 	}
 
-	if qj.Action != QueueActionStart && isDirectHTTPEngine(j.Engine) {
+	if qj.Action != QueueActionStart && j.Type != TypeTorrent {
 		// A download continues with the current network settings. The runtime policy also carries what the stored one
 		// does not: the proxy password, sensitive header values and effective limits.
 		if err := m.prepareNetworkDispatch(ctx, j, eng); err != nil {
@@ -4390,6 +4400,9 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 			attemptNum = qj.RetryCount + 1
 		} else if latest, err := m.execRepo.GetLatestExecution(ctx, j.ID); err == nil && latest != nil && latest.AttemptNumber > 0 {
 			attemptNum = latest.AttemptNumber + 1
+			if j.Type == TypeMedia && qj.Action == QueueActionResume {
+				attemptNum = latest.AttemptNumber // a pause does not count towards maxVideoStarts
+			}
 		}
 		exec := &JobExecution{
 			ID:                  uuid.New().String(),
@@ -4650,13 +4663,58 @@ func (m *Manager) getJobOrError(ctx context.Context, id string) (*Job, error) {
 func (m *Manager) addActive(j *Job) {
 	m.mu.Lock()
 	m.activeJobs[j.ID] = j
+	ended := m.ended[j.ID] // a small file can be there before the job is stored as started
 	m.mu.Unlock()
+	if ended {
+		m.wakeMonitor()
+	}
+}
+
+// listenForFinishes has the outcome of a download read as soon as its engine has it.
+func (m *Manager) listenForFinishes() {
+	if m.engines == nil {
+		return
+	}
+	engine, _ := m.engines.Get(string(EngineFamilyNativeHTTP))
+	if notifier, ok := engine.(IFinishNotifier); ok {
+		notifier.NotifyFinished(m.downloadEnded)
+	}
+}
+
+func (m *Manager) downloadEnded(jobID string) {
+	m.mu.Lock()
+	if m.ended == nil {
+		m.ended = make(map[string]bool)
+	}
+	m.ended[jobID] = true
+	_, active := m.activeJobs[jobID]
+	m.mu.Unlock()
+	if active {
+		m.wakeMonitor()
+	}
+}
+
+func (m *Manager) wakeMonitor() {
+	select {
+	case m.checkNow <- struct{}{}:
+	default: // it is about to look anyway
+	}
+}
+
+// takeEnded reports, once, that the engine has the outcome of the job.
+func (m *Manager) takeEnded(jobID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ended := m.ended[jobID]
+	delete(m.ended, jobID)
+	return ended
 }
 
 func (m *Manager) removeActive(id string) bool {
 	m.mu.Lock()
 	_, hadActive := m.activeJobs[id]
 	delete(m.activeJobs, id)
+	delete(m.ended, id)
 	gov := m.resourceGovernor
 	m.mu.Unlock()
 	released := false

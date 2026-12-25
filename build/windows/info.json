@@ -2,8 +2,8 @@
   "info": {
     "040904b0": {
       "ProductName": "GoDownloader",
-      "ProductVersion": "0.9.4",
-      "FileVersion": "0.9.4",
+      "ProductVersion": "0.9.5",
+      "FileVersion": "0.9.5",
       "LegalCopyright": "© 2026 GoDownloader",
       "FileDescription": "GoDownloader",
       "Comments": "Download manager",
@@ -11,8 +11,8 @@
     },
     "0000": {
       "ProductName": "GoDownloader",
-      "ProductVersion": "0.9.4",
-      "FileVersion": "0.9.4",
+      "ProductVersion": "0.9.5",
+      "FileVersion": "0.9.5",
       "LegalCopyright": "© 2026 GoDownloader",
       "FileDescription": "GoDownloader",
       "Comments": "Download manager",
@@ -20,7 +20,7 @@
     }
   },
   "fixed": {
-    "file_version": "0.9.4.0",
-    "product_version": "0.9.4.0"
+    "file_version": "0.9.5.0",
+    "product_version": "0.9.5.0"
   }
 }

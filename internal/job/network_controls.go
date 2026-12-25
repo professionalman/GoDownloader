@@ -289,7 +289,7 @@ func hasLiveEngineTask(status JobStatus) bool {
 // ReconcileNetworkPolicies brings the engines in line with the current limits.
 func (m *Manager) ReconcileNetworkPolicies(ctx context.Context) {
 	m.reconcileManagedTorrentProxy(ctx)
-	jobs, err := m.repo.List(ctx)
+	jobs, err := m.repo.ListRecoverable(ctx) // not the whole list: this runs every few seconds
 	if err != nil {
 		return
 	}

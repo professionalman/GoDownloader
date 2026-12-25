@@ -37,6 +37,7 @@ var (
 	_ job.IGlobalDownloadLimitController = (*Engine)(nil)
 	_ job.IShutdownableEngine            = (*Engine)(nil)
 	_ job.ICleanupableEngine             = (*Engine)(nil)
+	_ job.IFinishNotifier                = (*Engine)(nil)
 )
 
 // Engine runs native HTTP transfers. It is safe for concurrent use.
@@ -47,6 +48,7 @@ type Engine struct {
 	mu        sync.Mutex
 	transfers map[string]*transfer
 	cancelled map[string]bool // Jobs cancelled since they were last started: Status must not re-attach them
+	onFinish  func(jobID string)
 
 	conns *connBudget
 
@@ -347,10 +349,30 @@ func (e *Engine) launch(t *transfer) {
 	t.finished = finished
 	t.mu.Unlock()
 	go func() {
+		defer e.finished(t) // after the end, before which status does not report the outcome
 		defer close(finished)
 		defer cancel()
 		e.run(ctx, t)
 	}()
+}
+
+// NotifyFinished sets the function that is called when a download has completed or failed.
+func (e *Engine) NotifyFinished(f func(jobID string)) {
+	e.mu.Lock()
+	e.onFinish = f
+	e.mu.Unlock()
+}
+
+func (e *Engine) finished(t *transfer) {
+	e.mu.Lock()
+	onFinish := e.onFinish
+	e.mu.Unlock()
+	t.mu.Lock()
+	hasOutcome := t.state == job.StatusCompleted || t.state == job.StatusFailed
+	t.mu.Unlock()
+	if onFinish != nil && hasOutcome {
+		onFinish(t.jobID)
+	}
 }
 
 // stop cancels t, waits for it to save its checkpoint and close its file, and records state (a completed or failed

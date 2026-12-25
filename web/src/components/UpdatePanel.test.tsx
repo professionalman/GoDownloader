@@ -36,7 +36,7 @@ describe('UpdatePanel', () => {
     expect(screen.getByText('Faster downloads')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Download update' }));
     await screen.findByRole('button', { name: 'Install and restart' });
-    expect(screen.getByText(/GoDownloader closes and starts again\. File downloads continue where they stopped; video downloads start again from the beginning\./)).toBeInTheDocument();
+    expect(screen.getByText(/GoDownloader closes and starts again\. Your downloads continue where they stopped\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Install and restart' }));
     await waitFor(() => expect(ops.install).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/restarts by itself/)).toBeInTheDocument();

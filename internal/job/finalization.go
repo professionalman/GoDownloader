@@ -202,7 +202,7 @@ func (m *Manager) cleanupStagedDirectWorkDir(ctx context.Context, j *Job) {
 		// Remove the Job's files while the ownership marker still exists: RemoveAll would delete the marker
 		// (".godownloader-workdir" sorts first) and then stop at a still-locked file, leaving an unmarked directory
 		// that no cleanup may touch.
-		if err = removeWorkDirFilesKeepingMarker(j.ID, j.WorkDir); err == nil {
+		if err = storage.EmptyWorkDir(j.WorkDir, j.ID); err == nil {
 			if err = m.storageService.CleanupWorkDir(ctx, j.ID, j.WorkDir); err == nil {
 				return
 			}
@@ -214,29 +214,6 @@ func (m *Manager) cleanupStagedDirectWorkDir(ctx context.Context, j *Job) {
 		}
 	}
 	log.Printf("cleanupStagedDirectWorkDir: work directory of job %s not removed yet (startup cleanup will retry): %v", j.ID, err)
-}
-
-// removeWorkDirFilesKeepingMarker deletes every entry of a marker-validated work directory except the marker itself.
-func removeWorkDirFilesKeepingMarker(jobID, workDir string) error {
-	entries, err := os.ReadDir(workDir)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := storage.ValidateWorkDirMarker(workDir, jobID); err != nil {
-		return err
-	}
-	for _, e := range entries {
-		if e.Name() == storage.WorkDirMarkerFilename {
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(workDir, e.Name())); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // failJobWithReason marks a job as FAILED with the given reason, updates DB, cleans up active state, and kicks scheduler.
@@ -284,7 +261,7 @@ func (m *Manager) failSaving(ctx context.Context, j *Job, err error) {
 		retry = "Retry downloads it again."
 	}
 	if isStagedDirect(j) && j.Engine != string(EngineFamilyNativeHTTP) {
-		if cleanErr := removeWorkDirFilesKeepingMarker(j.ID, j.WorkDir); cleanErr != nil {
+		if cleanErr := storage.EmptyWorkDir(j.WorkDir, j.ID); cleanErr != nil {
 			log.Printf("failSaving: the unsaved file of job %s stays in its work folder: %v", j.ID, cleanErr)
 		} else {
 			j.CompletedBytes, j.Progress = 0, 0
@@ -449,12 +426,11 @@ func (m *Manager) publishArtifact(ctx context.Context, j *Job, srcFile string, e
 			rec = m.newFinalizationRecord(ctx, j, srcFile, targetPath, expectedSize)
 		}
 		rec.DestinationPath = targetPath
+		rec.Phase = FinalizationPhaseInProgress
 		if err := m.execRepo.SaveFinalizationRecord(ctx, rec); err != nil {
-			log.Printf("finalizeMediaArtifact: failed to save prepared finalization record for job %s: %v", j.ID, err)
+			log.Printf("finalizeMediaArtifact: failed to save the finalization record for job %s: %v", j.ID, err)
 		}
-	}
-
-	if rec != nil && m.execRepo != nil {
+	} else if rec != nil && m.execRepo != nil {
 		rec.Phase = FinalizationPhaseInProgress
 		rec.UpdatedAt = time.Now()
 		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseInProgress, "")
@@ -544,20 +520,14 @@ func (m *Manager) commitPublished(ctx context.Context, j *Job, rec *Finalization
 	}
 
 	if rec != nil && m.execRepo != nil {
-		rec.Phase = FinalizationPhaseDBCommitted
+		rec.Phase = FinalizationPhaseCleanupPending
 		rec.UpdatedAt = time.Now()
-		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseDBCommitted, "")
+		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseCleanupPending, "")
 	}
 
 	m.removeActive(j.ID)
 	m.publish(EventJobCompleted, j)
 	m.cleanupTerminalEngineState(j)
-
-	if rec != nil && m.execRepo != nil {
-		rec.Phase = FinalizationPhaseCleanupPending
-		rec.UpdatedAt = time.Now()
-		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseCleanupPending, "")
-	}
 
 	if m.storageService != nil && j.WorkDir != "" {
 		if err := m.storageService.CleanupWorkDir(ctx, j.ID, j.WorkDir); err != nil {

@@ -194,12 +194,12 @@ func TestCov_StagedOutputFile(t *testing.T) {
 }
 
 func TestCov_RemoveWorkDirFilesKeepingMarker(t *testing.T) {
-	if err := removeWorkDirFilesKeepingMarker("j", filepath.Join(t.TempDir(), "absent")); err != nil {
+	if err := storage.EmptyWorkDir(filepath.Join(t.TempDir(), "absent"), "j"); err != nil {
 		t.Fatalf("missing dir is a no-op: %v", err)
 	}
 	unmarked := t.TempDir()
 	writeFile(t, filepath.Join(unmarked, "f"), "x")
-	if err := removeWorkDirFilesKeepingMarker("j", unmarked); err == nil {
+	if err := storage.EmptyWorkDir(unmarked, "j"); err == nil {
 		t.Fatal("unmarked dir must fail closed")
 	}
 	if !fileExists(filepath.Join(unmarked, "f")) {
@@ -211,7 +211,7 @@ func TestCov_RemoveWorkDirFilesKeepingMarker(t *testing.T) {
 	}
 	writeFile(t, filepath.Join(marked, "f"), "x")
 	writeFile(t, filepath.Join(marked, "d", "g"), "y")
-	if err := removeWorkDirFilesKeepingMarker("j", marked); err != nil {
+	if err := storage.EmptyWorkDir(marked, "j"); err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(marked)

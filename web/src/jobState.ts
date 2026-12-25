@@ -90,9 +90,8 @@ export function canCancel(job: Job): boolean {
   return CANCELLABLE.includes(job.status);
 }
 
-/** Videos cannot be paused once they are being downloaded. */
 export function canPause(job: Job): boolean {
-  return job.status === 'queued' || (job.status === 'downloading' && job.type !== 'media');
+  return job.status === 'queued' || job.status === 'downloading';
 }
 
 export function isEnded(job: Job): boolean {

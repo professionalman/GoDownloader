@@ -284,7 +284,7 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 		if err == nil {
 			snapshot.DatabaseSummary.PendingFinalizationsCount = len(pendingRecs)
 		}
-		cursor, err := p.app.execRepo.GetEventCursor(ctx, "")
+		cursor, err := p.app.execRepo.GetEventCursor(ctx, "global")
 		if err == nil {
 			snapshot.DatabaseSummary.StateSyncCursor = cursor
 		}
