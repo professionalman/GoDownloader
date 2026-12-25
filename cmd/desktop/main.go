@@ -155,11 +155,12 @@ func runDesktop(args []string) int {
 		}
 	}()
 
+	windowWidth, windowHeight := windowSize(primaryWorkArea())
 	mainWindow := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:   "main",
 		Title:  "GoDownloader",
-		Width:  1200,
-		Height: 800,
+		Width:  windowWidth,
+		Height: windowHeight,
 		URL:    "/desktop.html",
 		Hidden: startBackground,
 	})
