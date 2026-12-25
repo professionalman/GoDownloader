@@ -483,65 +483,42 @@ func TestDesktopService_DiagnosticCommandDispatch(t *testing.T) {
 	mockAuto := &testAutostartController{enabled: false}
 	svc.setAutostartController(mockAuto)
 
-	dispatchArg := func(arg string) bool {
-		switch arg {
-		case "--set-close-to-tray=false":
-			_, _ = svc.SetCloseToTray(false)
-			return true
-		case "--set-close-to-tray=true":
-			_, _ = svc.SetCloseToTray(true)
-			return true
-		case "--set-autostart=true":
-			_, _ = svc.SetAutostart(true)
-			return true
-		case "--set-autostart=false":
-			_, _ = svc.SetAutostart(false)
-			return true
-		default:
-			return false
-		}
-	}
+	dispatch := func(arg string) { handleSecondLaunch(svc, lifecycle, []string{"GoDownloader.exe", arg}, tmpDir) }
 
 	// 1. Test valid --set-close-to-tray=false
-	if !dispatchArg("--set-close-to-tray=false") {
-		t.Fatal("expected handled")
-	}
+	dispatch("--set-close-to-tray=false")
 	if lifecycle.CloseToTray() != false {
 		t.Fatal("expected lifecycle closeToTray to be false")
 	}
 
 	// 2. Test valid --set-close-to-tray=true
-	if !dispatchArg("--set-close-to-tray=true") {
-		t.Fatal("expected handled")
-	}
+	dispatch("--set-close-to-tray=true")
 	if lifecycle.CloseToTray() != true {
 		t.Fatal("expected lifecycle closeToTray to be true")
 	}
 
-	// 3. Test invalid close-to-tray value rejected
-	if dispatchArg("--set-close-to-tray=invalid") {
-		t.Fatal("expected invalid close-to-tray to be rejected")
+	// 3. An invalid value changes nothing
+	dispatch("--set-close-to-tray=invalid")
+	if lifecycle.CloseToTray() != true {
+		t.Fatal("expected an invalid close-to-tray value to be rejected")
 	}
 
 	// 4. Test valid --set-autostart=true
-	if !dispatchArg("--set-autostart=true") {
-		t.Fatal("expected handled")
-	}
+	dispatch("--set-autostart=true")
 	if !mockAuto.enabled {
 		t.Fatal("expected autostart enabled")
 	}
 
 	// 5. Test valid --set-autostart=false
-	if !dispatchArg("--set-autostart=false") {
-		t.Fatal("expected handled")
-	}
+	dispatch("--set-autostart=false")
 	if mockAuto.enabled {
 		t.Fatal("expected autostart disabled")
 	}
 
-	// 6. Test invalid autostart value rejected
-	if dispatchArg("--set-autostart=invalid") {
-		t.Fatal("expected invalid autostart to be rejected")
+	// 6. An invalid value changes nothing
+	dispatch("--set-autostart=invalid")
+	if mockAuto.enabled {
+		t.Fatal("expected an invalid autostart value to be rejected")
 	}
 }
 

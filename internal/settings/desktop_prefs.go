@@ -1,0 +1,26 @@
+package settings
+
+import "context"
+
+// KeyTrayHintShown marks that the user was told once that closing the window keeps GoDownloader running.
+const KeyTrayHintShown = "desktop_tray_hint_shown"
+
+// TrayHintShown reports whether the hint was shown before.
+func (s *SettingsService) TrayHintShown(ctx context.Context) (bool, error) {
+	val, err := s.repo.Get(ctx, KeyTrayHintShown)
+	return val == "true", err
+}
+
+// SetTrayHintShown records that the hint was shown.
+func (s *SettingsService) SetTrayHintShown(ctx context.Context) error {
+	return s.repo.Set(ctx, KeyTrayHintShown, "true")
+}
+
+// AdoptDefaultDownloadDirectory stores dir as the default download folder unless one is already stored.
+func (s *SettingsService) AdoptDefaultDownloadDirectory(ctx context.Context, dir string) error {
+	stored, err := s.repo.Get(ctx, KeyDefaultDownloadDirectory)
+	if err != nil || stored != "" {
+		return err
+	}
+	return s.repo.Set(ctx, KeyDefaultDownloadDirectory, dir)
+}

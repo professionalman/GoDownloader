@@ -45,6 +45,14 @@ func (r *SQLiteSecretRepository) DeleteSecret(ctx context.Context, scope, owner,
 	return err
 }
 
+// DeleteAllSecrets removes every stored secret.
+func (r *SQLiteSecretRepository) DeleteAllSecrets(ctx context.Context) error {
+	if _, err := r.db.conn.ExecContext(ctx, `DELETE FROM encrypted_secrets`); err != nil {
+		return fmt.Errorf("delete encrypted secrets: %w", err)
+	}
+	return nil
+}
+
 func (r *SQLiteSecretRepository) HasSecret(ctx context.Context, scope, owner, field string) (bool, error) {
 	var count int
 	err := r.db.conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM encrypted_secrets

@@ -113,7 +113,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	keyMgr := securestore.NewDefaultMasterKeyManager()
 	cipher, keyStatus, keyErr := keyMgr.ResolveCipher(ctx, secretRepo)
 	if keyErr != nil {
-		return nil, fmt.Errorf("master key initialization failed: %w", keyErr)
+		return nil, fmt.Errorf("%w: %w", ErrMasterKey, keyErr)
 	}
 	log.Printf("settings encryption active (provider=%s, status=%s)", keyMgr.ProviderName(), keyStatus)
 	secretStore := securestore.NewStore(secretRepo, cipher)
@@ -279,6 +279,53 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 
 	success = true
 	return a, nil
+}
+
+// ErrMasterKey reports that New could not get the key that protects the saved passwords.
+var ErrMasterKey = errors.New("master key initialization failed")
+
+// ResetSavedPasswords removes the saved passwords from the database of a closed application whose key is lost (see
+// securestore.IsKeyLost). It first writes a copy of the database to <dbPath>.before-secret-reset.bak and removes
+// nothing without that copy. When the passwords turn out to be readable after all, nothing is changed.
+func ResetSavedPasswords(ctx context.Context, dbPath string) error {
+	return resetSavedPasswords(ctx, dbPath, securestore.NewDefaultMasterKeyManager())
+}
+
+func resetSavedPasswords(ctx context.Context, dbPath string, keyMgr *securestore.MasterKeyManager) error {
+	guard, err := runtimeguard.Acquire(dbPath)
+	if err != nil {
+		return fmt.Errorf("failed to acquire runtime ownership: %w", err)
+	}
+	defer guard.Close()
+	db, err := database.New(dbPath)
+	if err != nil {
+		return fmt.Errorf("failed to initialize database: %w", err)
+	}
+	defer db.Close()
+
+	secrets := database.NewSQLiteSecretRepository(db)
+	_, _, keyErr := keyMgr.ResolveKey(ctx, secrets)
+	if keyErr == nil {
+		return nil
+	}
+	if !securestore.IsKeyLost(keyErr) {
+		return fmt.Errorf("%w: %w", ErrMasterKey, keyErr)
+	}
+
+	backup := dbPath + ".before-secret-reset.bak"
+	if err := db.BackupTo(ctx, backup); err != nil {
+		return fmt.Errorf("back up the database: %w", err)
+	}
+	if errors.Is(keyErr, securestore.ErrCorruptKey) {
+		if err := keyMgr.DeleteMasterKey(); err != nil {
+			return fmt.Errorf("%w: delete damaged key: %w", ErrMasterKey, err)
+		}
+	}
+	if err := secrets.DeleteAllSecrets(ctx); err != nil {
+		return err
+	}
+	log.Printf("saved passwords removed because their key is lost; previous database kept at %s", backup)
+	return nil
 }
 
 // Start initiates recovery and launches background tasks (tracker runner, manager background tasks, scheduler).

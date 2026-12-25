@@ -111,6 +111,12 @@ func validateKeyAgainstCiphertext(ctx context.Context, repo Repository, key []by
 	return nil
 }
 
+// IsKeyLost reports whether err means that the stored secrets can never be read again on this PC: their key is gone,
+// damaged, or belongs to other data. Failures that may pass, such as an unreachable key store, are not included.
+func IsKeyLost(err error) bool {
+	return errors.Is(err, ErrKeyMissingForExistingSecrets) || errors.Is(err, ErrKeyMismatch) || errors.Is(err, ErrCorruptKey)
+}
+
 // ResolveKey resolves the 32-byte master key according to strict fail-closed and migration policies.
 func (m *MasterKeyManager) ResolveKey(ctx context.Context, repo Repository) ([]byte, KeyStatus, error) {
 	if m.provider == nil {
@@ -196,6 +202,10 @@ func (m *MasterKeyManager) ResolveKey(ctx context.Context, repo Repository) ([]b
 			return nil, "", fmt.Errorf("check existing secrets count: %w", countErr)
 		}
 		if count > 0 {
+			if !m.provider.Available() {
+				// The key may still be there; only a store that answers can say that it is missing.
+				return nil, "", fmt.Errorf("%w: cannot read the key of %d encrypted secrets", ErrProviderUnavailable, count)
+			}
 			// Secrets exist, but key is lost/unprovided: fail closed!
 			return nil, "", fmt.Errorf("%w: database contains %d encrypted secrets", ErrKeyMissingForExistingSecrets, count)
 		}

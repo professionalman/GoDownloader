@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"runtime"
 
-	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -95,7 +94,5 @@ func readWebView2LoaderProbes() []webView2LoaderProbe {
 
 // showWebView2MissingError reports the missing Runtime with a native dialog (no webview required).
 func showWebView2MissingError(message string) {
-	title, _ := windows.UTF16PtrFromString("GoDownloader — WebView2 Runtime required")
-	msg, _ := windows.UTF16PtrFromString(message)
-	windows.MessageBox(0, msg, title, windows.MB_OK|windows.MB_ICONERROR)
+	showErrorMessage("GoDownloader — WebView2 Runtime required", message)
 }

@@ -155,3 +155,28 @@ func TestLifecycle_HandleWindowClosing_NilSafe(t *testing.T) {
 	l.SetTrayConfigured(false)
 	l.HandleWindowClosing(nil, nil)
 }
+
+func TestLifecycle_TrayHintIsShownOnce(t *testing.T) {
+	shown := make(chan struct{}, 2)
+	hint := func() { shown <- struct{}{} }
+
+	l := NewDesktopLifecycle()
+	l.SetTrayConfigured(true)
+	l.SetTrayHint(hint)
+	l.HandleWindowClosing(nil, nil)
+	<-shown
+	l.HandleWindowClosing(nil, nil)
+	if l.trayHint != nil || len(shown) != 0 {
+		t.Fatal("the hint would be shown again")
+	}
+
+	// A window that closes because GoDownloader ends, by an update or by Windows, tells nothing.
+	l = NewDesktopLifecycle()
+	l.SetTrayConfigured(true)
+	l.SetTrayHint(hint)
+	l.markQuitting()
+	l.HandleWindowClosing(nil, nil)
+	if l.trayHint == nil {
+		t.Fatal("the hint was used while quitting")
+	}
+}

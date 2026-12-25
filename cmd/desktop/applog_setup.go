@@ -39,5 +39,12 @@ func setupDesktopLog() *applog.Redactor {
 	log.SetOutput(applog.Tee(file, os.Stderr))
 	info := buildinfo.Current()
 	log.Printf("Desktop: GoDownloader %s (commit %s, %s) starting; pid %d", info.Version, info.Commit, info.Configuration, os.Getpid())
+	crashed, err := applog.CaptureCrashes(filepath.Dir(file.Path()), redactor)
+	if err != nil {
+		log.Printf("Desktop: crash details are not recorded: %v", err)
+	}
+	if crashed {
+		log.Printf("Desktop: the previous run crashed; the details are in %s next to this log", applog.PreviousCrashFileName)
+	}
 	return redactor
 }
