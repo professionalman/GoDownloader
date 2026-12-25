@@ -2,7 +2,6 @@ package nativehttp
 
 import (
 	"context"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -15,7 +14,8 @@ import (
 // Windows fill everything before it with zeros. The finished file is an ordinary one.
 func TestStagingFileIsSparseOnlyWhileDownloading(t *testing.T) {
 	content := randomBytes(t, 6<<20)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serve(w, r, content, 2<<20) }))
+	fs := &fileServer{content: content, etag: `"s"`, hold: 512 << 10}
+	srv := httptest.NewServer(fs)
 	defer srv.Close()
 	e, st := testEngine()
 	dir := t.TempDir()
@@ -32,6 +32,7 @@ func TestStagingFileIsSparseOnlyWhileDownloading(t *testing.T) {
 	if n := unwrittenAllocation(staging, 1<<20); n != 0 {
 		t.Fatalf("a sparse file reserves nothing, got %d", n)
 	}
+	fs.setHold(0)
 	mustComplete(t, download(t, e, j, dir), content)
 	if isSparse(filepath.Join(dir, "f.bin")) {
 		t.Fatal("the finished file is still marked as sparse")

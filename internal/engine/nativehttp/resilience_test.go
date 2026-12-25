@@ -348,6 +348,12 @@ func (s *stuck) Write(b []byte) (int, error) {
 	return n, io.ErrShortWrite
 }
 
+// serveStart sends only the first bytes of every answer and then nothing more, so that a test can interrupt a
+// download that is certainly not complete yet, however slow this machine is.
+func serveStart(w http.ResponseWriter, r *http.Request, content []byte, bytes int64) {
+	serve(&stuck{ResponseWriter: w, left: bytes, done: r.Context().Done()}, r, content, 0)
+}
+
 // A server without ETag that ignores If-Range: only the date tells that the file was replaced by one of the same size.
 func TestFileReplacedBySameSizeIsNoticedByItsDate(t *testing.T) {
 	for _, connections := range []int{1, 4} {
@@ -727,7 +733,7 @@ func TestProgressIsShownWithoutANetwork(t *testing.T) {
 			hangUp(w)
 			return
 		}
-		serve(w, r, content, 1<<20)
+		serveStart(w, r, content, 600<<10)
 	}))
 	defer srv.Close()
 	e, _ := testEngine()
@@ -773,7 +779,7 @@ func TestOutageLimitIncludesTheAttempts(t *testing.T) {
 			<-r.Context().Done()
 			return
 		}
-		serve(w, r, content, 1<<20)
+		serveStart(w, r, content, 600<<10)
 	}))
 	defer srv.Close()
 	e, _ := testEngine()
@@ -878,14 +884,18 @@ func TestWebPageDuringADownloadKeepsWhatIsThere(t *testing.T) {
 		t.Run(strconv.Itoa(connections), func(t *testing.T) {
 			t.Parallel()
 			content := randomBytes(t, 4<<20)
-			var page atomic.Bool
+			var page, back atomic.Bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if page.Load() {
 					w.Header().Set("Content-Type", "text/html")
 					_, _ = w.Write([]byte("<html>Welcome to our Wi-Fi</html>"))
 					return
 				}
-				serve(w, r, content, 4<<20)
+				if back.Load() {
+					serve(w, r, content, 0)
+					return
+				}
+				serveStart(w, r, content, 5<<18)
 			}))
 			defer srv.Close()
 			e, st := testEngine()
@@ -905,6 +915,7 @@ func TestWebPageDuringADownloadKeepsWhatIsThere(t *testing.T) {
 			if before.VerifiedBytes == 0 || after.VerifiedBytes != before.VerifiedBytes || after.ETag != before.ETag {
 				t.Fatalf("checkpoint before %+v, after %+v", before, after)
 			}
+			back.Store(true)
 			page.Store(false)
 			mustComplete(t, download(t, e, j, dir), content)
 		})
@@ -923,7 +934,11 @@ func TestTextFileCalledAPageCanStartOver(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("ETag", tag)
-		http.ServeContent(&paced{ResponseWriter: w, perSecond: 2 << 20, done: r.Context().Done(), began: time.Now()}, r, "", time.Time{}, bytes.NewReader(content))
+		if grown.Load() {
+			serve(w, r, content, 0)
+			return
+		}
+		serveStart(w, r, content, 600<<10)
 	}))
 	defer srv.Close()
 	e, _ := testEngine()
@@ -965,8 +980,10 @@ func TestBrokenAddressIsReplacedThroughTheLink(t *testing.T) {
 				switch r.URL.Path {
 				case "/link":
 					http.Redirect(w, r, fmt.Sprintf("/visit/%d", visit.Load()), http.StatusFound)
+				case "/visit/1":
+					serve(w, r, content, 0)
 				case fmt.Sprintf("/visit/%d", visit.Load()):
-					serve(w, r, content, 2<<20)
+					serveStart(w, r, content, 5<<18)
 				default:
 					w.WriteHeader(status)
 				}

@@ -158,7 +158,7 @@ func TestMultiConnectionFallsBackWhenServerIgnoresRanges(t *testing.T) {
 
 func TestMultiConnectionRestartsWhenFileChanges(t *testing.T) {
 	old := randomBytes(t, 4<<20)
-	fs := &fileServer{content: old, etag: `"o"`, slow: true}
+	fs := &fileServer{content: old, etag: `"o"`, hold: 256 << 10}
 	srv := httptest.NewServer(fs)
 	defer srv.Close()
 	e, _ := testEngine()
@@ -170,7 +170,7 @@ func TestMultiConnectionRestartsWhenFileChanges(t *testing.T) {
 	_ = e.Pause(context.Background(), j)
 	changed := randomBytes(t, 4<<20+3)
 	fs.setContent(changed, `"n"`)
-	fs.slow = false
+	fs.setHold(0)
 	_ = e.Resume(context.Background(), j)
 	s := waitStatus(t, e, j, isDone)
 	if s.Status != job.StatusCompleted {
@@ -181,7 +181,7 @@ func TestMultiConnectionRestartsWhenFileChanges(t *testing.T) {
 
 func TestMultiConnectionReattachAfterRestart(t *testing.T) {
 	content := randomBytes(t, 4<<20)
-	fs := &fileServer{content: content, etag: `"r"`, slow: true}
+	fs := &fileServer{content: content, etag: `"r"`, hold: 512 << 10}
 	srv := httptest.NewServer(fs)
 	defer srv.Close()
 	e1, st := testEngine()
@@ -193,7 +193,7 @@ func TestMultiConnectionReattachAfterRestart(t *testing.T) {
 	}
 	waitStatus(t, e1, j, func(s *job.EngineStatus) bool { return s.CompletedBytes >= 1<<20 })
 	e1.Shutdown()
-	fs.slow = false
+	fs.setHold(0)
 
 	e2 := New(st)
 	if s, err := e2.Status(context.Background(), j); err != nil || s.Status != job.StatusDownloading {
@@ -372,7 +372,7 @@ func TestMultiConnectionRangeRetriesAfterDrop(t *testing.T) {
 
 func TestMultiConnectionRangeErrorFails(t *testing.T) {
 	content := randomBytes(t, 4<<20)
-	fs := &fileServer{content: content, etag: `"x"`, slow: true}
+	fs := &fileServer{content: content, etag: `"x"`, hold: 512 << 10}
 	srv := httptest.NewServer(fs)
 	defer srv.Close()
 	e, _ := testEngine()
