@@ -53,7 +53,7 @@ const RULES: readonly Rule[] = [
     ],
   },
   {
-    label: 'Change folder',
+    label: 'Open storage settings',
     section: 'storage',
     codes: ['INSUFFICIENT_DISK_SPACE'],
     texts: ['Not enough free space on', 'Not enough disk space is available', 'the drive is full'],

@@ -78,13 +78,13 @@ function advancedProps(overrides: Partial<AdvProps> = {}): AdvProps {
 describe('AdvancedDownloadOptions', () => {
   it('shows a loading indicator while capabilities resolve', () => {
     render(<AdvancedDownloadOptions {...advancedProps({ loading: true })} />);
-    expect(screen.getByText('Resolving supported engine capabilities…')).toBeInTheDocument();
+    expect(screen.getByText('Checking which options these links support…')).toBeInTheDocument();
     expect(screen.queryByText('Bandwidth Limits')).not.toBeInTheDocument();
   });
 
   it('asks for a source when no capabilities are known', () => {
     render(<AdvancedDownloadOptions {...advancedProps({ capabilities: null })} />);
-    expect(screen.getByText(/Enter a valid URL or magnet link/)).toBeInTheDocument();
+    expect(screen.getByText(/Enter a link to see its options/)).toBeInTheDocument();
   });
 
   it('routes every field change to its own callback', () => {
@@ -352,20 +352,20 @@ describe('DownloadForm options panel', () => {
     const toggle = screen.getByTitle('Toggle download options');
     fireEvent.click(toggle);
     expect(screen.getByLabelText('Priority')).toBeInTheDocument();
-    expect(screen.queryByText(/Enter a valid URL or magnet link/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a link to see its options/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show advanced options' }));
-    expect(screen.getByText(/Enter a valid URL or magnet link/)).toBeInTheDocument();
+    expect(screen.getByText(/Enter a link to see its options/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Hide advanced options' })).toHaveAttribute('aria-expanded', 'true');
 
     fireEvent.click(screen.getByRole('button', { name: 'Hide advanced options' }));
-    expect(screen.queryByText(/Enter a valid URL or magnet link/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a link to see its options/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show advanced options' }));
     // Chevron while open collapses basic AND advanced panels.
     fireEvent.click(toggle);
     expect(screen.queryByLabelText('Priority')).not.toBeInTheDocument();
-    expect(screen.queryByText(/Enter a valid URL or magnet link/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Enter a link to see its options/)).not.toBeInTheDocument();
   });
 
   it('switches between single and batch mode without a limit for the number of links', () => {

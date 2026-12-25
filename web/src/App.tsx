@@ -545,14 +545,17 @@ function App() {
         onViewModeChange={setViewMode}
         onOpenSettings={() => setShowSettings(true)}
       >
+        {/* Only hidden in the other view: it holds the links that are not added yet and why some were refused. */}
+        <div hidden={viewMode !== 'downloads'}>
+          <DownloadForm
+            onSubmit={handleDownload}
+            onUploadTorrent={handleUploadTorrent}
+            disabled={submitting}
+          />
+        </div>
+
         {viewMode === 'downloads' ? (
           <>
-            <DownloadForm
-              onSubmit={handleDownload}
-              onUploadTorrent={handleUploadTorrent}
-              disabled={submitting}
-            />
-
             {error && (
               <div
                 className="my-2 flex items-center justify-between rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"

@@ -55,17 +55,60 @@ export function usableProxyProtocols(capabilities: JobCapabilities | null): read
   return supported?.length ? PROXY_PROTOCOLS.filter((protocol) => supported.includes(protocol)) : PROXY_PROTOCOLS;
 }
 
+type OptionCapability = keyof NonNullable<NetworkPolicyInputs['supportedCapabilities']>;
+
+const NETWORK_OPTIONS: readonly {
+  capability: OptionCapability;
+  label: string;
+  fields: readonly Exclude<keyof NetworkPolicyInputs, 'supportedCapabilities'>[];
+}[] = [
+  { capability: 'proxy', label: 'proxy', fields: ['proxyMode'] },
+  { capability: 'customHeaders', label: 'HTTP headers', fields: ['headersRaw'] },
+  { capability: 'userAgent', label: 'User-Agent', fields: ['userAgent'] },
+  { capability: 'retryPolicy', label: 'retry settings', fields: ['maxAttempts', 'retryWaitSeconds'] },
+  { capability: 'timeoutPolicy', label: 'timeouts', fields: ['connectTimeoutSeconds', 'requestTimeoutSeconds'] },
+  { capability: 'connections', label: 'connection settings', fields: ['split', 'maxConnectionsPerServer', 'minSplitMiB'] },
+  { capability: 'downloadLimit', label: 'download limit', fields: ['downloadLimitMiB'] },
+  { capability: 'uploadLimit', label: 'upload limit', fields: ['uploadLimitMiB'] },
+];
+
+export type NetworkOption = (typeof NETWORK_OPTIONS)[number];
+
+/** The options that the user filled in although not every entered link can use them. */
+export function unusableOptions(inputs: NetworkPolicyInputs, capabilities: JobCapabilities | null): NetworkOption[] {
+  return NETWORK_OPTIONS.filter(
+    ({ capability, fields }) =>
+      capabilities?.[capability].supported === false && fields.some((field) => inputs[field]?.trim()),
+  );
+}
+
+export const optionNames = (options: readonly NetworkOption[]) => options.map(({ label }) => label).join(', ');
+
 const HEADER_LINE = /^\s*[!#$%&'*+\-.^_`|~0-9a-z]+\s*:/i;
 
-/** Why the entered network options cannot be sent yet, or null. Options that the links do not support are not sent. */
-export function networkProblem(inputs: NetworkPolicyInputs, capabilities: JobCapabilities | null): string | null {
+/**
+ * Why the entered network options cannot be sent yet, or null. A single link starts without an option that means
+ * nothing to it. Without the proxy the server would see another address, so that choice is never left out.
+ */
+export function networkProblem(
+  inputs: NetworkPolicyInputs,
+  capabilities: JobCapabilities | null,
+  linkCount: number,
+): string | null {
+  const unusable = unusableOptions(inputs, capabilities);
+  if (linkCount > 1 && unusable.length > 0) {
+    return `Not all of these links can use these options: ${optionNames(unusable)}. Add web, video and torrent links separately, or clear the options.`;
+  }
+  if (unusable.some(({ capability }) => capability === 'proxy')) {
+    return 'The chosen proxy cannot be used for this link. Set the proxy mode to “Use default from Settings” to start it.';
+  }
   if (capabilities?.customHeaders.supported !== false) {
     const wrong = (inputs.headersRaw ?? '').split('\n').findIndex((line) => line.trim() !== '' && !HEADER_LINE.test(line));
     if (wrong !== -1) {
       return `Header line ${wrong + 1} needs a name and a colon, for example Referer: https://example.com`;
     }
   }
-  if (capabilities?.proxy.supported !== false && inputs.proxyMode === 'custom') {
+  if (inputs.proxyMode === 'custom') {
     if (!inputs.proxyHost?.trim() || !inputs.proxyPort) {
       return 'Enter the host and the port of the proxy, or choose another proxy mode.';
     }

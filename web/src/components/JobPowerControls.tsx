@@ -24,8 +24,8 @@ function formatSpeed(bytesPerSecond: number): string {
 
 const MIB = 1024 * 1024;
 
-/** 0 = no limit, shown as an empty field. */
-const toField = (bytesPerSecond?: number) => (bytesPerSecond ? String(Number((bytesPerSecond / MIB).toFixed(3))) : '');
+/** 0 = no limit, shown as an empty field. A very small limit must not look like 0. */
+const toField = (bytesPerSecond?: number) => (bytesPerSecond ? String(Number((bytesPerSecond / MIB).toPrecision(4))) : '');
 const limitText = (bytesPerSecond?: number) => (bytesPerSecond ? formatSpeed(bytesPerSecond) : 'unlimited');
 
 function policyLabel(mode: SeedingMode): string {

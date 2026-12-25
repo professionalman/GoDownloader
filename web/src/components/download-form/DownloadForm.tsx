@@ -20,6 +20,8 @@ import {
   resolveDestination,
   destinationProblem,
   networkProblem,
+  optionNames,
+  unusableOptions,
   buildNetworkPolicy,
   parseTrackers,
   type NetworkPolicyInputs,
@@ -146,7 +148,9 @@ export function DownloadForm({
   // Computed again with every change, so the message goes away as soon as the reason is gone.
   const blockedReason =
     blockedStart &&
-    (wrongDestination ?? (blockedStart === 'links' ? networkProblem(networkInputs, composer.capabilities) : null));
+    (wrongDestination ??
+      (blockedStart === 'links' ? networkProblem(networkInputs, composer.capabilities, composer.sources.length) : null));
+  const unusable = unusableOptions(networkInputs, composer.capabilities);
 
   const startAttempt = () => {
     setProblem(null);
@@ -177,7 +181,7 @@ export function DownloadForm({
         // The options were entered for other links than these.
         capabilities = await resolveCapabilities(sources).catch(() => null);
       }
-      if (networkProblem(networkInputs, capabilities)) {
+      if (networkProblem(networkInputs, capabilities, sources.length)) {
         composer.setShowAdvancedOptions(true);
         setBlockedStart('links');
         return;
@@ -324,6 +328,10 @@ export function DownloadForm({
         </div>
       )}
 
+      {!blockedReason && composer.sources.length === 1 && unusable.length > 0 && (
+        <p className="mt-2 text-xs text-muted-foreground">Not used for this link: {optionNames(unusable)}.</p>
+      )}
+
       {partialResult && refusedLinks.size > 0 && (
         <div className="mt-2 text-xs" role="alert">
           <p className="font-medium text-destructive">
@@ -423,6 +431,8 @@ export function DownloadForm({
               capabilities={composer.capabilities}
               settings={settings}
               loading={composer.capabilitiesLoading}
+              hasLinks={composer.sources.length > 0}
+              unusable={unusable}
               downloadLimitMiB={composer.downloadLimitMiB}
               onDownloadLimitChange={composer.setDownloadLimitMiB}
               uploadLimitMiB={composer.uploadLimitMiB}

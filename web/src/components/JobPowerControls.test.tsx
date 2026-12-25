@@ -73,6 +73,14 @@ describe('JobPowerControls capability-driven mutations', () => {
     expect(line).not.toHaveTextContent('↑');
   });
 
+  it('does not show a very small limit as 0, which would mean no limit', async () => {
+    const job = torrentJob();
+    job.networkPolicy!.downloadLimitBytesPerSecond = 500;
+    render(<JobPowerControls job={job} />);
+    const { value } = (await screen.findByLabelText('Download limit (MiB/s)')) as HTMLInputElement;
+    expect(Math.round(Number(value) * 1024 * 1024)).toBe(500);
+  });
+
   it('mutates capability-supported download and upload limits', async () => {
     render(<JobPowerControls job={torrentJob()} />);
     fireEvent.change(await screen.findByLabelText('Download limit (MiB/s)'), { target: { value: '2' } });

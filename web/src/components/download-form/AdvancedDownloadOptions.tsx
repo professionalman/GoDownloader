@@ -1,6 +1,6 @@
 import { Loader2 } from 'lucide-react';
 import type { AppSettings, JobCapabilities, ProxyMode, ProxyProtocol } from '../../types';
-import { connectionDefaults, usableProxyProtocols, type ProxyChoice } from './downloadPolicy';
+import { connectionDefaults, usableProxyProtocols, type NetworkOption, type ProxyChoice } from './downloadPolicy';
 
 const PROXY_MODE_LABELS: Record<ProxyMode, string> = {
   disabled: 'No proxy',
@@ -12,6 +12,9 @@ interface AdvancedDownloadOptionsProps {
   capabilities: JobCapabilities | null;
   settings?: AppSettings | null;
   loading: boolean;
+  hasLinks?: boolean;
+  /** Filled in, but not usable for all links: these stay visible, so that the user can clear them. */
+  unusable?: readonly NetworkOption[];
   downloadLimitMiB: string;
   onDownloadLimitChange: (val: string) => void;
   uploadLimitMiB: string;
@@ -56,7 +59,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
     return (
       <div className="mt-2.5 rounded border border-border bg-surface-2/40 p-3 text-xs text-muted-foreground flex items-center gap-2">
         <Loader2 className="size-3.5 animate-spin text-primary" />
-        <span>Resolving supported engine capabilities…</span>
+        <span>Checking which options these links support…</span>
       </div>
     );
   }
@@ -64,29 +67,31 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
   if (!props.capabilities) {
     return (
       <div className="mt-2.5 rounded border border-border bg-surface-2/40 p-3 text-xs text-muted-foreground">
-        <span>Enter a valid URL or magnet link to inspect supported advanced controls.</span>
+        <span>{props.hasLinks ? 'The options could not be loaded.' : 'Enter a link to see its options.'}</span>
       </div>
     );
   }
 
   const { capabilities } = props;
+  const shown = (option: NetworkOption['capability']) =>
+    capabilities[option].supported || props.unusable?.some(({ capability }) => capability === option);
   const network = props.settings?.network;
   const connections = connectionDefaults(network);
   const proxyProtocols = usableProxyProtocols(capabilities);
   // Only torrents have trackers and their own limits in the settings.
   const limits = capabilities.trackers.supported ? props.settings?.torrent : undefined;
-  const limitPlaceholder = (bytes?: number) => (bytes ? `${Number((bytes / (1024 * 1024)).toFixed(2))} (Settings)` : 'Unlimited');
+  const limitPlaceholder = (bytes?: number) => (bytes ? `${Number((bytes / (1024 * 1024)).toPrecision(4))} (Settings)` : 'Unlimited');
   const controlClass =
     'h-8 w-full rounded-md border border-border bg-surface-2 px-3 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50';
 
   return (
     <div className="mt-2.5 border-t border-border pt-2.5 space-y-3">
       {/* Bandwidth section */}
-      {(capabilities.downloadLimit.supported || capabilities.uploadLimit.supported) && (
+      {(shown('downloadLimit') || shown('uploadLimit')) && (
         <div className="space-y-1.5">
           <h4 className="text-xs font-semibold text-foreground">Bandwidth Limits</h4>
           <div className="grid gap-2.5 sm:grid-cols-2">
-            {capabilities.downloadLimit.supported && (
+            {shown('downloadLimit') && (
               <div className="space-y-1">
                 <label htmlFor="download-limit-input" className="text-xs font-medium text-muted-foreground">
                   Download limit (MiB/s)
@@ -105,7 +110,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
               </div>
             )}
 
-            {capabilities.uploadLimit.supported && (
+            {shown('uploadLimit') && (
               <div className="space-y-1">
                 <label htmlFor="upload-limit-input" className="text-xs font-medium text-muted-foreground">
                   Upload limit (MiB/s)
@@ -128,11 +133,11 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
       )}
 
       {/* Proxy & Headers section */}
-      {(capabilities.proxy.supported || capabilities.userAgent.supported || capabilities.customHeaders.supported) && (
+      {(shown('proxy') || shown('userAgent') || shown('customHeaders')) && (
         <div className="space-y-1.5">
           <h4 className="text-xs font-semibold text-foreground">Proxy & Headers</h4>
           <div className="grid gap-2.5 sm:grid-cols-2">
-            {capabilities.proxy.supported && (
+            {shown('proxy') && (
               <>
                 <div className="space-y-1">
                   <label htmlFor="proxy-mode-select" className="text-xs font-medium text-muted-foreground">
@@ -247,7 +252,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
               </>
             )}
 
-            {capabilities.userAgent.supported && (
+            {shown('userAgent') && (
               <div className="space-y-1 sm:col-span-2">
                 <label htmlFor="user-agent-input" className="text-xs font-medium text-muted-foreground">
                   User-Agent string
@@ -264,7 +269,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
               </div>
             )}
 
-            {capabilities.customHeaders.supported && (
+            {shown('customHeaders') && (
               <div className="space-y-1 sm:col-span-2">
                 <label htmlFor="custom-headers-textarea" className="text-xs font-medium text-muted-foreground">
                   Custom HTTP Headers (Name: Value per line)
@@ -285,11 +290,11 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
       )}
 
       {/* Retry & Timeout section */}
-      {(capabilities.retryPolicy.supported || capabilities.timeoutPolicy.supported) && (
+      {(shown('retryPolicy') || shown('timeoutPolicy')) && (
         <div className="space-y-1.5">
           <h4 className="text-xs font-semibold text-foreground">Retry & Timeout Policy</h4>
           <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-            {capabilities.retryPolicy.supported && (
+            {shown('retryPolicy') && (
               <>
                 <div className="space-y-1">
                   <label htmlFor="max-attempts-input" className="text-xs font-medium text-muted-foreground">
@@ -327,7 +332,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
               </>
             )}
 
-            {capabilities.timeoutPolicy.supported && (
+            {shown('timeoutPolicy') && (
               <>
                 <div className="space-y-1">
                   <label htmlFor="connect-timeout-input" className="text-xs font-medium text-muted-foreground">
@@ -369,7 +374,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
       )}
 
       {/* Direct Connection tuning */}
-      {capabilities.connections.supported && (
+      {shown('connections') && (
         <div className="space-y-1.5">
           <h4 className="text-xs font-semibold text-foreground">Direct Download Tuning</h4>
           <div className="grid gap-2.5 sm:grid-cols-3">

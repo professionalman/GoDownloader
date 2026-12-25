@@ -223,9 +223,56 @@ describe('start is blocked with a reason', () => {
     vi.mocked(api.resolveCapabilities).mockResolvedValue(caps([], ['customHeaders', 'proxy']));
     fireEvent.change(smallBox(), { target: { value: 'magnet:?xt=urn:btih:abc' } });
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument(), { timeout: 5000 });
+    expect(screen.getByText('Not used for this link: HTTP headers.')).toBeInTheDocument();
     start();
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0][5]).toBeUndefined();
+  });
+
+  it.each([
+    ['proxy', 'proxy', 'Proxy mode', 'disabled'],
+    ['customHeaders', 'HTTP headers', /Custom HTTP Headers/, 'Referer: https://e.com'],
+    ['userAgent', 'User-Agent', 'User-Agent string', 'x'],
+    ['retryPolicy', 'retry settings', 'Retry wait (seconds)', '1'],
+    ['timeoutPolicy', 'timeouts', 'Request timeout (sec)', '90'],
+    ['connections', 'connection settings', 'Max per server', '3'],
+    ['downloadLimit', 'download limit', 'Download limit (MiB/s)', '1'],
+    ['uploadLimit', 'upload limit', 'Upload limit (MiB/s)', '1'],
+  ] as const)('while one of several links cannot use what was entered: %s', async (capability, name, label, value) => {
+    const { onSubmit } = renderForm();
+    await openAdvanced();
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(screen.getByTitle('Toggle download options')); // closed: nothing of it is visible
+
+    vi.mocked(api.resolveCapabilities).mockResolvedValue(caps([], [capability]));
+    paste(smallBox(), '\nmagnet:?xt=urn:btih:abc\nhttps://e.com/b.zip');
+    start();
+    expect(await screen.findByRole('alert', {}, { timeout: 5000 })).toHaveTextContent(
+      `Not all of these links can use these options: ${name}. Add web, video and torrent links separately, or clear the options.`,
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // The option can be cleared, although not every link supports it.
+    fireEvent.change(screen.getByLabelText(label), { target: { value: '' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    start();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][5]).toBeUndefined();
+  });
+
+  it('while the chosen proxy cannot be used for the only link', async () => {
+    const { onSubmit } = renderForm();
+    fireEvent.change(await openAdvanced(), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('Proxy host'), { target: { value: '127.0.0.1' } });
+    fireEvent.change(screen.getByLabelText('Proxy port'), { target: { value: '9050' } });
+    vi.mocked(api.resolveCapabilities).mockResolvedValue(caps([], ['proxy']));
+    fireEvent.change(smallBox(), { target: { value: 'magnet:?xt=urn:btih:abc' } });
+    start();
+    expect(await screen.findByText(/The chosen proxy cannot be used for this link/, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(onSubmit).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Proxy mode'), { target: { value: '' } });
+    start();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
   });
 
   it('while a custom proxy has no address or a type that the links cannot use', async () => {
@@ -304,6 +351,15 @@ describe('only what the user chose is sent', () => {
       retryPolicy: { maxAttempts: 7, retryWaitSeconds: 1 },
       timeoutPolicy: { connectTimeoutSeconds: 21, requestTimeoutSeconds: 90 },
     });
+  });
+
+  it('says when the options could not be loaded', async () => {
+    vi.mocked(api.resolveCapabilities).mockRejectedValue(new Error('No answer.'));
+    renderForm();
+    fireEvent.change(smallBox(), { target: { value: 'https://e.com/a.zip' } });
+    fireEvent.click(screen.getByTitle('Toggle download options'));
+    fireEvent.click(screen.getByRole('button', { name: 'Show advanced options' }));
+    expect(await screen.findByText('The options could not be loaded.', {}, { timeout: 5000 })).toBeInTheDocument();
   });
 
   it('asks for the options of all links together', async () => {

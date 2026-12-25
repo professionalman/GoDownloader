@@ -37,9 +37,9 @@ describe('failureActions', () => {
     ['aria2 supports only HTTP proxies. Choose the built-in engine in Settings > Direct Downloads, or use an HTTP proxy.', 'Open download settings', 'direct'],
     ['The proxy asks for a user name and password (407). Check Settings > Network.', 'Open network settings', 'network'],
     ['The proxy could not be reached. GoDownloader tries again automatically.', 'Open network settings', 'network'],
-    ['Not enough free space on C:. 5.0 GiB needed, 1.0 GiB free.', 'Change folder', 'storage'],
-    ['The file is downloaded, but it could not be saved to D:\\x: the drive is full. Retry saves it without downloading again.', 'Change folder', 'storage'],
-    [errorText('insufficient free space in C:\\x (free: 1, required: 2, reserve: 1, remaining: 1)'), 'Change folder', 'storage'],
+    ['Not enough free space on C:. 5.0 GiB needed, 1.0 GiB free.', 'Open storage settings', 'storage'],
+    ['The file is downloaded, but it could not be saved to D:\\x: the drive is full. Retry saves it without downloading again.', 'Open storage settings', 'storage'],
+    [errorText('insufficient free space in C:\\x (free: 1, required: 2, reserve: 1, remaining: 1)'), 'Open storage settings', 'storage'],
   ])('%s', (text, label, section) => {
     expect(failureAction(text)).toEqual({ label, section });
   });

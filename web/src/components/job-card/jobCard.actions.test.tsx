@@ -78,7 +78,7 @@ describe('what a card says', () => {
     render(card({ status: 'failed', error }, { onOpenSettings }));
     expect(screen.getAllByRole('alert')).toHaveLength(1);
     expect(screen.getByRole('alert')).toHaveTextContent('Not enough free space on C:. 2.0 GiB needed, 1.0 GiB free.');
-    fireEvent.click(screen.getByRole('button', { name: 'Change folder' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open storage settings' }));
     expect(onOpenSettings).toHaveBeenCalledWith('storage');
   });
 
