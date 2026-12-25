@@ -130,7 +130,7 @@ func TestVideoAfterARestart(t *testing.T) {
 
 // The network is gone when a paused video is continued: nothing of it may be lost.
 func TestVideoThatCannotContinueKeepsItsFiles(t *testing.T) {
-	for reason, want := range map[string]job.JobStatus{"no network": job.StatusPaused, "Requested format is not available": job.StatusFailed} {
+	for reason, want := range map[string]job.JobStatus{"no network": job.StatusPaused, "yt-dlp is gone": job.StatusPaused, "Requested format is not available": job.StatusFailed} {
 		t.Run(reason, func(t *testing.T) {
 			ctx := context.Background()
 			bin, j, starts := pauseSetup(t)
@@ -144,6 +144,9 @@ func TestVideoThatCannotContinueKeepsItsFiles(t *testing.T) {
 			}
 			j.Progress, j.CompletedBytes, j.TotalBytes = st.Progress, st.CompletedBytes, st.TotalBytes
 			t.Setenv("FAKE_YTDLP_FAIL", reason)
+			if reason == "yt-dlp is gone" {
+				e.ytdlpPath, reason = bin+".missing", "failed to start"
+			}
 			if err := e.Resume(ctx, j); err != nil {
 				t.Fatal(err)
 			}
@@ -155,6 +158,7 @@ func TestVideoThatCannotContinueKeepsItsFiles(t *testing.T) {
 				return // the formats are read again
 			}
 			t.Setenv("FAKE_YTDLP_FAIL", "")
+			e.ytdlpPath = bin
 			if err := e.Resume(ctx, j); err != nil {
 				t.Fatal(err)
 			}
@@ -212,19 +216,21 @@ func TestPartsThatWouldBeContinuedAtTheWrongPlace(t *testing.T) {
 	const good = `{"downloader": {"current_fragment": {"index": 7}, "fragment_count": 9}}`
 	now := time.Now()
 	for _, c := range []struct {
-		name      string
-		count     string // content of a.mp4.ytdl; "-" when there is none
-		added     time.Time
-		fragments bool
-		keeps     bool
+		name  string
+		count string // content of a.mp4.ytdl; "-" when there is none
+		added time.Time
+		parts partState
+		keeps bool
 	}{
-		{"counted", good, now.Add(-time.Millisecond), true, true},
-		{"at the same moment", good, now, true, true},
-		{"not counted yet", good, now.Add(time.Second), true, false},
-		{"count being written", "", now.Add(-time.Millisecond), true, false},
-		{"count half written", good[:30], now.Add(-time.Millisecond), true, false},
-		{"complete, not renamed yet", "-", now, true, false},
-		{"loaded in one piece", "-", now, false, true},
+		{"counted", good, now.Add(-time.Millisecond), partState{fragments: true}, true},
+		{"at the same moment", good, now, partState{fragments: true}, true},
+		{"not counted yet", good, now.Add(time.Second), partState{fragments: true}, false},
+		{"count being written", "", now.Add(-time.Millisecond), partState{fragments: true}, false},
+		{"count half written", good[:30], now.Add(-time.Millisecond), partState{fragments: true}, false},
+		{"complete, not renamed yet", "-", now, partState{fragments: true}, false},
+		{"loaded in one piece", "-", now, partState{}, true},
+		{"drive full while a fragment was added", good, now.Add(-time.Millisecond), partState{fragments: true, writeError: true}, false},
+		{"drive full, loaded in one piece", "-", now, partState{writeError: true}, true},
 	} {
 		dir := t.TempDir()
 		if err := storage.WriteWorkDirMarker(dir, "job"); err != nil {
@@ -244,13 +250,60 @@ func TestPartsThatWouldBeContinuedAtTheWrongPlace(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		seal(dir, "job", c.fragments)
+		seal(dir, "job", c.parts)
 		_, partErr := os.Stat(filepath.Join(dir, "a.mp4.part"))
 		_, countErr := os.Stat(filepath.Join(dir, "a.mp4.ytdl"))
 		_, otherErr := os.Stat(filepath.Join(dir, "b.mp4"))
 		if (partErr == nil) != c.keeps || (countErr == nil) != (c.keeps && c.count != "-") || otherErr != nil || !storage.WorkDirSealed(dir, "job") {
 			t.Errorf("%s: part %v, count %v, other file %v, sealed %v", c.name, partErr, countErr, otherErr, storage.WorkDirSealed(dir, "job"))
 		}
+	}
+}
+
+func TestFileErrors(t *testing.T) {
+	for text, want := range map[string]bool{
+		"ERROR: unable to write data: [Errno 28] No space left on device":                                   true,
+		"ERROR: unable to open for writing: [Errno 13] Permission denied: 'a.mp4.part'":                     true,
+		"ERROR: Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed>":               false,
+		"ERROR: unable to download video data: [WinError 10054] An existing connection was forcibly closed": false,
+	} {
+		if fileErrorRe.MatchString(text) != want {
+			t.Error(text)
+		}
+	}
+}
+
+// GoDownloader ends after yt-dlp has finished and before the video was taken over.
+func TestFinishedVideoIsFoundAtTheNextStart(t *testing.T) {
+	ctx := context.Background()
+	bin, j, starts := pauseSetup(t)
+	e := NewEngine(bin, "")
+	if _, err := e.Start(ctx, j, j.WorkDir); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, j, "end", completed)
+	e.Shutdown()
+	if !storage.WorkDirSealed(j.WorkDir, j.ID) || len(starts()) != 1 {
+		t.Error("the finished video would be loaded again")
+	}
+}
+
+// A video is cancelled while its files are being secured after a pause. The folder can be deleted as soon as Cancel returns.
+func TestCancelWaitsForTheFiles(t *testing.T) {
+	ctx := context.Background()
+	e := NewEngine("yt-dlp", "")
+	state := &downloadState{cancel: func() {}, finished: make(chan struct{})}
+	e.downloads["v"] = state
+	cancelled := make(chan error, 1)
+	go func() { cancelled <- e.Cancel(ctx, &job.Job{ID: "v"}) }()
+	select {
+	case <-cancelled:
+		t.Fatal("did not wait")
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(state.finished)
+	if err := <-cancelled; err != nil {
+		t.Fatal(err)
 	}
 }
 

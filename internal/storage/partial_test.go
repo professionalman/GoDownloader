@@ -77,3 +77,26 @@ func TestFolderWithoutMarkerIsLeftAlone(t *testing.T) {
 		t.Errorf("a folder that does not exist yet: %v, %v", continues, err)
 	}
 }
+
+// A file of the folder is still in use. The folder stays marked, so that a later cleanup finds it.
+func TestFolderThatCannotBeDeletedKeepsItsMarker(t *testing.T) {
+	dir := partialDir(t, "a.mp4.part")
+	open, err := os.OpenFile(filepath.Join(dir, "a.mp4.part"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	s := &StorageService{}
+	if err := s.CleanupWorkDir(t.Context(), "job", dir); err == nil {
+		t.Skip("this system deletes files that are in use")
+	}
+	if err := open.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CleanupWorkDir(t.Context(), "job", dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Error(err)
+	}
+}

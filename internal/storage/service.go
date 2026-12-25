@@ -311,6 +311,10 @@ func (s *StorageService) CleanupWorkDir(ctx context.Context, jobID, workDir stri
 		return fmt.Errorf("refusing workdir cleanup for job %s: %w", jobID, err)
 	}
 
+	// The marker goes last: without it, a folder that could not be deleted completely would stay for ever.
+	if err := EmptyWorkDir(workDir, jobID); err != nil {
+		return err
+	}
 	if err := removeAllFunc(workDir); err != nil {
 		return err
 	}

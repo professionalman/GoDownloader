@@ -192,7 +192,7 @@ func (e *Engine) Start(ctx context.Context, j *job.Job, downloadDir string) (str
 	}
 	engineID, err := e.start(ctx, j, downloadDir, continues)
 	if err != nil && continues {
-		seal(j.WorkDir, j.ID, hasFragments(j.WorkDir)) // nothing was written: the next attempt can still continue
+		seal(j.WorkDir, j.ID, partState{fragments: hasFragments(j.WorkDir)}) // nothing was written: the next attempt can still continue
 	}
 	return engineID, err
 }
@@ -418,7 +418,7 @@ func (e *Engine) Cancel(ctx context.Context, j *job.Job) error {
 	if proc != nil {
 		_ = proc.Wait()
 	}
-	return nil
+	return e.waitUntilEnded(j.ID) // its files may still be in use until then
 }
 
 // Status returns the current progress of a yt-dlp download.
@@ -671,13 +671,13 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		e.markFailed(state, fmt.Sprintf("failed to create stdout pipe: %v", err))
+		e.markFailed(state, jobID, fmt.Sprintf("failed to create stdout pipe: %v", err), "")
 		return
 	}
 
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		e.markFailed(state, fmt.Sprintf("failed to create stderr pipe: %v", err))
+		e.markFailed(state, jobID, fmt.Sprintf("failed to create stderr pipe: %v", err), "")
 		return
 	}
 
@@ -700,7 +700,7 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 			e.markStopped(state, jobID)
 			return
 		}
-		e.markFailed(state, fmt.Sprintf("failed to start supervised yt-dlp: %v", err))
+		e.markFailed(state, jobID, fmt.Sprintf("failed to start supervised yt-dlp: %v", err), "")
 		return
 	}
 
@@ -757,23 +757,12 @@ func (e *Engine) runDownload(ctx context.Context, jobID string, state *downloadS
 		}
 		joined := strings.Join(stderrLines, "\n")
 		errMsg = withHints(joined, errMsg)
-		if state.continued && !strings.Contains(joined, "Requested format is not available") {
-			// What was loaded before is worth keeping: the network may only be gone for a moment.
-			state.mu.Lock()
-			fragments := state.fragments
-			state.mu.Unlock()
-			seal(state.workDir, jobID, fragments)
-			state.mu.Lock()
-			state.done, state.cancelled, state.keep = true, true, true
-			state.err = errMsg
-			state.mu.Unlock()
-			log.Printf("ytdlp: job %s could not continue and is paused: %s", jobID, errMsg)
-			return
-		}
-		e.markFailed(state, errMsg)
-		log.Printf("ytdlp: job %s failed: %s", jobID, errMsg)
+		e.markFailed(state, jobID, errMsg, joined)
 		return
 	}
+
+	// If GoDownloader ends before it has taken over the video, yt-dlp finds the complete file at the next start.
+	seal(state.workDir, jobID, partState{})
 
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -817,7 +806,7 @@ func (e *Engine) markStopped(state *downloadState, jobID string) {
 	keep, fragments := state.keep, state.fragments
 	state.mu.Unlock()
 	if keep {
-		seal(state.workDir, jobID, fragments)
+		seal(state.workDir, jobID, partState{fragments: fragments})
 	}
 	state.mu.Lock()
 	state.done = true
@@ -827,12 +816,24 @@ func (e *Engine) markStopped(state *downloadState, jobID string) {
 	log.Printf("ytdlp: job %s was stopped (its files are kept: %v)", jobID, keep)
 }
 
-// markFailed sets the download state to failed.
-func (e *Engine) markFailed(state *downloadState, errMsg string) {
+// markFailed ends a download that yt-dlp could not finish; output is what yt-dlp said. A video that was continued is paused
+// instead: what was loaded before is worth keeping, and the network may only be gone for a moment.
+func (e *Engine) markFailed(state *downloadState, jobID, errMsg, output string) {
+	state.mu.Lock()
+	fragments := state.fragments
+	state.mu.Unlock()
+	paused := state.continued && !strings.Contains(output, "Requested format is not available")
+	if paused {
+		seal(state.workDir, jobID, partState{fragments: fragments, writeError: fileErrorRe.MatchString(output)})
+	}
 	state.mu.Lock()
 	state.done = true
 	state.err = errMsg
+	if paused {
+		state.cancelled, state.keep = true, true
+	}
 	state.mu.Unlock()
+	log.Printf("ytdlp: job %s failed (it can continue: %v): %s", jobID, paused, errMsg)
 }
 
 // Cleanup removes tracking data for a completed download.
