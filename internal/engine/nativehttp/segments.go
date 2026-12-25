@@ -16,6 +16,7 @@ import (
 
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/osfile"
 )
 
 // Multi-connection downloads. A file whose server supports ranges and proves its identity (strong ETag or
@@ -196,7 +197,7 @@ func (e *Engine) runSegments(ctx context.Context, t *transfer, s *requestSetting
 			}
 		}
 		// Without this, the first write near the end of the file makes Windows fill everything before it with zeros.
-		if err := markSparse(f); err != nil {
+		if err := osfile.MarkSparse(f); err != nil {
 			log.Printf("native_http: job %s: the staging file is not sparse: %v", t.jobID, err)
 			if first != nil {
 				n = 1 // one connection writes the file from start to end

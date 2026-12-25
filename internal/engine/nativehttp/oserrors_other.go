@@ -7,8 +7,6 @@ import (
 	"syscall"
 )
 
-func isDiskFull(err error) bool { return errors.Is(err, syscall.ENOSPC) }
-
 func isConnRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }
 
 func isConnLost(err error) bool {

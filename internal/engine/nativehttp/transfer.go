@@ -17,6 +17,7 @@ import (
 
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/osfile"
 	"downloader/internal/sharelink"
 )
 
@@ -685,7 +686,7 @@ func (e *Engine) finish(t *transfer, cp *job.HTTPCheckpoint) error {
 			return fileError("saved", err)
 		}
 	}
-	if err := clearSparse(cp.StagingPath); err != nil {
+	if err := osfile.ClearSparse(cp.StagingPath); err != nil {
 		log.Printf("native_http: job %s: the file stays marked as sparse: %v", t.jobID, err)
 	}
 	final := strings.TrimSuffix(cp.StagingPath, partSuffix)

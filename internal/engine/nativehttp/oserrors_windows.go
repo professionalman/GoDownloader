@@ -6,10 +6,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func isDiskFull(err error) bool {
-	return errors.Is(err, windows.ERROR_DISK_FULL) || errors.Is(err, windows.ERROR_HANDLE_DISK_FULL)
-}
-
 // The syscall.ECONN… constants never match a Windows socket error, so the Winsock codes are compared.
 
 func isConnRefused(err error) bool { return errors.Is(err, windows.WSAECONNREFUSED) }

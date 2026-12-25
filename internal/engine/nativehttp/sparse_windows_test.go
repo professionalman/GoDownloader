@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"downloader/internal/job"
+	"downloader/internal/osfile"
 )
 
 // While a download with several connections runs, its file is sparse: otherwise the first write near the end makes
@@ -26,7 +27,7 @@ func TestStagingFileIsSparseOnlyWhileDownloading(t *testing.T) {
 	waitStatus(t, e, j, func(s *job.EngineStatus) bool { return s.CompletedBytes >= 1<<20 })
 	_ = e.Pause(context.Background(), j)
 	staging := st.get(j.ID).StagingPath
-	if !isSparse(staging) {
+	if !osfile.IsSparse(staging) {
 		t.Skip("the volume of the temporary folder does not support sparse files")
 	}
 	if n := unwrittenAllocation(staging, 1<<20); n != 0 {
@@ -34,7 +35,7 @@ func TestStagingFileIsSparseOnlyWhileDownloading(t *testing.T) {
 	}
 	fs.setHold(0)
 	mustComplete(t, download(t, e, j, dir), content)
-	if isSparse(filepath.Join(dir, "f.bin")) {
+	if osfile.IsSparse(filepath.Join(dir, "f.bin")) {
 		t.Fatal("the finished file is still marked as sparse")
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"downloader/internal/osfile"
 	"downloader/internal/sharelink"
 )
 
@@ -194,7 +195,7 @@ func certificateProblem(err error) string {
 // fileError classifies a local file-system failure.
 func fileError(op string, err error) error {
 	msg := fmt.Sprintf("The download file could not be %s.", op)
-	if isDiskFull(err) {
+	if osfile.IsDiskFull(err) {
 		msg = "Not enough disk space is available."
 	}
 	return &transferError{Msg: msg, Local: true, Err: err}
