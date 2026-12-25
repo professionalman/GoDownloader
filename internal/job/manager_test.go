@@ -2361,6 +2361,8 @@ type fakeQueueRepo struct {
 	nextPosErr error
 	// onDelete, when set, runs before an entry is deleted (a deterministic interleaving point for race tests).
 	onDelete func(jobID string)
+	// onEnqueue, when set, runs after an entry was stored.
+	onEnqueue func(jobID string)
 }
 
 func (f *fakeQueueRepo) Enqueue(ctx context.Context, entry *QueueEntry) error {
@@ -2368,6 +2370,9 @@ func (f *fakeQueueRepo) Enqueue(ctx context.Context, entry *QueueEntry) error {
 		f.entries = make(map[string]*QueueEntry)
 	}
 	f.entries[entry.JobID] = entry
+	if hook := f.onEnqueue; hook != nil {
+		hook(entry.JobID)
+	}
 	return nil
 }
 func (f *fakeQueueRepo) Get(ctx context.Context, jobID string) (*QueueEntry, error) {

@@ -159,36 +159,17 @@ func TestH1_DispatchCommitsFirst_CancelReevaluatesAndCancelsEngine(t *testing.T)
 	qj := env.queued(t, "race-c", StatusQueued, QueueActionStart)
 	env.eng.startFunc = func(ctx context.Context, j *Job, dir string) (string, error) { return "gid-race-c", nil }
 
-	// The dispatch runs on its own goroutine (as on the scheduler). Cancel's conditional write is held until the
-	// dispatch's DOWNLOADING commit is visible: the queue-entry delete follows that commit and precedes the
-	// dispatch's state-locked tail, which then waits for Cancel's commit section as it would in production.
-	committed := make(chan struct{})
-	env.queue.onDelete = func(id string) {
-		if id == qj.JobID {
-			env.queue.onDelete = nil
-			close(committed)
-		}
-	}
-	dispatchDone := make(chan error, 1)
-	var once sync.Once
-	env.repo.beforeUpdateIfStatus = func(j *Job, expected JobStatus) {
-		if j.ID == qj.JobID && j.Status == StatusCancelled && expected == StatusQueued {
-			once.Do(func() {
-				go func() { dispatchDone <- env.m.dispatchQueuedJob(context.Background(), qj) }()
-				<-committed
-			})
-		}
-	}
+	// The dispatch commits after Cancel read the job and before Cancel writes: Cancel signals the job's background
+	// work in between, which is where this hook runs. (Both writes hold the job's state lock, so a dispatch can no
+	// longer commit inside Cancel's write itself.)
+	var dispatchErr error
+	env.m.registerCancel(qj.JobID, func() {
+		dispatchErr = env.m.dispatchQueuedJob(context.Background(), qj)
+	})
 
 	got, err := env.m.Cancel(context.Background(), qj.JobID)
 	if err != nil {
 		t.Fatalf("cancel: %v", err)
-	}
-	var dispatchErr error
-	select {
-	case dispatchErr = <-dispatchDone:
-	case <-time.After(10 * time.Second):
-		t.Fatal("dispatch did not finish")
 	}
 	if dispatchErr != nil {
 		t.Fatalf("dispatch: %v", dispatchErr)
@@ -269,10 +250,10 @@ func TestH1_PersistDispatchFailureDoesNotOverwriteCancel(t *testing.T) {
 	}
 }
 
-// Case 6: resume dispatch (PAUSED job with an existing engine download) racing a cancel.
+// Case 6: resume dispatch (a job queued again with an existing engine download) racing a cancel.
 func TestH1_CancelDuringResume_DispatchLoses(t *testing.T) {
 	env := newRaceEnv(t)
-	qj := env.queued(t, "race-resume", StatusPaused, QueueActionResume)
+	qj := env.queued(t, "race-resume", StatusQueued, QueueActionResume)
 	env.eng.resumeFunc = func(ctx context.Context, j *Job) error {
 		if _, err := env.m.Cancel(ctx, j.ID); err != nil {
 			t.Errorf("cancel: %v", err)

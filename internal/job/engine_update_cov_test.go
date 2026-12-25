@@ -201,14 +201,16 @@ func TestCov_DispatchQueuedJobEarlyFailures(t *testing.T) {
 		t.Fatalf("resume error must surface, got %v", err)
 	}
 
-	// Network preparation failure aborts a start dispatch before the engine starts.
+	// Network preparation failure (Settings changed to a proxy the engine cannot use) aborts a start before the engine
+	// starts.
 	m.SetSettingsService(newSettingsSvc(t, 0))
 	started := 0
 	eng.startFunc = func(context.Context, *Job, string) (string, error) { started++; return "g", nil }
 	_ = repo.Create(ctx, &Job{ID: "s", Type: TypeDownload, Engine: "aria2", Status: StatusQueued,
-		NetworkPolicy: networkpolicy.JobNetworkPolicy{HTTPHeaders: []networkpolicy.HTTPHeader{{Name: "Authorization", Sensitive: true}}}})
+		NetworkPolicy: networkpolicy.JobNetworkPolicy{Proxy: networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeCustom, Protocol: networkpolicy.ProxyProtocolSOCKS5, Host: "p", Port: 1}}})
+	m.engines.(*fakeEngineRegistry).engines["aria2"] = &limitEngine{fakeEngine: eng, caps: networkpolicy.EngineCapabilities{ProxyProtocols: []networkpolicy.ProxyProtocol{networkpolicy.ProxyProtocolHTTP}}}
 	err := m.dispatchQueuedJob(ctx, &QueuedJob{JobID: "s", Action: QueueActionStart})
-	requireAppCode(t, err, ErrSecretStorageUnavailable)
+	requireAppCode(t, err, ErrInvalidProxyConfiguration)
 	if started != 0 {
 		t.Fatal("engine must not start when network preparation fails")
 	}

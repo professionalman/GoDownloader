@@ -30,7 +30,7 @@ func TestOBS1_QBittorrentErrorsClassified(t *testing.T) {
 	if err == nil || job.IsEngineUnavailable(err) {
 		t.Fatalf("rejected credentials must not be retried automatically: %v", err)
 	}
-	if !strings.Contains(err.Error(), "QBIT_PASSWORD") || strings.Contains(err.Error(), "wrong-pw") {
+	if !strings.Contains(err.Error(), "Settings > Torrents") || strings.Contains(err.Error(), "wrong-pw") {
 		t.Fatalf("credential error must be actionable and secret-free: %v", err)
 	}
 

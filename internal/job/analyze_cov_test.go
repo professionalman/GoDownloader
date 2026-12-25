@@ -2,12 +2,32 @@ package job
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
 
 	"downloader/internal/networkpolicy"
+	"downloader/internal/securestore"
+	"downloader/internal/settings"
 )
+
+// unreadableSecrets is the storage of a damaged database; without it Settings cannot be read either.
+type unreadableSecrets struct{ securestore.Repository }
+
+func (unreadableSecrets) HasSecret(context.Context, string, string, string) (bool, error) {
+	return false, errors.New("disk")
+}
+
+func testSecretStore(t *testing.T, repo securestore.Repository) *securestore.Store {
+	t.Helper()
+	t.Setenv("V0.7_SETTINGS_ENCRYPTION_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	cipher, err := securestore.NewFromEnvironment()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return securestore.NewStore(repo, cipher)
+}
 
 type funcAnalyzer struct {
 	dummyEngine
@@ -113,9 +133,7 @@ func TestCov_AnalyzeMediaBranches(t *testing.T) {
 	t.Run("policy resolution failure fails analysis", func(t *testing.T) {
 		pa := &policyAnalyzer{funcAnalyzer: funcAnalyzer{fn: func(context.Context, string) (*MediaInfo, error) { return formats, nil }}}
 		m, repo, _ := setup(t, pa)
-		m.SetSettingsService(newSettingsSvc(t, 0))
-		_ = repo.Update(ctx, &Job{ID: "m", Type: TypeMedia, Engine: "ytdlp", Status: StatusAnalyzing,
-			NetworkPolicy: networkpolicy.JobNetworkPolicy{HTTPHeaders: []networkpolicy.HTTPHeader{{Name: "Cookie", Sensitive: true}}}})
+		m.SetSettingsService(settings.NewSettingsService(&applicationResultSettingsRepository{}, t.TempDir(), t.TempDir(), testSecretStore(t, unreadableSecrets{})))
 		m.analyzeMedia(ctx, "m", "u")
 		got, _ := repo.GetByID(ctx, "m")
 		if got.Status != StatusFailed || pa.gotPolicy != nil {

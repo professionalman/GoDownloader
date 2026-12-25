@@ -63,6 +63,7 @@ type Scheduler struct {
 	engines            IEngineRegistry
 	addActiveFn        AddActiveFunc
 	prepareActiveJobFn PrepareActiveJobFunc
+	saveIfStatusFn     func(ctx context.Context, j *Job, expected JobStatus) (bool, error)
 	governor           *ResourceGovernor
 
 	mu                         sync.Mutex
@@ -129,6 +130,18 @@ func (s *Scheduler) SetAddActiveFunc(fn AddActiveFunc) {
 // SetPrepareActiveJobFunc injects the callback to prepare/hydrate a job before active registration.
 func (s *Scheduler) SetPrepareActiveJobFunc(fn PrepareActiveJobFunc) {
 	s.prepareActiveJobFn = fn
+}
+
+// SetSaveFunc injects the function that writes a job without undoing a limit or priority changed since it was read.
+func (s *Scheduler) SetSaveFunc(fn func(ctx context.Context, j *Job, expected JobStatus) (bool, error)) {
+	s.saveIfStatusFn = fn
+}
+
+func (s *Scheduler) saveIfStatus(ctx context.Context, j *Job, expected JobStatus) (bool, error) {
+	if s.saveIfStatusFn != nil {
+		return s.saveIfStatusFn(ctx, j, expected)
+	}
+	return s.repo.UpdateIfStatus(ctx, j, expected)
 }
 
 // SetPublishFunc injects the sequenced event publisher from Manager.
@@ -630,7 +643,7 @@ func (s *Scheduler) reconcileStatePersistence(ctx context.Context, res DispatchR
 	current.ETASeconds = 0
 	current.UpdatedAt = time.Now()
 
-	if won, updateErr := s.repo.UpdateIfStatus(ctx, current, observed); updateErr != nil || !won {
+	if won, updateErr := s.saveIfStatus(ctx, current, observed); updateErr != nil || !won {
 		// On a lost conditional write the next reconciliation round re-reads the authoritative state.
 		log.Printf("scheduler: state reconciliation did not persist %s state for job %s (won=%v): %v", res.TargetStatus, res.JobID, won, updateErr)
 		return
@@ -711,7 +724,7 @@ func (s *Scheduler) reconcileExternalExecution(ctx context.Context, res Dispatch
 	case StatusDownloading:
 		current.Status = StatusDownloading
 		current.UpdatedAt = now
-		if won, updateErr := s.repo.UpdateIfStatus(ctx, current, observed); updateErr != nil || !won {
+		if won, updateErr := s.saveIfStatus(ctx, current, observed); updateErr != nil || !won {
 			log.Printf("scheduler: external reconciliation failed to persist DOWNLOADING for job %s: %v", res.JobID, updateErr)
 			return // a lost conditional write is retried next round against the authoritative state
 		}
@@ -734,7 +747,7 @@ func (s *Scheduler) reconcileExternalExecution(ctx context.Context, res Dispatch
 	case StatusProcessing:
 		current.Status = StatusProcessing
 		current.UpdatedAt = now
-		if won, updateErr := s.repo.UpdateIfStatus(ctx, current, observed); updateErr != nil || !won {
+		if won, updateErr := s.saveIfStatus(ctx, current, observed); updateErr != nil || !won {
 			log.Printf("scheduler: external reconciliation failed to persist PROCESSING for job %s: %v", res.JobID, updateErr)
 			return // a lost conditional write is retried next round against the authoritative state
 		}
@@ -757,7 +770,7 @@ func (s *Scheduler) reconcileExternalExecution(ctx context.Context, res Dispatch
 	case StatusSeeding:
 		current.Status = StatusSeeding
 		current.UpdatedAt = now
-		if won, updateErr := s.repo.UpdateIfStatus(ctx, current, observed); updateErr != nil || !won {
+		if won, updateErr := s.saveIfStatus(ctx, current, observed); updateErr != nil || !won {
 			log.Printf("scheduler: external reconciliation failed to persist SEEDING for job %s: %v", res.JobID, updateErr)
 			return // a lost conditional write is retried next round against the authoritative state
 		}
@@ -780,7 +793,7 @@ func (s *Scheduler) reconcileExternalExecution(ctx context.Context, res Dispatch
 	case StatusCompleted:
 		current.Status = StatusDownloading
 		current.UpdatedAt = now
-		if won, updateErr := s.repo.UpdateIfStatus(ctx, current, observed); updateErr != nil || !won {
+		if won, updateErr := s.saveIfStatus(ctx, current, observed); updateErr != nil || !won {
 			log.Printf("scheduler: external reconciliation failed to restore DOWNLOADING for completed job %s: %v", res.JobID, updateErr)
 			return // a lost conditional write is retried next round against the authoritative state
 		}
@@ -897,7 +910,7 @@ func (s *Scheduler) dispatchSingle(next *QueuedJob) error {
 			current.SpeedBytesPerSecond = 0
 			current.ETASeconds = 0
 			current.UpdatedAt = now
-			won, updateErr := s.repo.UpdateIfStatus(s.ctx, current, observed)
+			won, updateErr := s.saveIfStatus(s.ctx, current, observed)
 			if updateErr == nil && !won {
 				log.Printf("scheduler: job %s changed state during dispatch; FAILED not persisted", next.JobID)
 				s.releaseGovernorLease(next.JobID)
@@ -929,7 +942,7 @@ func (s *Scheduler) dispatchSingle(next *QueuedJob) error {
 			current.SpeedBytesPerSecond = 0
 			current.ETASeconds = 0
 			current.UpdatedAt = now
-			won, updateErr := s.repo.UpdateIfStatus(s.ctx, current, observed)
+			won, updateErr := s.saveIfStatus(s.ctx, current, observed)
 			if updateErr == nil && !won {
 				log.Printf("scheduler: job %s changed state during dispatch; PAUSED not persisted", next.JobID)
 				s.releaseGovernorLease(next.JobID)

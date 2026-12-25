@@ -99,3 +99,114 @@ func TestCov_RemoveOwnedTorrentAfterCancel(t *testing.T) {
 		})
 	}
 }
+
+// Cancel arrives while GoDownloader still adds the torrent or reads its metadata. The job stays cancelled and its
+// torrent does not stay in qBittorrent, but nobody else's torrent is touched. Closing the app is no cancellation.
+func TestCancelWhileTheTorrentIsPrepared(t *testing.T) {
+	const hash = "0123456789abcdef0123456789abcdef01234567"
+	magnet := "magnet:?xt=urn:btih:" + hash
+	owned := &TorrentOwnership{Category: "godownloader", Tags: []string{"j"}}
+	cancel := func(t *testing.T, m *Manager) {
+		if _, err := m.Cancel(context.Background(), "j"); err != nil {
+			t.Errorf("cancel: %v", err)
+		}
+	}
+	stop := func(_ *testing.T, m *Manager) { m.SignalStop() }
+	for name, c := range map[string]struct {
+		during     string
+		act        func(*testing.T, *Manager)
+		addErr     error
+		ownership  *TorrentOwnership // of the torrent in qBittorrent after it was added
+		wantStatus JobStatus
+		wantRemove bool
+	}{
+		"while it is added":                   {"add", cancel, nil, owned, StatusCancelled, true},
+		"while it is added, not visible yet":  {"add", cancel, errors.New("visibility could not be confirmed"), owned, StatusCancelled, true},
+		"while it is added, of another job":   {"add", cancel, nil, &TorrentOwnership{Category: "godownloader", Tags: []string{"job_other"}}, StatusCancelled, false},
+		"while its files are read":            {"files", cancel, nil, owned, StatusCancelled, true},
+		"app closed while the torrent is new": {"add", stop, nil, owned, StatusAnalyzing, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, _, _, cleanup, te := setupManagerTest(t)
+			defer cleanup()
+			if err := m.repo.Create(context.Background(), &Job{ID: "j", Type: TypeTorrent, Engine: "qbittorrent", Status: StatusAnalyzing, Source: magnet}); err != nil {
+				t.Fatal(err)
+			}
+			added, acted, removals := false, false, 0
+			te.getOwnershipFunc = func(string) (*TorrentOwnership, error) {
+				if !added {
+					return nil, nil
+				}
+				return c.ownership, nil
+			}
+			te.removeTorrentFunc = func(h string, deleteFiles bool) error {
+				if h != hash || deleteFiles {
+					t.Errorf("removed %s, with its files: %v", h, deleteFiles)
+				}
+				removals++
+				return nil
+			}
+			te.addMagnetFunc = func(string) (string, error) {
+				if c.during == "add" {
+					c.act(t, m)
+				}
+				added = true
+				if c.addErr != nil {
+					return "", c.addErr
+				}
+				return hash, nil
+			}
+			te.getFilesFunc = func(string) ([]TorrentFile, error) {
+				if c.during == "files" && !acted {
+					acted = true
+					c.act(t, m)
+				}
+				return []TorrentFile{{Path: "f.bin", Size: 1}}, nil
+			}
+
+			m.acquireTorrentMetadata("j", magnet, "")
+
+			got, err := m.repo.GetByID(context.Background(), "j")
+			if err != nil || got.Status != c.wantStatus {
+				t.Fatalf("job = %+v, %v; want %s", got, err, c.wantStatus)
+			}
+			if (removals > 0) != c.wantRemove {
+				t.Fatalf("%d removals, want removal %v", removals, c.wantRemove)
+			}
+		})
+	}
+}
+
+// Cancelled before the work on the torrent began: nothing is added to qBittorrent.
+func TestCancelledTorrentIsNotAdded(t *testing.T) {
+	m, _, _, cleanup, te := setupManagerTest(t)
+	defer cleanup()
+	te.addMagnetFunc = func(string) (string, error) {
+		t.Error("the torrent of a cancelled job was added")
+		return "h", nil
+	}
+	_ = m.repo.Create(context.Background(), &Job{ID: "j", Type: TypeTorrent, Engine: "qbittorrent", Status: StatusCancelled})
+	m.acquireTorrentMetadata("j", "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", "")
+	if got, _ := m.repo.GetByID(context.Background(), "j"); got.Status != StatusCancelled {
+		t.Fatalf("status = %s", got.Status)
+	}
+}
+
+// Cancel arrives while the chosen files are set up in qBittorrent: the selection must not queue the job again.
+func TestCancelWhileTheSelectionIsApplied(t *testing.T) {
+	ctx := context.Background()
+	m, _, _, cleanup, te := setupManagerTest(t)
+	defer cleanup()
+	if err := m.repo.Create(ctx, &Job{ID: "j", Type: TypeTorrent, Engine: "qbittorrent", EngineID: "h", Status: StatusAwaitingSelection, DestinationDir: t.TempDir()}); err != nil {
+		t.Fatal(err)
+	}
+	te.setPrioritiesFunc = func(string) error {
+		_, err := m.Cancel(ctx, "j")
+		return err
+	}
+	_, err := m.StartTorrent(ctx, "j", []TorrentFileSelection{{Index: 0, Priority: PriorityNormal}}, false)
+	assertUserError(t, err, errJobChanged)
+	if got, _ := m.repo.GetByID(ctx, "j"); got.Status != StatusCancelled {
+		t.Fatalf("status = %s", got.Status)
+	}
+}

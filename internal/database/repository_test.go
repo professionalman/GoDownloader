@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -667,5 +668,33 @@ func TestTorrentRepository_LegacyEmptySeedingModeHydration(t *testing.T) {
 	}
 	if rec2.SeedingPolicy.Mode != networkpolicy.SeedingModeUnlimited {
 		t.Fatalf("expected legacy mode '' with seed_after_complete=1 to normalize to 'unlimited', got %q", rec2.SeedingPolicy.Mode)
+	}
+}
+
+// The queue list reads all its jobs in one go, also when there are more than fit into one statement.
+func TestGetByIDsReadsManyJobs(t *testing.T) {
+	db, cleanup := setupTestDB(t)
+	defer cleanup()
+	repo := NewSQLiteJobRepository(db)
+	ctx := context.Background()
+	ids := []string{"missing"}
+	for i := range 501 {
+		id := fmt.Sprintf("job-%d", i)
+		ids = append(ids, id)
+		if err := repo.Create(ctx, &job.Job{ID: id, Name: "name of " + id, Status: job.StatusQueued}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := repo.GetByIDs(ctx, ids)
+	if err != nil || len(jobs) != 501 {
+		t.Fatalf("%d jobs, %v", len(jobs), err)
+	}
+	for _, j := range jobs {
+		if j.Name != "name of "+j.ID {
+			t.Fatalf("job %+v", j)
+		}
+	}
+	if jobs, err := repo.GetByIDs(ctx, nil); err != nil || len(jobs) != 0 {
+		t.Fatalf("no IDs: %v, %v", jobs, err)
 	}
 }

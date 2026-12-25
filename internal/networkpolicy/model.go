@@ -1,6 +1,10 @@
 package networkpolicy
 
-import "time"
+import (
+	"slices"
+	"strings"
+	"time"
+)
 
 const MaxSafeInteger int64 = 9007199254740991
 
@@ -70,6 +74,31 @@ type JobNetworkPolicy struct {
 	RetryPolicy                 RetryPolicy             `json:"retryPolicy"`
 	TimeoutPolicy               TimeoutPolicy           `json:"timeoutPolicy"`
 	DirectConnections           *DirectConnectionPolicy `json:"directConnections,omitempty"`
+	// Inherited names the parts the user did not choose for this job. Each start takes them from the current Settings;
+	// the values above are those at the time the job was added. It is empty when the user chose every part, and nil only
+	// for a job added before 0.9.3; omitzero keeps the two apart in the stored JSON.
+	Inherited []string `json:"inherited,omitzero"`
+}
+
+// Parts of a job's network policy that can come from Settings, as named in JobNetworkPolicy.Inherited.
+const (
+	PartProxy             = "proxy"
+	PartUserAgent         = "userAgent"
+	PartHTTPHeaders       = "httpHeaders"
+	PartRetryPolicy       = "retryPolicy"
+	PartTimeoutPolicy     = "timeoutPolicy"
+	PartDirectConnections = "directConnections"
+)
+
+// Inherits reports whether part comes from the current Settings.
+func (p JobNetworkPolicy) Inherits(part string) bool {
+	return slices.Contains(p.Inherited, part)
+}
+
+// SameServer reports whether both are the same custom proxy used with the same user name.
+func (p ProxyPolicy) SameServer(other ProxyPolicy) bool {
+	return p.Mode == ProxyModeCustom && other.Mode == ProxyModeCustom && p.Protocol == other.Protocol &&
+		strings.EqualFold(p.Host, other.Host) && p.Port == other.Port && p.Username == other.Username
 }
 
 // JobNetworkPolicyOverride is used at creation time. Nil fields inherit defaults.

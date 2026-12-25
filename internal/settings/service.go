@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -824,90 +826,104 @@ func (s *SettingsService) ValidateUpdate(ctx context.Context, req *UpdateSetting
 	return nil
 }
 
+// ResolveJobPolicy makes the network policy a new job is stored with and the one its engine starts with. What the user
+// did not choose for the job is marked as inherited. The stored policy never contains a secret.
 func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType string, override *networkpolicy.JobNetworkPolicyOverride) (networkpolicy.JobNetworkPolicy, *networkpolicy.RuntimePolicy, error) {
 	st, err := s.GetSettings(ctx)
 	if err != nil {
 		return networkpolicy.JobNetworkPolicy{}, nil, err
 	}
+	if override == nil {
+		override = &networkpolicy.JobNetworkPolicyOverride{}
+	}
+	if jobType == "torrent" && (override.Proxy != nil || override.UserAgent != nil || override.HTTPHeaders != nil ||
+		override.RetryPolicy != nil || override.TimeoutPolicy != nil || override.DirectConnections != nil) {
+		return networkpolicy.JobNetworkPolicy{}, nil, fmt.Errorf("requested network control is not supported for torrent jobs")
+	}
+	if jobType != "torrent" && override.UploadLimitBytesPerSecond != nil {
+		return networkpolicy.JobNetworkPolicy{}, nil, fmt.Errorf("per-job upload limits are supported only for torrent jobs")
+	}
+	if jobType == "media" && override.DirectConnections != nil {
+		return networkpolicy.JobNetworkPolicy{}, nil, fmt.Errorf("connection split controls are unsupported for media jobs")
+	}
+
 	p := networkpolicy.JobNetworkPolicy{
-		DownloadLimitBytesPerSecond: 0,
-		Proxy:                       st.Network.Proxy, UserAgent: st.Network.UserAgent,
+		Proxy: st.Network.Proxy, UserAgent: st.Network.UserAgent,
 		HTTPHeaders: append([]networkpolicy.HTTPHeader(nil), st.Network.HTTPHeaders...),
 		RetryPolicy: st.Network.RetryPolicy, TimeoutPolicy: st.Network.TimeoutPolicy,
+		Inherited: []string{},
 	}
-	if jobType == "torrent" {
+	inherit := func(part string, chosen bool) {
+		if !chosen && jobType != "torrent" {
+			p.Inherited = append(p.Inherited, part)
+		}
+	}
+	switch jobType {
+	case "torrent":
 		p.DownloadLimitBytesPerSecond = st.Torrent.DownloadLimitBytesPerSecond
 		p.UploadLimitBytesPerSecond = st.Torrent.UploadLimitBytesPerSecond
 		p.Proxy = networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeDisabled}
-	} else if jobType == "download" {
+	case "download":
 		direct := st.Network.DirectConnections
 		p.DirectConnections = &direct
+		inherit(networkpolicy.PartDirectConnections, override.DirectConnections != nil)
 	}
-	runtime := &networkpolicy.RuntimePolicy{HeaderValues: map[string]string{}}
-	if override != nil {
-		if override.DownloadLimitBytesPerSecond != nil {
-			p.DownloadLimitBytesPerSecond = *override.DownloadLimitBytesPerSecond
+	if override.DownloadLimitBytesPerSecond != nil {
+		p.DownloadLimitBytesPerSecond = *override.DownloadLimitBytesPerSecond
+	}
+	if override.UploadLimitBytesPerSecond != nil {
+		p.UploadLimitBytesPerSecond = *override.UploadLimitBytesPerSecond
+	}
+	newPassword := override.ProxyPassword != nil && *override.ProxyPassword != ""
+	ownProxy := override.Proxy != nil || newPassword || override.ClearProxyPassword
+	if override.Proxy != nil {
+		proxy := *override.Proxy
+		// Whether there is a password is known here, not by the client.
+		proxy.HasPassword, proxy.SecretSource = false, ""
+		if proxy.SameServer(st.Network.Proxy) && !newPassword && !override.ClearProxyPassword {
+			// The proxy of Settings, sent without its password: the client only knows that there is one.
+			proxy.HasPassword, proxy.SecretSource = st.Network.Proxy.HasPassword, st.Network.Proxy.SecretSource
+			if len(proxy.NoProxy) == 0 || slices.Equal(proxy.NoProxy, st.Network.Proxy.NoProxy) {
+				proxy, ownProxy = st.Network.Proxy, false
+			}
 		}
-		if override.UploadLimitBytesPerSecond != nil {
-			p.UploadLimitBytesPerSecond = *override.UploadLimitBytesPerSecond
-		}
-		if override.Proxy != nil {
-			p.Proxy = *override.Proxy
-		}
-		if override.UserAgent != nil {
-			p.UserAgent = *override.UserAgent
-		}
-		if override.HTTPHeaders != nil {
-			p.HTTPHeaders = append([]networkpolicy.HTTPHeader(nil), (*override.HTTPHeaders)...)
-		}
-		if override.RetryPolicy != nil {
-			p.RetryPolicy = *override.RetryPolicy
-		}
-		if override.TimeoutPolicy != nil {
-			p.TimeoutPolicy = *override.TimeoutPolicy
-		}
-		if override.DirectConnections != nil {
-			d := *override.DirectConnections
-			p.DirectConnections = &d
-		}
+		p.Proxy = proxy
+	}
+	inherit(networkpolicy.PartProxy, ownProxy)
+	if override.UserAgent != nil {
+		p.UserAgent = *override.UserAgent
+	}
+	inherit(networkpolicy.PartUserAgent, override.UserAgent != nil)
+	if override.HTTPHeaders != nil {
+		p.HTTPHeaders = append([]networkpolicy.HTTPHeader(nil), (*override.HTTPHeaders)...)
+	}
+	inherit(networkpolicy.PartHTTPHeaders, override.HTTPHeaders != nil)
+	if override.RetryPolicy != nil {
+		p.RetryPolicy = *override.RetryPolicy
+	}
+	inherit(networkpolicy.PartRetryPolicy, override.RetryPolicy != nil)
+	if override.TimeoutPolicy != nil {
+		p.TimeoutPolicy = *override.TimeoutPolicy
+	}
+	inherit(networkpolicy.PartTimeoutPolicy, override.TimeoutPolicy != nil)
+	if override.DirectConnections != nil {
+		direct := *override.DirectConnections
+		p.DirectConnections = &direct
 	}
 	if err := networkpolicy.ValidateNetworkPolicy(&p); err != nil {
 		return p, nil, err
 	}
-	if jobType == "torrent" && override != nil &&
-		(override.Proxy != nil || override.UserAgent != nil || override.HTTPHeaders != nil ||
-			override.RetryPolicy != nil || override.TimeoutPolicy != nil || override.DirectConnections != nil) {
-		return p, nil, fmt.Errorf("requested network control is not supported for torrent jobs")
-	}
-	if jobType != "torrent" && override != nil && override.UploadLimitBytesPerSecond != nil {
-		return p, nil, fmt.Errorf("per-job upload limits are supported only for torrent jobs")
-	}
-	if jobType == "media" && override != nil && override.DirectConnections != nil {
-		return p, nil, fmt.Errorf("connection split controls are unsupported for media jobs")
-	}
-	if jobType == "download" && p.Proxy.Mode == networkpolicy.ProxyModeCustom && p.Proxy.Protocol != networkpolicy.ProxyProtocolHTTP {
-		return p, nil, fmt.Errorf("direct downloads support only custom HTTP proxies")
-	}
-	if p.Proxy.SecretSource == "environment" {
-		runtime.ProxyPassword = os.Getenv("DEFAULT_PROXY_PASSWORD")
-	} else if p.Proxy.HasPassword && s.secrets != nil {
-		runtime.ProxyPassword, err = s.secrets.Get(ctx, "settings", "global", "proxy_password")
-		if err != nil {
-			return p, nil, err
-		}
-	}
-	if override != nil && override.ProxyPassword != nil && *override.ProxyPassword != "" {
+
+	if newPassword {
 		if s.secrets == nil || !s.secrets.Available() {
 			return p, nil, securestore.ErrUnavailable
 		}
-		runtime.ProxyPassword = *override.ProxyPassword
 		p.Proxy.HasPassword = true
 		p.Proxy.SecretSource = "encrypted"
-		if err := s.secrets.Put(ctx, "job", jobID, "proxy_password", runtime.ProxyPassword); err != nil {
+		if err := s.secrets.Put(ctx, "job", jobID, "proxy_password", *override.ProxyPassword); err != nil {
 			return p, nil, err
 		}
-	} else if override != nil && override.ClearProxyPassword {
-		runtime.ProxyPassword = ""
+	} else if override.ClearProxyPassword {
 		p.Proxy.HasPassword = false
 		p.Proxy.SecretSource = ""
 		if s.secrets != nil {
@@ -919,7 +935,6 @@ func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType s
 	for i := range p.HTTPHeaders {
 		h := &p.HTTPHeaders[i]
 		if !h.Sensitive {
-			runtime.HeaderValues[strings.ToLower(h.Name)] = h.Value
 			continue
 		}
 		if h.ClearValue {
@@ -944,43 +959,97 @@ func (s *SettingsService) ResolveJobPolicy(ctx context.Context, jobID, jobType s
 			if err := s.secrets.Put(ctx, "job", jobID, "header:"+strings.ToLower(h.Name), value); err != nil {
 				return p, nil, err
 			}
-			runtime.HeaderValues[strings.ToLower(h.Name)] = value
 			h.HasValue = true
 			h.Value = ""
 		}
 	}
-	runtime.Policy = p
+	runtime, err := s.RuntimePolicyForJob(ctx, jobID, p)
+	if err != nil {
+		return p, nil, err
+	}
 	return p, runtime, nil
 }
 
+// RuntimePolicyForJob makes the policy an engine starts or continues a job with: the parts the user chose for the job,
+// and the current Settings for the inherited ones. A secret that is missing or cannot be read is left out; the job then
+// starts without it and the server or proxy says what is wrong.
 func (s *SettingsService) RuntimePolicyForJob(ctx context.Context, jobID string, p networkpolicy.JobNetworkPolicy) (*networkpolicy.RuntimePolicy, error) {
-	runtime := &networkpolicy.RuntimePolicy{Policy: p, HeaderValues: map[string]string{}}
-	if p.Proxy.HasPassword {
-		if p.Proxy.SecretSource == "environment" {
-			runtime.ProxyPassword = os.Getenv("DEFAULT_PROXY_PASSWORD")
-		} else if s.secrets != nil {
-			value, err := s.secrets.Get(ctx, "job", jobID, "proxy_password")
-			if err != nil {
-				return nil, err
-			}
-			runtime.ProxyPassword = value
-		}
+	st, err := s.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	runtime := &networkpolicy.RuntimePolicy{HeaderValues: map[string]string{}}
+
+	runtime.ProxyPassword = s.jobProxyPassword(ctx, jobID, p, st.Network.Proxy)
+	if p.Inherits(networkpolicy.PartProxy) {
+		p.Proxy = st.Network.Proxy
+	}
+	if p.Inherits(networkpolicy.PartUserAgent) {
+		p.UserAgent = st.Network.UserAgent
+	}
+	headerScope, headerOwner := "job", jobID
+	if p.Inherits(networkpolicy.PartHTTPHeaders) {
+		p.HTTPHeaders = st.Network.HTTPHeaders
+		headerScope, headerOwner = "settings", "global"
 	}
 	for _, h := range p.HTTPHeaders {
+		value := h.Value
 		if h.Sensitive {
-			if s.secrets == nil {
-				return nil, securestore.ErrUnavailable
-			}
-			value, err := s.secrets.Get(ctx, "job", jobID, "header:"+strings.ToLower(h.Name))
-			if err != nil {
-				return nil, err
-			}
+			value = s.readSecret(ctx, headerScope, headerOwner, "header:"+strings.ToLower(h.Name))
+		}
+		if value != "" {
 			runtime.HeaderValues[strings.ToLower(h.Name)] = value
-		} else {
-			runtime.HeaderValues[strings.ToLower(h.Name)] = h.Value
 		}
 	}
+	if p.Inherits(networkpolicy.PartRetryPolicy) {
+		p.RetryPolicy = st.Network.RetryPolicy
+	}
+	if p.Inherits(networkpolicy.PartTimeoutPolicy) {
+		p.TimeoutPolicy = st.Network.TimeoutPolicy
+	}
+	if p.Inherits(networkpolicy.PartDirectConnections) {
+		direct := st.Network.DirectConnections
+		p.DirectConnections = &direct
+	}
+	runtime.Policy = p
 	return runtime, nil
+}
+
+// jobProxyPassword finds the password for a job's proxy: the one entered for the job, else the one of Settings when the
+// job uses that same proxy. The password of Settings is never given to another proxy.
+func (s *SettingsService) jobProxyPassword(ctx context.Context, jobID string, p networkpolicy.JobNetworkPolicy, settingsProxy networkpolicy.ProxyPolicy) string {
+	if !p.Inherits(networkpolicy.PartProxy) {
+		if p.Proxy.HasPassword {
+			if password := s.readSecret(ctx, "job", jobID, "proxy_password"); password != "" {
+				return password
+			}
+		} else if p.Inherited != nil {
+			return "" // the user wants none; jobs added before 0.9.3 do not say
+		}
+		if !p.Proxy.SameServer(settingsProxy) {
+			return ""
+		}
+	}
+	if settingsProxy.SecretSource == "environment" {
+		return os.Getenv("DEFAULT_PROXY_PASSWORD")
+	}
+	if settingsProxy.HasPassword {
+		return s.readSecret(ctx, "settings", "global", "proxy_password")
+	}
+	return ""
+}
+
+// readSecret returns a stored secret, or "" when there is none or it cannot be read.
+func (s *SettingsService) readSecret(ctx context.Context, scope, owner, field string) string {
+	if s.secrets == nil {
+		return ""
+	}
+	value, err := s.secrets.Get(ctx, scope, owner, field)
+	if err != nil {
+		log.Printf("settings: the stored %s for %s %s cannot be read: %v", field, scope, owner, err)
+		return ""
+	}
+	return value
 }
 
 func (s *SettingsService) RuntimeGlobalNetworkPolicy(ctx context.Context) (*networkpolicy.RuntimePolicy, error) {

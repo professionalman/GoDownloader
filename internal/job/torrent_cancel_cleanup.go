@@ -6,8 +6,8 @@ import (
 )
 
 // removeOwnedTorrentAfterCancel removes the torrent GoDownloader added to qBittorrent (to fetch metadata) for a job
-// cancelled before its download started (awaiting file selection). C2b, Stage C: that cancel used to leave the torrent
-// behind in the user's shared qBittorrent.
+// cancelled before its download started (while its metadata was fetched or it awaited file selection). C2b, Stage C: that
+// cancel used to leave the torrent behind in the user's shared qBittorrent.
 //
 // TOR-EXT ownership rule: only a torrent proven to be this job's - category "godownloader" AND the job-ID tag - is
 // removed, and never with its files. An external, unowned or ambiguous torrent is left untouched. Failures are logged;

@@ -55,6 +55,7 @@ func (m *Monitor) recordEngineOutage(ctx context.Context, j *Job, cause error) {
 	stateLock := m.manager.jobStateLock(j.ID)
 	stateLock.Lock()
 	defer stateLock.Unlock()
+	m.manager.refreshFromActive(j)
 	observed := j.Status
 	j.Error = activeEngineWaitingMessage(j.Engine, cause)
 	j.SpeedBytesPerSecond = 0
