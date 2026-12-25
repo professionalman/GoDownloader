@@ -16,6 +16,7 @@ vi.mock('../api', () => ({
   getTrackerSources: vi.fn().mockResolvedValue([]),
   getDesktopPreferences: vi.fn().mockResolvedValue(null),
   hasSupportBundle: vi.fn().mockReturnValue(false),
+  hasBrowserConnections: () => false,
   exportSupportBundle: vi.fn(),
 }));
 
