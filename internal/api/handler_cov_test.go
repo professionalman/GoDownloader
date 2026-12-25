@@ -176,6 +176,8 @@ func TestCovJobRoutes_ErrorMapping(t *testing.T) {
 		{"resolve empty", "POST", "/api/v1/capabilities/resolve", `{}`, 400, job.ErrInvalidRequest},
 		{"resolve wrong type", "POST", "/api/v1/capabilities/resolve", `{"source":42}`, 400, job.ErrInvalidRequest},
 		{"resolve empty string", "POST", "/api/v1/capabilities/resolve", `{"source":""}`, 400, job.ErrInvalidRequest},
+		{"folder without link", "POST", "/api/v1/folders/list", `{}`, 400, job.ErrInvalidRequest},
+		{"folder of another site", "POST", "/api/v1/folders/list", `{"source":"https://example.com/"}`, 400, job.ErrInvalidURL},
 		{"resolve empty array", "POST", "/api/v1/capabilities/resolve", `{"source":[]}`, 400, job.ErrInvalidRequest},
 		{"tracker sources unavailable", "GET", "/api/v1/tracker-sources", "", 500, job.ErrInternalError},
 		{"tracker create unavailable", "POST", "/api/v1/tracker-sources", `{}`, 500, job.ErrInternalError},

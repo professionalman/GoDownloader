@@ -20,11 +20,7 @@ func Address(source string) string {
 		return source
 	}
 	// "confirm" answers the question whether a file that is too large for Google's virus scan is wanted anyway.
-	address := "https://" + driveFiles + "/download?id=" + id + "&export=download&confirm=t"
-	if key := u.Query().Get("resourcekey"); key != "" { // needed for some files that were shared before 2021
-		address += "&resourcekey=" + url.QueryEscape(key)
-	}
-	return address
+	return "https://" + driveFiles + "/download?id=" + id + "&export=download&confirm=t" + resourceKey(u)
 }
 
 // IsDriveFile reports whether source leads to a single file on Google Drive.
@@ -35,20 +31,16 @@ func IsDriveFile(source string) bool {
 
 // Problem says why nothing can be downloaded from a share link, or "".
 func Problem(source string) string {
+	if IsDriveFolder(source) {
+		return "This link leads to a folder on Google Drive. Paste it alone into the box of GoDownloader, then you can choose the files."
+	}
 	u, parts := parse(source)
-	if u == nil {
+	if u == nil || u.Hostname() != "docs.google.com" {
 		return ""
 	}
-	switch u.Hostname() {
-	case "drive.google.com":
-		if len(parts) > 1 && parts[len(parts)-2] == "folders" || len(parts) > 0 && parts[0] == "folderview" {
-			return "This link leads to a folder on Google Drive. GoDownloader can only load single files: open the folder in your browser and copy the link of each file."
-		}
-	case "docs.google.com":
-		if len(parts) > 2 && parts[1] == "d" && (parts[0] == "document" || parts[0] == "spreadsheets" || parts[0] == "presentation") {
-			if len(parts) == 3 || parts[3] == "edit" || parts[3] == "view" || parts[3] == "preview" {
-				return "This is a Google document, not a file. Open it in your browser and use File > Download."
-			}
+	if len(parts) > 2 && parts[1] == "d" && (parts[0] == "document" || parts[0] == "spreadsheets" || parts[0] == "presentation") {
+		if len(parts) == 3 || parts[3] == "edit" || parts[3] == "view" || parts[3] == "preview" {
+			return "This is a Google document, not a file. Open it in your browser and use File > Download."
 		}
 	}
 	return ""

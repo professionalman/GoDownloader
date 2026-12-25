@@ -24,6 +24,7 @@ import (
 	"downloader/internal/networkpolicy"
 	"downloader/internal/securestore"
 	"downloader/internal/settings"
+	"downloader/internal/sharelink"
 	"downloader/internal/storage"
 	"downloader/internal/supportbundle"
 
@@ -525,6 +526,15 @@ func (s *DesktopService) ResolveCapabilities(sourceJSON string) (networkpolicy.J
 		return networkpolicy.JobCapabilities{}, makeIPCError(job.ErrInvalidRequest, "at least one source is required")
 	}
 	return s.app.Manager().ResolveCapabilities(sources), nil
+}
+
+// ListSharedFolder lists the files of a folder that is shared on Google Drive.
+func (s *DesktopService) ListSharedFolder(ctx context.Context, source string) (*sharelink.Folder, error) {
+	folder, err := s.app.Manager().ListFolder(ctx, source)
+	if err != nil {
+		return nil, toIPCError(err)
+	}
+	return folder, nil
 }
 
 func (s *DesktopService) GetJobCapabilities(id string) (networkpolicy.JobCapabilities, error) {

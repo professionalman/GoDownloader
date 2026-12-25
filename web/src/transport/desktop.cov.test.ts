@@ -20,7 +20,7 @@ vi.mock('../bindings/downloader/cmd/desktop/desktopservice', () => {
     'DeleteMediaCookies', 'GetSyncSnapshot', 'GetEventsAfter', 'GetYtdlpToolStatus', 'GetMediaDependencyStatus',
     'InstallYtdlp', 'UpdateYtdlp', 'CheckYtdlpUpdate', 'GetDesktopPreferences', 'SetCloseToTray', 'SetAutostart',
     'ExportSupportBundle', 'GetAppVersion', 'RecordDiagnosticDelivery', 'RecordStateSyncCompleted',
-    'PickFolder', 'ShowJobFile', 'GetBrowserSettings', 'SetBrowserConnected', 'OpenExtensionFolder',
+    'PickFolder', 'ShowJobFile', 'GetBrowserSettings', 'SetBrowserConnected', 'OpenExtensionFolder', 'ListSharedFolder',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -69,6 +69,7 @@ describe('DesktopBackendClient IPC mapping', () => {
       call: () => client.jobs.startTorrent('j', [{ index: 1, selected: false } as never], policy),
       args: ['j', JSON.stringify([{ index: 1, selected: false }]), JSON.stringify(policy)],
     },
+    { name: 'jobs.listSharedFolder', ipc: 'ListSharedFolder', call: () => client.jobs.listSharedFolder('f'), args: ['f'] },
     { name: 'jobs.stopSeeding', ipc: 'StopSeeding', call: () => client.jobs.stopSeeding('j'), args: ['j'] },
     { name: 'jobs.getCapabilities', ipc: 'GetCapabilities', call: () => client.jobs.getCapabilities(), args: [] },
     {

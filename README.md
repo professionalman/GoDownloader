@@ -39,16 +39,17 @@ Paste a link and GoDownloader chooses the right way by itself. You can also past
 
 **From your browser.** With the extension for Chrome, Edge, Brave and other Chromium browsers you right-click a link, a
 picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed, it starts by itself. Switch
-your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It is not in the web stores
-yet, so you load it by hand and leave the developer mode of the browser's extensions page on.
+your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It comes with GoDownloader and
+not from a web store, so you load it by hand and leave the developer mode of the browser's extensions page on.
 
 **Files.** GoDownloader uses up to 4 connections to a server, which is faster where a server limits each one. After a lost
 connection, a restart of the PC or a pause it continues where it stopped, when the server supports that. When a sign-in page
 arrives instead of the file, it tells you instead of saving the page. If a link does not work with the built-in engine, you
 can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads**; you install and start aria2 yourself.
 
-**Google Drive.** Paste the share link of a file that is shared with "Anyone with the link". GoDownloader loads the file
-itself, always with the built-in engine.
+**Google Drive.** Paste the share link of a file or a folder that is shared with "Anyone with the link". For a folder,
+GoDownloader lists the files in it and in all folders below it. You choose which ones to download, and they are saved in the
+same folders as on Google Drive. The built-in engine always does this.
 
 **Videos.** After you install yt-dlp, FFmpeg or Deno, quit GoDownloader with its icon next to the clock and start it again.
 Only then are they used. You choose the quality before the download starts, and subtitles where the page offers them. Some
@@ -102,8 +103,9 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 - FTP links are not supported by the built-in engine.
 - A video starts again from the beginning after a crash, and if you use **Retry** after an error. It continues after a pause and
   after you quit GoDownloader. Live streams cannot be paused. While it loads, a video can take up twice its size on the drive.
-- From Google Drive, single files can be loaded that are shared with "Anyone with the link", but no folders and no Google
-  documents.
+- From Google Drive, only files and folders can be loaded that are shared with "Anyone with the link", and no Google documents
+  (Docs, Sheets, Slides). Google offers no official list of a folder without an account, so this can stop working when Google
+  changes its pages. The list shows no file sizes.
 - qBittorrent is not included and must be installed and running for torrents.
 - The browser extension does not take over downloads by itself and does not pass on your sign-in, so a file behind a sign-in
   may not load. There is no extension for Firefox.

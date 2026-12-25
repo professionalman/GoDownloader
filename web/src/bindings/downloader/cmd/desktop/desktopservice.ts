@@ -25,6 +25,9 @@ import * as networkpolicy$0 from "../../internal/networkpolicy/models.js";
 import * as settings$0 from "../../internal/settings/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as sharelink$0 from "../../internal/sharelink/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as storage$0 from "../../internal/storage/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -254,6 +257,13 @@ export function InstallUpdate(): $CancellablePromise<void> {
  */
 export function InstallYtdlp(): $CancellablePromise<toolmanager$0.AcquisitionResult | null> {
     return $Call.ByID(3428952607);
+}
+
+/**
+ * ListSharedFolder lists the files of a folder that is shared on Google Drive.
+ */
+export function ListSharedFolder(source: string): $CancellablePromise<sharelink$0.Folder | null> {
+    return $Call.ByID(3753932452, source);
 }
 
 /**

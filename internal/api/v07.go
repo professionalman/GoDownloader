@@ -40,6 +40,23 @@ func (h *Handler) ResolveCapabilities(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h.manager.ResolveCapabilities(sources))
 }
 
+// ListSharedFolder handles POST /api/v1/folders/list: the files of a folder that is shared on Google Drive.
+func (h *Handler) ListSharedFolder(w http.ResponseWriter, r *http.Request) {
+	var request struct {
+		Source string `json:"source"`
+	}
+	if err := decodeStrictJSON(r, &request); err != nil || request.Source == "" {
+		writeError(w, http.StatusBadRequest, job.ErrInvalidRequest, "source is required")
+		return
+	}
+	folder, err := h.manager.ListFolder(r.Context(), request.Source)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, folder)
+}
+
 func (h *Handler) GetJobCapabilities(w http.ResponseWriter, r *http.Request) {
 	result, err := h.manager.JobCapabilities(r.Context(), mux.Vars(r)["id"])
 	if err != nil {

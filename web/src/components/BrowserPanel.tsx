@@ -84,7 +84,7 @@ export function BrowserPanel() {
         <section className="space-y-3 border-t border-border pt-4" aria-labelledby="add-extension-title">
           <div>
             <h4 id="add-extension-title" className="text-sm font-semibold tracking-tight">Add the extension to your browser</h4>
-            <p className="mt-0.5 text-xs text-muted-foreground">It is not in the web stores yet, so it is added by hand. You need to do this once for each browser.</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">It comes with GoDownloader and not from a web store, so it is added by hand. You need to do this once for each browser.</p>
           </div>
           <ol className="list-decimal space-y-3 pl-5 text-sm">
             <li>

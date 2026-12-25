@@ -3,6 +3,8 @@ import * as DesktopService from '../bindings/downloader/cmd/desktop/desktopservi
 import type {
   Job,
   JobPriority,
+  BatchInput,
+  SharedFolder,
   CreateBatchResponse,
   BulkAction,
   BulkActionResponse,
@@ -251,16 +253,7 @@ class DesktopJobsOperations implements JobsOperations {
   }
 
   async createBatchJobs(
-    inputs: {
-      source: string;
-      priority?: JobPriority;
-      categoryId?: string;
-      destinationDir?: string;
-      conflictPolicy?: FilenameConflictPolicy;
-      networkPolicy?: JobNetworkPolicyOverride;
-      seedingPolicy?: SeedingPolicy;
-      trackers?: string[];
-    }[]
+    inputs: BatchInput[]
   ): Promise<CreateBatchResponse> {
     const res = await DesktopService.CreateBatchJobs(
       JSON.stringify({ inputs })
@@ -367,6 +360,11 @@ class DesktopJobsOperations implements JobsOperations {
   async getCapabilities(): Promise<{ profiles: Record<string, JobCapabilities> }> {
     const res = await DesktopService.GetCapabilities().catch(wrapIpcError);
     return res as unknown as { profiles: Record<string, JobCapabilities> };
+  }
+
+  async listSharedFolder(source: string): Promise<SharedFolder> {
+    const res = await DesktopService.ListSharedFolder(source).catch(wrapIpcError);
+    return res as unknown as SharedFolder;
   }
 
   async resolveCapabilities(source: string | string[]): Promise<JobCapabilities> {

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"downloader/internal/filename"
 	"downloader/internal/networkpolicy"
 	"downloader/internal/securestore"
 	"downloader/internal/settings"
@@ -534,6 +535,10 @@ type CreateOptions struct {
 	NetworkPolicy  *networkpolicy.JobNetworkPolicyOverride
 	SeedingPolicy  *networkpolicy.SeedingPolicy
 	Trackers       []string
+	// Name is shown until the server tells the real one.
+	Name string
+	// Subfolder is a folder in the destination, its elements divided by "/".
+	Subfolder string
 }
 
 func (m *Manager) resolveJobStorage(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, needsWorkDir bool) (*storage.StorageResolution, error) {
@@ -641,6 +646,9 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	if resErr != nil {
 		return nil, &AppError{Code: ErrInvalidStorageSelection, Message: resErr.Error()}
 	}
+	if subfolder := filename.SafeFolders(opts.Subfolder); subfolder != "" {
+		res.DestinationDir = filepath.Join(res.DestinationDir, filepath.FromSlash(subfolder))
+	}
 
 	// Extract filename from URL
 	name := path.Base(u.Path)
@@ -649,6 +657,9 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	}
 	if sharelink.IsDriveFile(source) {
 		name = "Google Drive file" // until Google tells its name
+	}
+	if given := filename.Safe(opts.Name); given != "" {
+		name = given
 	}
 
 	now := time.Now()
@@ -774,6 +785,28 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	return j, nil
 }
 
+// ListFolder lists the files of a shared folder, so that the user can choose which ones to download.
+func (m *Manager) ListFolder(ctx context.Context, source string) (*sharelink.Folder, error) {
+	if !sharelink.IsDriveFolder(source) {
+		return nil, &AppError{Code: ErrInvalidURL, Message: "This is not the link of a folder on Google Drive."}
+	}
+	engine, _ := m.engines.Get(string(EngineFamilyNativeHTTP))
+	reader, ok := engine.(interface {
+		ListFolder(ctx context.Context, runtime *networkpolicy.RuntimePolicy, source string) (*sharelink.Folder, error)
+	})
+	if !ok {
+		return nil, &AppError{Code: ErrEngineError, Message: "The built-in engine is not available."}
+	}
+	var runtime *networkpolicy.RuntimePolicy
+	if m.settings != nil {
+		var err error
+		if runtime, err = m.settings.RuntimeGlobalNetworkPolicy(ctx); err != nil {
+			return nil, &AppError{Code: ErrInternalError, Message: "the network settings could not be read: " + err.Error()}
+		}
+	}
+	return reader.ListFolder(ctx, runtime, source)
+}
+
 // CreateBatch creates multiple jobs best-effort from a batch submission.
 func (m *Manager) CreateBatch(ctx context.Context, req CreateBatchRequest) (*CreateBatchResponse, error) {
 	if len(req.Inputs) == 0 && len(req.Sources) > 0 {
@@ -843,6 +876,8 @@ func (m *Manager) CreateBatch(ctx context.Context, req CreateBatchRequest) (*Cre
 			NetworkPolicy:  firstNonNilNetwork(input.NetworkPolicy, req.NetworkPolicy),
 			SeedingPolicy:  firstNonNilSeeding(input.SeedingPolicy, req.SeedingPolicy),
 			Trackers:       firstNonEmptyTrackers(input.Trackers, req.Trackers),
+			Name:           input.Name,
+			Subfolder:      input.Subfolder,
 		})
 
 		if err != nil {

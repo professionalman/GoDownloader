@@ -107,6 +107,7 @@ func NewRouter(cfg *config.Config, manager *job.Manager, sseHandler *events.SSEH
 	api.HandleFunc("/settings", h.UpdateSettings).Methods("PUT")
 	api.HandleFunc("/capabilities", h.GetCapabilities).Methods("GET")
 	api.HandleFunc("/capabilities/resolve", h.ResolveCapabilities).Methods("POST")
+	api.HandleFunc("/folders/list", h.ListSharedFolder).Methods("POST")
 	api.HandleFunc("/tracker-sources", h.GetTrackerSources).Methods("GET")
 	api.HandleFunc("/tracker-sources", h.CreateTrackerSource).Methods("POST")
 	api.HandleFunc("/tracker-sources/refresh", h.RefreshAllTrackerSources).Methods("POST")

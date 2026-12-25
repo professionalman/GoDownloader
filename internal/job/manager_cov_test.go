@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"downloader/internal/networkpolicy"
+	"downloader/internal/sharelink"
 )
 
 // listQueue is a fakeQueueRepo whose List returns its entries (sorted by position), with injectable failures.
@@ -137,6 +138,60 @@ func TestCov_CreateValidationAndFallback(t *testing.T) {
 	j, err = m.Create(ctx, "https://example.com/c.zip")
 	if err != nil || j.Status != StatusFailed || !strings.Contains(j.Error, "not available") || countEvents(bus, EventJobFailed, j.ID) != 1 {
 		t.Fatalf("missing engine must fail the job: %+v %v", j, err)
+	}
+}
+
+func TestCreateBatchOfASharedFolder(t *testing.T) {
+	ctx := context.Background()
+	m, _, _, cleanup, _ := setupManagerTest(t)
+	defer cleanup()
+	m.SetQueueRepository(&fakeQueueRepo{entries: map[string]*QueueEntry{}})
+	m.SetScheduler(NewScheduler(m.repo, &fakeQueueRepo{}, func(context.Context) int { return 1 }, nil))
+	dir := t.TempDir()
+	const link = "https://drive.google.com/file/d/1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO/view"
+	resp, err := m.CreateBatch(ctx, CreateBatchRequest{DestinationDir: dir, Inputs: []BatchInput{
+		{Source: link, Name: "one.mp4", Subfolder: "Course/Week 1"},
+		{Source: link, Name: `..\..\evil.exe`, Subfolder: `..\../C:\Windows/NUL`},
+		{Source: link},
+	}})
+	if err != nil || resp.Created != 3 {
+		t.Fatalf("%+v, %v", resp, err)
+	}
+	for i, want := range []struct{ name, dir string }{
+		{"one.mp4", filepath.Join(dir, "Course", "Week 1")},
+		{"evil.exe", filepath.Join(dir, ".._", "C__Windows", "_NUL")},
+		{"Google Drive file", dir},
+	} {
+		if j := resp.Items[i].Job; j.Name != want.name || j.DestinationDir != want.dir {
+			t.Errorf("%d: %q in %s, want %q in %s", i, j.Name, j.DestinationDir, want.name, want.dir)
+		}
+	}
+}
+
+type folderEngine struct {
+	*fakeEngine
+	runtime *networkpolicy.RuntimePolicy
+}
+
+func (e *folderEngine) ListFolder(_ context.Context, runtime *networkpolicy.RuntimePolicy, _ string) (*sharelink.Folder, error) {
+	e.runtime = runtime
+	return &sharelink.Folder{Name: "Course"}, nil
+}
+
+func TestListFolder(t *testing.T) {
+	ctx := context.Background()
+	m, _, _, cleanup, _ := setupManagerTest(t)
+	defer cleanup()
+	const folder = "https://drive.google.com/drive/folders/1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO"
+	_, err := m.ListFolder(ctx, "https://example.com/")
+	requireAppCode(t, err, ErrInvalidURL)
+	engines := m.engines.(*fakeEngineRegistry).engines
+	delete(engines, string(EngineFamilyNativeHTTP))
+	_, err = m.ListFolder(ctx, folder)
+	requireAppCode(t, err, ErrEngineError)
+	engines[string(EngineFamilyNativeHTTP)] = &folderEngine{}
+	if got, err := m.ListFolder(ctx, folder); err != nil || got.Name != "Course" {
+		t.Fatalf("%+v, %v", got, err)
 	}
 }
 

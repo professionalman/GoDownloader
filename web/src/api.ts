@@ -1,6 +1,8 @@
 import type {
   Job,
   JobPriority,
+  BatchInput,
+  SharedFolder,
   CreateBatchResponse,
   BulkAction,
   BulkActionResponse,
@@ -91,16 +93,7 @@ export async function createJob(
 }
 
 export async function createBatchJobs(
-  inputs: {
-    source: string;
-    priority?: JobPriority;
-    categoryId?: string;
-    destinationDir?: string;
-    conflictPolicy?: FilenameConflictPolicy;
-    networkPolicy?: JobNetworkPolicyOverride;
-    seedingPolicy?: SeedingPolicy;
-    trackers?: string[];
-  }[]
+  inputs: BatchInput[]
 ): Promise<CreateBatchResponse> {
   return getBackendClient().jobs.createBatchJobs(inputs);
 }
@@ -198,6 +191,10 @@ export async function stopSeeding(jobId: string): Promise<Job> {
 
 export async function getCapabilities(): Promise<{ profiles: Record<string, JobCapabilities> }> {
   return getBackendClient().jobs.getCapabilities();
+}
+
+export async function listSharedFolder(source: string): Promise<SharedFolder> {
+  return getBackendClient().jobs.listSharedFolder(source);
 }
 
 export async function resolveCapabilities(source: string | string[]): Promise<JobCapabilities> {

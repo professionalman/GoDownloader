@@ -214,6 +214,13 @@ describe('HttpBackendClient request mapping', () => {
       body: { files: [{ index: 0, selected: true }], seedingPolicy: { mode: 'ratio', ratio: 2 } },
     },
     { name: 'jobs.stopSeeding', call: () => client.jobs.stopSeeding('j1'), url: '/api/v1/jobs/j1/stop-seeding', method: 'POST' },
+    {
+      name: 'jobs.listSharedFolder',
+      call: () => client.jobs.listSharedFolder('f'),
+      url: '/api/v1/folders/list',
+      method: 'POST',
+      body: { source: 'f' },
+    },
     { name: 'jobs.getCapabilities', call: () => client.jobs.getCapabilities(), url: '/api/v1/capabilities', method: 'GET' },
     {
       name: 'jobs.resolveCapabilities',

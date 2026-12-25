@@ -38,7 +38,7 @@ func TestSanitizeFileName(t *testing.T) {
 	for in, want := range cases {
 		got := sanitizeFileName(in)
 		if strings.HasPrefix(in, "é") {
-			if len(got) > maxNameBytes || !strings.HasSuffix(got, ".zip") || !strings.HasPrefix(got, "é") {
+			if len(got) > 200 || !strings.HasSuffix(got, ".zip") || !strings.HasPrefix(got, "é") {
 				t.Errorf("long name -> %q (%d bytes)", got, len(got))
 			}
 			continue

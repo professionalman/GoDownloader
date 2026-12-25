@@ -125,7 +125,7 @@ func (r *Registry) Detect(rawURL string) string {
 	}
 
 	// Only the built-in engine finds the file behind a share link.
-	if _, ok := r.engines[string(job.EngineFamilyNativeHTTP)]; ok && sharelink.IsDriveFile(rawURL) {
+	if _, ok := r.engines[string(job.EngineFamilyNativeHTTP)]; ok && (sharelink.IsDriveFile(rawURL) || sharelink.IsDriveFolder(rawURL)) {
 		return string(job.EngineFamilyNativeHTTP)
 	}
 

@@ -1,6 +1,8 @@
 import type {
   Job,
   JobPriority,
+  BatchInput,
+  SharedFolder,
   CreateBatchResponse,
   BulkAction,
   BulkActionResponse,
@@ -69,16 +71,7 @@ export interface JobsOperations {
     trackers?: string[]
   ): Promise<Job>;
   createBatchJobs(
-    inputs: {
-      source: string;
-      priority?: JobPriority;
-      categoryId?: string;
-      destinationDir?: string;
-      conflictPolicy?: FilenameConflictPolicy;
-      networkPolicy?: JobNetworkPolicyOverride;
-      seedingPolicy?: SeedingPolicy;
-      trackers?: string[];
-    }[]
+    inputs: BatchInput[]
   ): Promise<CreateBatchResponse>;
   pauseJob(id: string): Promise<Job>;
   resumeJob(id: string): Promise<Job>;
@@ -112,6 +105,7 @@ export interface JobsOperations {
   ): Promise<Job>;
   stopSeeding(jobId: string): Promise<Job>;
   getCapabilities(): Promise<{ profiles: Record<string, JobCapabilities> }>;
+  listSharedFolder(source: string): Promise<SharedFolder>;
   resolveCapabilities(source: string | string[]): Promise<JobCapabilities>;
   getJobCapabilities(jobId: string): Promise<JobCapabilities>;
   updateJobNetwork(

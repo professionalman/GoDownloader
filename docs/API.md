@@ -61,6 +61,7 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 |---|---|---|
 | `PUT` | `/api/v1/jobs/{id}/network` | Update live bandwidth limits |
 | `GET` | `/api/v1/capabilities` | What each engine supports, for example pausing, limits and proxy types |
+| `POST` | `/api/v1/folders/list` | The files of a folder that is shared on Google Drive |
 | `POST` | `/api/v1/capabilities/resolve` | What is possible for one link, or for all links of a batch together |
 | `GET` | `/api/v1/jobs/{id}/capabilities` | What is possible for an existing job in its current state |
 

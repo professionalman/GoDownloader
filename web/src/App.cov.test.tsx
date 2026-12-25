@@ -347,6 +347,19 @@ describe('App download submission', () => {
     await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalled());
   });
 
+  it('sends the names and folders of the files of a shared folder, also for a single file', async () => {
+    m.createBatchJobs.mockResolvedValue({ items: [{ index: 0, job: job('p') }] } as never);
+    await renderApp();
+    const files = [{ name: 'a.mp4', folder: 'Course/Week 1', source: 's1' }];
+    await act(async () => {
+      await props.DownloadForm.onSubmit(['s1'], 'normal', undefined, 'D:\\x', undefined, undefined, undefined, undefined, files);
+    });
+    expect(m.createJob).not.toHaveBeenCalled();
+    expect(m.createBatchJobs).toHaveBeenCalledWith([
+      expect.objectContaining({ source: 's1', name: 'a.mp4', subfolder: 'Course/Week 1', destinationDir: 'D:\\x' }),
+    ]);
+  });
+
   it('creates a batch and keeps only items that produced a job', async () => {
     m.createBatchJobs.mockResolvedValue({
       items: [{ index: 0, job: job('p') }, { index: 1, error: { message: 'bad' } }, { index: 2, job: job('q') }],

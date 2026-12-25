@@ -3,6 +3,8 @@ import type {
   JobPriority,
   CreateJobRequest,
   CreateBatchRequest,
+  BatchInput,
+  SharedFolder,
   CreateBatchResponse,
   BulkAction,
   BulkActionRequest,
@@ -214,16 +216,7 @@ class HttpJobsOperations implements JobsOperations {
   }
 
   async createBatchJobs(
-    inputs: {
-      source: string;
-      priority?: JobPriority;
-      categoryId?: string;
-      destinationDir?: string;
-      conflictPolicy?: FilenameConflictPolicy;
-      networkPolicy?: JobNetworkPolicyOverride;
-      seedingPolicy?: SeedingPolicy;
-      trackers?: string[];
-    }[]
+    inputs: BatchInput[]
   ): Promise<CreateBatchResponse> {
     const body: CreateBatchRequest = { inputs };
     const res = await authFetch(`${API_BASE}/jobs/batch`, {
@@ -354,6 +347,14 @@ class HttpJobsOperations implements JobsOperations {
 
   async getCapabilities(): Promise<{ profiles: Record<string, JobCapabilities> }> {
     return handleResponse(await authFetch(`${API_BASE}/capabilities`));
+  }
+
+  async listSharedFolder(source: string): Promise<SharedFolder> {
+    return handleResponse(await authFetch(`${API_BASE}/folders/list`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source }),
+    }));
   }
 
   async resolveCapabilities(source: string | string[]): Promise<JobCapabilities> {

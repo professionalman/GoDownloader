@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -51,16 +52,16 @@ func TestMultiConnectionDownload(t *testing.T) {
 		fmt.Sprintf("bytes=%d-%d if-range=\"m1\"", 3*size, int64(len(content))-1),
 	}
 	got := rangeRequests(fs)
-	if len(got) != 3 {
-		t.Fatalf("range requests %q", got)
-	}
 	for _, w := range want {
-		found := false
-		for _, g := range got {
-			found = found || g == w
-		}
-		if !found {
+		if !slices.Contains(got, w) {
 			t.Errorf("missing range request %q in %q", w, got)
+		}
+	}
+	// A connection that is finished first helps another one: it loads the end of that range.
+	for _, g := range got {
+		if !slices.ContainsFunc(want, func(w string) bool { return g[strings.Index(g, "-"):] == w[strings.Index(w, "-"):] }) &&
+			!strings.Contains(g, fmt.Sprintf("-%d ", size-1)) {
+			t.Errorf("unexpected range request %q in %q", g, got)
 		}
 	}
 	st.mu.Lock()

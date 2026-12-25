@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Layers, SlidersHorizontal, Settings2 } from 'lucide-react';
 import type {
   AddDownloadsResult,
+  SharedFile,
   AppSettings,
   JobPriority,
   FilenameConflictPolicy,
@@ -12,6 +13,8 @@ import type { SettingsSection } from '../../settingsSections';
 import { errorText, hideCredentials } from '../../downloadUi';
 import { failureAction } from '../../failureActions';
 import { resolveCapabilities } from '../../api';
+import { FolderFileSelector } from '../FolderFileSelector';
+import { isDriveFolder } from './driveFolder';
 import { useDownloadComposer } from './useDownloadComposer';
 import { SourceComposer } from './SourceComposer';
 import { BasicDownloadOptions } from './BasicDownloadOptions';
@@ -37,6 +40,8 @@ export interface DownloadFormProps {
     networkPolicy?: JobNetworkPolicyOverride,
     seedingPolicy?: SeedingPolicy,
     trackers?: string[],
+    /** The files of a shared folder that the sources belong to, in the same order. */
+    files?: SharedFile[],
   ) => Promise<AddDownloadsResult | void>;
   onUploadTorrent?: (
     file: File,
@@ -103,6 +108,7 @@ export function DownloadForm({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [partialResult, setPartialResult] = useState<PartialResult | null>(null);
+  const [openFolder, setOpenFolder] = useState<string | null>(null);
   const [blockedStart, setBlockedStart] = useState<'links' | 'torrent' | null>(null);
 
   // Single expanded toggle state for top-row chevron
@@ -173,7 +179,14 @@ export function DownloadForm({
       blockForDestination('links');
       return;
     }
+    if (sources.length === 1 && isDriveFolder(sources[0])) {
+      setOpenFolder(sources[0]);
+      return;
+    }
+    await submit(sources);
+  };
 
+  const submit = async (sources: string[], files?: SharedFile[]) => {
     setIsSubmitting(true);
     try {
       let capabilities = composer.capabilities;
@@ -218,6 +231,7 @@ export function DownloadForm({
         netPolicy,
         undefined,
         parseTrackers(composer.trackersRaw),
+        ...(files ? [files] : []),
       );
 
       // By position: the same link can be in the list twice.
@@ -229,7 +243,8 @@ export function DownloadForm({
         return;
       }
       if (failures.length > 0) setPartialResult({ added: sources.length - failures.length, failures });
-      composer.setInputText(composer.isBatchMode ? failures.map((f) => f.source).join('\n') : composer.otherLines);
+      if (files && failures.length > 0) composer.setIsBatchMode(true); // the box shows the links of these files
+      composer.setInputText(composer.isBatchMode || files ? failures.map((f) => f.source).join('\n') : composer.otherLines);
     } catch (err: unknown) {
       setProblem(toProblem(err, 'Failed to start download'));
     } finally {
@@ -297,190 +312,202 @@ export function DownloadForm({
   }
 
   return (
-    <form
-      onSubmit={handleSubmit}
-      aria-label="Add downloads"
-      className="rounded-lg border border-border bg-surface p-2"
-    >
-      <SourceComposer
-        inputText={composer.isBatchMode ? composer.inputText : composer.firstLine}
-        onInputTextChange={(text) =>
-          composer.setInputText(composer.otherLines ? `${text}\n${composer.otherLines}` : text)
-        }
-        onPasteLines={(text) => {
-          composer.setInputText(composer.otherLines ? `${text}\n${composer.otherLines}` : text);
-          composer.setIsBatchMode(true);
-        }}
-        isBatchMode={composer.isBatchMode}
-        expanded={optionsOpen}
-        onToggleExpanded={handleToggleOptions}
-        sourcesCount={composer.sources.length}
-        onUploadTorrentFile={handleUploadTorrentFile}
-        isSubmitting={isSubmitting}
-        disabled={disabled}
-      />
+    <>
+      <form
+        onSubmit={handleSubmit}
+        aria-label="Add downloads"
+        className="rounded-lg border border-border bg-surface p-2"
+      >
+        <SourceComposer
+          inputText={composer.isBatchMode ? composer.inputText : composer.firstLine}
+          onInputTextChange={(text) =>
+            composer.setInputText(composer.otherLines ? `${text}\n${composer.otherLines}` : text)
+          }
+          onPasteLines={(text) => {
+            composer.setInputText(composer.otherLines ? `${text}\n${composer.otherLines}` : text);
+            composer.setIsBatchMode(true);
+          }}
+          isBatchMode={composer.isBatchMode}
+          expanded={optionsOpen}
+          onToggleExpanded={handleToggleOptions}
+          sourcesCount={composer.sources.length}
+          onUploadTorrentFile={handleUploadTorrentFile}
+          isSubmitting={isSubmitting}
+          disabled={disabled}
+        />
 
-      {composer.otherLines && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Only the link in the box is started.{' '}
-          <button type="button" className="text-foreground underline" onClick={() => composer.setIsBatchMode(true)}>
-            Show all links
-          </button>
-        </p>
-      )}
-
-      {(blockedReason || problem) && (
-        <div className="mt-2 text-xs font-medium text-destructive" role="alert">
-          {blockedReason ? blockedReason : problem && <ProblemText {...problem} onOpenSettings={onOpenSettings} />}
-        </div>
-      )}
-
-      {!blockedReason && composer.sources.length === 1 && unusable.length > 0 && (
-        <p className="mt-2 text-xs text-muted-foreground">Not used for this link: {optionNames(unusable)}.</p>
-      )}
-
-      {partialResult && refusedLinks.size > 0 && (
-        <div className="mt-2 text-xs" role="alert">
-          <p className="font-medium text-destructive">
-            {partialResult.added} added, {partialResult.failures.length} not added. The links below are still here.
+        {composer.otherLines && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Only the link in the box is started.{' '}
+            <button type="button" className="text-foreground underline" onClick={() => composer.setIsBatchMode(true)}>
+              Show all links
+            </button>
           </p>
-          <ul className="scrollbar-thin mt-1 max-h-48 space-y-1.5 overflow-y-auto">
-            {[...refusedLinks].map(([message, links]) => (
-              <li key={message}>
-                <ProblemText text={message} onOpenSettings={onOpenSettings} />
-                <ul className="mt-0.5 font-mono text-muted-foreground">
-                  {links.map((link, index) => (
-                    <li key={index} className="break-all">
-                      {hideCredentials(link)}
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+        )}
 
-      {/* Expanded options panel */}
-      {optionsOpen && (
-        <div className="mt-3 border-t border-border pt-3 space-y-3">
-          {/* Mode switch & Batch status */}
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2/60 p-1.5 border border-border/60">
-            <div className="flex items-center gap-1">
+        {(blockedReason || problem) && (
+          <div className="mt-2 text-xs font-medium text-destructive" role="alert">
+            {blockedReason ? blockedReason : problem && <ProblemText {...problem} onOpenSettings={onOpenSettings} />}
+          </div>
+        )}
+
+        {!blockedReason && composer.sources.length === 1 && unusable.length > 0 && (
+          <p className="mt-2 text-xs text-muted-foreground">Not used for this link: {optionNames(unusable)}.</p>
+        )}
+
+        {partialResult && refusedLinks.size > 0 && (
+          <div className="mt-2 text-xs" role="alert">
+            <p className="font-medium text-destructive">
+              {partialResult.added} added, {partialResult.failures.length} not added. The links below are still here.
+            </p>
+            <ul className="scrollbar-thin mt-1 max-h-48 space-y-1.5 overflow-y-auto">
+              {[...refusedLinks].map(([message, links]) => (
+                <li key={message}>
+                  <ProblemText text={message} onOpenSettings={onOpenSettings} />
+                  <ul className="mt-0.5 font-mono text-muted-foreground">
+                    {links.map((link, index) => (
+                      <li key={index} className="break-all">
+                        {hideCredentials(link)}
+                      </li>
+                    ))}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        {/* Expanded options panel */}
+        {optionsOpen && (
+          <div className="mt-3 border-t border-border pt-3 space-y-3">
+            {/* Mode switch & Batch status */}
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-surface-2/60 p-1.5 border border-border/60">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    !composer.isBatchMode
+                      ? 'bg-surface text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  onClick={composer.showSingleMode}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                  Single URL
+                </button>
+                <button
+                  type="button"
+                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                    composer.isBatchMode
+                      ? 'bg-surface text-foreground shadow-sm'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                  title="Switch to batch mode"
+                  onClick={() => composer.setIsBatchMode(true)}
+                >
+                  <Layers className="size-3.5" />
+                  Batch mode
+                </button>
+              </div>
+
+              {composer.isBatchMode && (
+                <div className="text-xs text-muted-foreground px-2">
+                  <span className="num">
+                    {composer.sources.length} {composer.sources.length === 1 ? 'link' : 'links'}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <BasicDownloadOptions
+              priority={composer.priority}
+              onPriorityChange={composer.setPriority}
+              destinationMode={composer.destinationMode}
+              onDestinationModeChange={composer.setDestinationMode}
+              categories={composer.categories}
+              selectedCategoryId={composer.selectedCategoryId}
+              onCategoryChange={composer.setSelectedCategoryId}
+              customDestDir={composer.customDestDir}
+              onCustomDestDirChange={composer.setCustomDestDir}
+              onBrowse={handleBrowse}
+              conflictPolicy={composer.conflictPolicy}
+              onConflictPolicyChange={composer.setConflictPolicy}
+              defaultConflictPolicy={settings?.storage?.defaultConflictPolicy}
+              disabled={disabled || isSubmitting}
+            />
+
+            <div className="pt-1 flex justify-end">
               <button
                 type="button"
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  !composer.isBatchMode
-                    ? 'bg-surface text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-                onClick={composer.showSingleMode}
+                className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
+                aria-expanded={composer.showAdvancedOptions}
+                aria-label={composer.showAdvancedOptions ? 'Hide advanced options' : 'Show advanced options'}
+                onClick={() => composer.setShowAdvancedOptions((prev) => !prev)}
               >
-                <SlidersHorizontal className="size-3.5" />
-                Single URL
-              </button>
-              <button
-                type="button"
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  composer.isBatchMode
-                    ? 'bg-surface text-foreground shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-                title="Switch to batch mode"
-                onClick={() => composer.setIsBatchMode(true)}
-              >
-                <Layers className="size-3.5" />
-                Batch mode
+                <Settings2 className="size-3.5" />
+                <span>{composer.showAdvancedOptions ? 'Hide advanced options' : 'Advanced options'}</span>
               </button>
             </div>
 
-            {composer.isBatchMode && (
-              <div className="text-xs text-muted-foreground px-2">
-                <span className="num">
-                  {composer.sources.length} {composer.sources.length === 1 ? 'link' : 'links'}
-                </span>
-              </div>
+            {composer.showAdvancedOptions && (
+              <AdvancedDownloadOptions
+                capabilities={composer.capabilities}
+                settings={settings}
+                loading={composer.capabilitiesLoading}
+                hasLinks={composer.sources.length > 0}
+                unusable={unusable}
+                downloadLimitMiB={composer.downloadLimitMiB}
+                onDownloadLimitChange={composer.setDownloadLimitMiB}
+                uploadLimitMiB={composer.uploadLimitMiB}
+                onUploadLimitChange={composer.setUploadLimitMiB}
+                proxyMode={composer.proxyMode}
+                onProxyModeChange={composer.setProxyMode}
+                proxyProtocol={composer.proxyProtocol}
+                onProxyProtocolChange={composer.setProxyProtocol}
+                proxyHost={composer.proxyHost}
+                onProxyHostChange={composer.setProxyHost}
+                proxyPort={composer.proxyPort}
+                onProxyPortChange={composer.setProxyPort}
+                proxyUsername={composer.proxyUsername}
+                onProxyUsernameChange={composer.setProxyUsername}
+                proxyPassword={composer.proxyPassword}
+                onProxyPasswordChange={composer.setProxyPassword}
+                userAgent={composer.userAgent}
+                onUserAgentChange={composer.setUserAgent}
+                headersRaw={composer.headersRaw}
+                onHeadersRawChange={composer.setHeadersRaw}
+                maxAttempts={composer.maxAttempts}
+                onMaxAttemptsChange={composer.setMaxAttempts}
+                retryWaitSeconds={composer.retryWaitSeconds}
+                onRetryWaitSecondsChange={composer.setRetryWaitSeconds}
+                connectTimeoutSeconds={composer.connectTimeoutSeconds}
+                onConnectTimeoutSecondsChange={composer.setConnectTimeoutSeconds}
+                requestTimeoutSeconds={composer.requestTimeoutSeconds}
+                onRequestTimeoutSecondsChange={composer.setRequestTimeoutSeconds}
+                split={composer.split}
+                onSplitChange={composer.setSplit}
+                maxConnectionsPerServer={composer.maxConnectionsPerServer}
+                onMaxConnectionsPerServerChange={composer.setMaxConnectionsPerServer}
+                minSplitMiB={composer.minSplitMiB}
+                onMinSplitMiBChange={composer.setMinSplitMiB}
+                trackersRaw={composer.trackersRaw}
+                onTrackersRawChange={composer.setTrackersRaw}
+                disabled={disabled || isSubmitting}
+              />
             )}
           </div>
-
-          <BasicDownloadOptions
-            priority={composer.priority}
-            onPriorityChange={composer.setPriority}
-            destinationMode={composer.destinationMode}
-            onDestinationModeChange={composer.setDestinationMode}
-            categories={composer.categories}
-            selectedCategoryId={composer.selectedCategoryId}
-            onCategoryChange={composer.setSelectedCategoryId}
-            customDestDir={composer.customDestDir}
-            onCustomDestDirChange={composer.setCustomDestDir}
-            onBrowse={handleBrowse}
-            conflictPolicy={composer.conflictPolicy}
-            onConflictPolicyChange={composer.setConflictPolicy}
-            defaultConflictPolicy={settings?.storage?.defaultConflictPolicy}
-            disabled={disabled || isSubmitting}
-          />
-
-          <div className="pt-1 flex justify-end">
-            <button
-              type="button"
-              className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
-              aria-expanded={composer.showAdvancedOptions}
-              aria-label={composer.showAdvancedOptions ? 'Hide advanced options' : 'Show advanced options'}
-              onClick={() => composer.setShowAdvancedOptions((prev) => !prev)}
-            >
-              <Settings2 className="size-3.5" />
-              <span>{composer.showAdvancedOptions ? 'Hide advanced options' : 'Advanced options'}</span>
-            </button>
-          </div>
-
-          {composer.showAdvancedOptions && (
-            <AdvancedDownloadOptions
-              capabilities={composer.capabilities}
-              settings={settings}
-              loading={composer.capabilitiesLoading}
-              hasLinks={composer.sources.length > 0}
-              unusable={unusable}
-              downloadLimitMiB={composer.downloadLimitMiB}
-              onDownloadLimitChange={composer.setDownloadLimitMiB}
-              uploadLimitMiB={composer.uploadLimitMiB}
-              onUploadLimitChange={composer.setUploadLimitMiB}
-              proxyMode={composer.proxyMode}
-              onProxyModeChange={composer.setProxyMode}
-              proxyProtocol={composer.proxyProtocol}
-              onProxyProtocolChange={composer.setProxyProtocol}
-              proxyHost={composer.proxyHost}
-              onProxyHostChange={composer.setProxyHost}
-              proxyPort={composer.proxyPort}
-              onProxyPortChange={composer.setProxyPort}
-              proxyUsername={composer.proxyUsername}
-              onProxyUsernameChange={composer.setProxyUsername}
-              proxyPassword={composer.proxyPassword}
-              onProxyPasswordChange={composer.setProxyPassword}
-              userAgent={composer.userAgent}
-              onUserAgentChange={composer.setUserAgent}
-              headersRaw={composer.headersRaw}
-              onHeadersRawChange={composer.setHeadersRaw}
-              maxAttempts={composer.maxAttempts}
-              onMaxAttemptsChange={composer.setMaxAttempts}
-              retryWaitSeconds={composer.retryWaitSeconds}
-              onRetryWaitSecondsChange={composer.setRetryWaitSeconds}
-              connectTimeoutSeconds={composer.connectTimeoutSeconds}
-              onConnectTimeoutSecondsChange={composer.setConnectTimeoutSeconds}
-              requestTimeoutSeconds={composer.requestTimeoutSeconds}
-              onRequestTimeoutSecondsChange={composer.setRequestTimeoutSeconds}
-              split={composer.split}
-              onSplitChange={composer.setSplit}
-              maxConnectionsPerServer={composer.maxConnectionsPerServer}
-              onMaxConnectionsPerServerChange={composer.setMaxConnectionsPerServer}
-              minSplitMiB={composer.minSplitMiB}
-              onMinSplitMiBChange={composer.setMinSplitMiB}
-              trackersRaw={composer.trackersRaw}
-              onTrackersRawChange={composer.setTrackersRaw}
-              disabled={disabled || isSubmitting}
-            />
-          )}
-        </div>
+        )}
+      </form>
+      {openFolder && (
+        <FolderFileSelector
+          source={openFolder}
+          onClose={() => setOpenFolder(null)}
+          onStart={(files) => {
+            setOpenFolder(null);
+            void submit(files.map((file) => file.source), files);
+          }}
+        />
       )}
-    </form>
+    </>
   );
 }

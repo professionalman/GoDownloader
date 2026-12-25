@@ -12,6 +12,7 @@ import { UpdateNotice } from './components/UpdateNotice';
 import { AppShell } from './components/AppShell';
 import type {
   AddDownloadsResult,
+  SharedFile,
   AppSettings,
   BulkAction,
   BulkItemResult,
@@ -210,10 +211,11 @@ function App() {
       networkPolicy?: JobNetworkPolicyOverride,
       seedingPolicy?: SeedingPolicy,
       trackers?: string[],
+      files?: SharedFile[],
     ): Promise<AddDownloadsResult> => {
       setSubmitting(true);
       try {
-        if (sources.length === 1) {
+        if (sources.length === 1 && !files) {
           const job = await createJob(
             sources[0],
             priority,
@@ -236,8 +238,10 @@ function App() {
           const offset = groupIndex * GROUP_SIZE;
           try {
             const response = await createBatchJobs(
-              group.map((source) => ({
+              group.map((source, index) => ({
                 source,
+                name: files?.[offset + index].name,
+                subfolder: files?.[offset + index].folder,
                 priority,
                 categoryId,
                 destinationDir,

@@ -269,7 +269,11 @@ type QueuedJob struct {
 
 // BatchInput defines a single job input inside a batch submission.
 type BatchInput struct {
-	Source         string                                  `json:"source"`
+	Source string `json:"source"`
+	// Name is shown until the server tells the real one.
+	Name string `json:"name,omitempty"`
+	// Subfolder is a folder in the destination, its elements divided by "/".
+	Subfolder      string                                  `json:"subfolder,omitempty"`
 	Priority       JobPriority                             `json:"priority,omitempty"`
 	CategoryID     string                                  `json:"categoryId,omitempty"`
 	DestinationDir string                                  `json:"destinationDir,omitempty"`

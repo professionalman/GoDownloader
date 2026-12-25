@@ -66,6 +66,7 @@ describe('api facade delegation', () => {
     { fn: () => api.startTorrent('j', [], policy), domain: 'jobs', method: 'startTorrent', args: ['j', [], policy] },
     { fn: () => api.stopSeeding('j'), domain: 'jobs', method: 'stopSeeding', args: ['j'] },
     { fn: () => api.getCapabilities(), domain: 'jobs', method: 'getCapabilities', args: [] },
+    { fn: () => api.listSharedFolder('f'), domain: 'jobs', method: 'listSharedFolder', args: ['f'] },
     { fn: () => api.resolveCapabilities(['a']), domain: 'jobs', method: 'resolveCapabilities', args: [['a']] },
     { fn: () => api.getJobCapabilities('j'), domain: 'jobs', method: 'getJobCapabilities', args: ['j'] },
     { fn: () => api.updateJobNetwork('j', { downloadLimitBytesPerSecond: 1 }), domain: 'jobs', method: 'updateJobNetwork', args: ['j', { downloadLimitBytesPerSecond: 1 }] },

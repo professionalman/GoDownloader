@@ -256,8 +256,31 @@ export interface CreateJobRequest {
   trackers?: string[];
 }
 
+/** A file in a folder that is shared on Google Drive. */
+export interface SharedFile {
+  name: string;
+  /** The folders it lies in, beginning with the shared one and divided by "/". */
+  folder: string;
+  source: string;
+}
+
+export interface SharedFolder {
+  name: string;
+  files: SharedFile[];
+  /** Google documents, which are no files. */
+  documents: number;
+  /** Folders whose content could not be read. */
+  unread: number;
+  /** There are more files or folders than listed. */
+  truncated: boolean;
+}
+
 export interface BatchInput {
   source: string;
+  /** Shown until the server tells the real name. */
+  name?: string;
+  /** A folder in the destination, divided by "/". */
+  subfolder?: string;
   priority?: JobPriority;
   categoryId?: string;
   destinationDir?: string;
