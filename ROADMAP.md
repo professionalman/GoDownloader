@@ -16,24 +16,24 @@ Roadmap markers:
 |---|---|
 | Product form | Windows desktop application (Go core, Wails v3 window, React UI, NSIS installer); the web version remains as a fallback |
 | Published | V0.9.3 as a public **BETA** (pre-release of 2026-12-25), unsigned; before it V0.9.2 (2026-12-12) |
-| In development | V0.9.4 on the branch `dev`, the next beta on the way to V1.0: browser extension, open V1.0 requirements, known defects. V0.9.3 [passed its acceptance](docs/implementation/V0.9.3_ACCEPTANCE.md) |
+| Finished, not published | V0.9.4 on the branch `dev`, the next beta on the way to V1.0: browser extension, open V1.0 requirements, known defects. It [passed its acceptance](docs/implementation/V0.9.4_ACCEPTANCE.md) and waits for the owner's decision to publish |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
 |---|---|---|
 | `FND-1` to `FND-5` | Implemented | [V0.8.0 completion report](docs/implementation/V0.8.0_DURABLE_CORE_PREVIEW_COMPLETION.md) |
 | `DESK-0` to `DESK-2`, `TOR-EXT`, `MED-OWN` | Implemented | Reports in [docs/implementation](docs/implementation) |
-| `DESK-3` | Partly met | Install, upgrade, crash and uninstall passed for [V0.9.2](docs/implementation/V0.9.2_DESK3_INSTALL_ACCEPTANCE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md); code signing is missing |
+| `DESK-3` | Partly met | Install, upgrade, crash and uninstall passed for [V0.9.2](docs/implementation/V0.9.2_DESK3_INSTALL_ACCEPTANCE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), upgrade and uninstall also for [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md); code signing is missing |
 | `HTTP-1` to `HTTP-3` | Implemented | The native engine is `DEFAULT` since V0.9.2; [V0.9.3 engine report](docs/implementation/V0.9.3_HTTP_ENGINE.md) |
 | `SPK-SYN3-01` (Wails v3) | Accepted | [Viability report](docs/implementation/SPK-SYN3-01_WAILS_V3_VIABILITY.md) |
-| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), there also interrupted, failed and forged updates. V0.9.4 checks the free disk space before an update. Missing: a signed installer |
+| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md), [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md) and [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md), with interrupted, failed and forged updates and a full drive. Missing: a signed installer |
 | `SPK-SYN3-07` (process trees) | **Waiting for the owner** | Evidence and recommendation in the [V0.9.1 report](docs/implementation/V0.9.1_BETA_READINESS_HARDENING.md), section 11 |
 | yt-dlp inventory/provenance | **Waiting for the owner** | Same report, section 12 |
 | Licence | Decided | Apache-2.0, 2026-12-12 ([RELEASING.md](docs/RELEASING.md)) |
 | Windows signing identity | **Waiting for the owner** | No certificate yet; every build is unsigned |
 | Support and update-channel policy | **Waiting for the owner** | The channels stable and beta are implemented; how long a version is supported is not decided |
 | Component list (SBOM) and long-run tests | Implemented | Part of V0.9.4: [readiness report](docs/implementation/V0.9.4_READINESS.md) |
-| Performance baseline | Open | Required for V1.0: measured values that a later version is compared with |
+| Performance baseline | Partly met | Required for V1.0. The tool and the values of a first PC exist: [readiness report](docs/implementation/V0.9.4_READINESS.md#speed-and-memory). Missing: other PCs |
 | `SPK-SYN3-05` (browser extension) | Implemented for Chromium browsers | Not required for V1.0: [V0.9.4 report](docs/implementation/V0.9.4_BROWSER_CAPTURE.md). Missing: a store release, Firefox |
 
 FFmpeg and Deno can already be installed from **Settings → Dependencies**, earlier than this roadmap asks for. The V1.0
