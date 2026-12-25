@@ -112,6 +112,7 @@ type DesktopService struct {
 	trayQuitCount      int
 	updates            *updater.Service
 	browsers           *browserhost.Integration
+	folderLink         string // from a browser, until the window takes it
 }
 
 // NewDesktopService constructs a DesktopService wrapping the primary App instance.

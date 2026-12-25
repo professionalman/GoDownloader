@@ -42,6 +42,7 @@ import {
   getRecoverySummary,
   getSettings,
   hasDesktopFiles,
+  onFolderLink,
   openFolder,
   pauseJob,
   pickFolder,
@@ -118,7 +119,17 @@ function App() {
   const [formatJobId, setFormatJobId] = useState<string | null>(null);
   const [torrentJobId, setTorrentJobId] = useState<string | null>(null);
   const [deleteJobId, setDeleteJobId] = useState<string | null>(null);
+  const [browserFolder, setBrowserFolder] = useState('');
   const settingsLoadedRef = useRef(false);
+
+  useEffect(
+    () =>
+      onFolderLink((link) => {
+        setViewMode('downloads');
+        setBrowserFolder(link);
+      }),
+    [],
+  );
 
   const fetchSettings = useCallback(async () => {
     try {
@@ -488,6 +499,8 @@ function App() {
     ];
   };
 
+  const dialogOpen = Boolean(settingsSection || question || formatJobId || torrentJobId || deleteJobId);
+
   return (
     <>
       <AppShell
@@ -513,6 +526,8 @@ function App() {
             categoriesVersion={categoriesVersion}
             onOpenSettings={openSettings}
             onPickFolder={hasDesktopFiles() ? pickFolder : undefined}
+            browserFolder={dialogOpen ? undefined : browserFolder}
+            onBrowserFolderDone={() => setBrowserFolder('')}
           />
         </div>
 

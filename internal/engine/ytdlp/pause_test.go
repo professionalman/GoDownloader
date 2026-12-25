@@ -170,6 +170,51 @@ func TestVideoThatCannotContinueKeepsItsFiles(t *testing.T) {
 	}
 }
 
+// The connection is lost while a video is loaded for the first time.
+func TestVideoThatBreaksOffIsPaused(t *testing.T) {
+	const chunks = 10 // of 5 bytes
+	before := worthKeeping
+	t.Cleanup(func() { worthKeeping = before })
+	for name, tt := range map[string]struct {
+		enough int64
+		live   bool
+		want   job.JobStatus
+	}{
+		"much is there":   {5 * chunks, false, job.StatusPaused},
+		"little is there": {5*chunks + 1, false, job.StatusFailed},
+		"live stream":     {5 * chunks, true, job.StatusFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			bin, j, starts := pauseSetup(t)
+			worthKeeping = tt.enough
+			if tt.live {
+				j.MediaInfo = &job.MediaInfo{IsLive: true}
+			}
+			t.Setenv("FAKE_YTDLP_BREAK", fmt.Sprint(chunks))
+			e := NewEngine(bin, "")
+			if _, err := e.Start(ctx, j, j.WorkDir); err != nil {
+				t.Fatal(err)
+			}
+			st := waitFor(t, e, j, "end", func(st *job.EngineStatus) bool { return st.Status != job.StatusDownloading })
+			if st.Status != tt.want || !strings.Contains(st.Error, "connection lost") {
+				t.Fatalf("%+v", st)
+			}
+			if tt.want == job.StatusFailed {
+				return
+			}
+			t.Setenv("FAKE_YTDLP_BREAK", "")
+			if err := e.Resume(ctx, j); err != nil {
+				t.Fatal(err)
+			}
+			checkVideo(t, waitFor(t, e, j, "end", completed))
+			if s := starts(); len(s) != 2 || s[1] != fmt.Sprint(chunks) {
+				t.Errorf("starts with %q chunks", s)
+			}
+		})
+	}
+}
+
 // yt-dlp does not correct a file that it finds complete, unless it is told to. It may have been stopped just before.
 func TestContinuedVideoIsCorrected(t *testing.T) {
 	ctx := context.Background()
@@ -246,6 +291,7 @@ func TestFragmentsAreUsedAgain(t *testing.T) {
 	}
 }
 
+// What is missing in a live stream cannot be loaded later.
 func TestLiveStreamKeepsNoFragments(t *testing.T) {
 	for live, want := range map[bool]bool{false: true, true: false} {
 		ctx := context.Background()
@@ -259,8 +305,11 @@ func TestLiveStreamKeepsNoFragments(t *testing.T) {
 		}
 		waitFor(t, e, j, "progress", loading)
 		e.Shutdown()
-		if data, err := os.ReadFile(args); err != nil || strings.Contains(string(data), "--keep-fragments\n") != want {
-			t.Errorf("live %v: %v, %s", live, err, data)
+		data, err := os.ReadFile(args)
+		for _, option := range []string{"--keep-fragments", "--abort-on-unavailable-fragments"} {
+			if err != nil || strings.Contains(string(data), option+"\n") != want {
+				t.Errorf("live %v, %s: %v, %s", live, option, err, data)
+			}
 		}
 	}
 }

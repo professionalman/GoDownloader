@@ -183,6 +183,10 @@ func main() {
 			fmt.Fprintf(part, "%04d\n", n)
 			fmt.Printf("__GODOWNLOADER_PROGRESS__:%d.0%%|%d|%d|%d|1000|1\n", (n+1)*100/chunks, (n+1)*5, chunks*5, chunks*5)
 			time.Sleep(20 * time.Millisecond)
+			if left, _ := strconv.Atoi(os.Getenv("FAKE_YTDLP_BREAK")); left == n+1 {
+				fmt.Fprintln(os.Stderr, "ERROR: connection lost")
+				os.Exit(1)
+			}
 		}
 		part.Close()
 		_ = os.Rename(outPath+".part", outPath)

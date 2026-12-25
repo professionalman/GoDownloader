@@ -444,6 +444,11 @@ function browserOps() {
   return ops;
 }
 
+/** Calls back with the link of each shared folder that was clicked in a browser. Returns how to stop. */
+export function onFolderLink(listener: (link: string) => void): () => void {
+  return getBackendClient().browsers?.onFolderLink(listener) ?? (() => {});
+}
+
 export function hasBrowserConnections(): boolean {
   return Boolean(getBackendClient().browsers);
 }

@@ -102,7 +102,7 @@ vi.mock('./api', () => {
     'cancelJob', 'deleteJob', 'pauseJob', 'resumeJob', 'retryJob', 'getSettings', 'updateSettings', 'getQueueSnapshot',
     'reorderQueue', 'startTorrent', 'stopSeeding', 'openFolder', 'selectFormat', 'uploadTorrent', 'setJobPriority',
     'subscribeEvents', 'getCategories', 'hasDesktopFiles', 'pickFolder', 'showJobFile', 'hasAppUpdates',
-    'getAppUpdateStatus',
+    'getAppUpdateStatus', 'onFolderLink',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -157,6 +157,7 @@ beforeEach(() => {
   m.getCategories.mockResolvedValue([]);
   m.hasDesktopFiles.mockReturnValue(false);
   m.hasAppUpdates.mockReturnValue(false);
+  m.onFolderLink.mockReturnValue(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -944,6 +945,19 @@ describe('App: browser and desktop', () => {
     await act(async () => { await props.DownloadsPanel.onShowFile('a'); });
     expect(m.showJobFile).toHaveBeenCalledWith('a');
     expect(screen.getByRole('alert')).toHaveTextContent('The file was moved.');
+  });
+
+  it('offers a folder from a browser in the downloads view, but not in front of another dialog', async () => {
+    await renderApp();
+    act(() => props.AppShell.onViewModeChange('queue'));
+    act(() => props.DownloadsPanel.onOpenSettings('media-auth'));
+    act(() => m.onFolderLink.mock.calls[0][0]('https://drive.google.com/drive/folders/x'));
+    expect(screen.queryByTestId('queue-section')).not.toBeInTheDocument();
+    expect(props.DownloadForm.browserFolder).toBeUndefined();
+    act(() => props.SettingsPanel.onClose());
+    expect(props.DownloadForm.browserFolder).toBe('https://drive.google.com/drive/folders/x');
+    act(() => props.DownloadForm.onBrowserFolderDone());
+    expect(props.DownloadForm.browserFolder).toBe('');
   });
 
   it('opens the settings where another part of the page needs them, and passes on changed categories', async () => {

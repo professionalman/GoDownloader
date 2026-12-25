@@ -146,6 +146,16 @@ func (l *DesktopLifecycle) ShowMainWindow() {
 	showMainWindow(win)
 }
 
+// Emit sends an event without data to the window.
+func (l *DesktopLifecycle) Emit(name string) {
+	l.mu.Lock()
+	wailsApp := l.wailsApp
+	l.mu.Unlock()
+	if wailsApp != nil {
+		wailsApp.Event.Emit(name)
+	}
+}
+
 // showMainWindow brings a window to front. A maximised window stays maximised, which Restore would undo.
 func showMainWindow(win *application.WebviewWindow) {
 	if win != nil {

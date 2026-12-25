@@ -392,6 +392,14 @@ export function StopSeeding(id: string): $CancellablePromise<job$0.Job | null> {
     return $Call.ByID(2549687116, id);
 }
 
+/**
+ * TakeFolderLink returns the link of a shared folder that was clicked in a browser, once, or "". The window also asks when
+ * it opens: the click may have started GoDownloader.
+ */
+export function TakeFolderLink(): $CancellablePromise<string> {
+    return $Call.ByID(188956094);
+}
+
 export function UpdateCategory(id: string, name: string, directory: string): $CancellablePromise<storage$0.CategoryResponse | null> {
     return $Call.ByID(2318623788, id, name, directory);
 }

@@ -93,6 +93,40 @@ describe('a folder on Google Drive', () => {
     expect(box()).toHaveValue(course.files[1].source);
   });
 
+  describe('clicked in a browser', () => {
+    async function clicked(onSubmit: DownloadFormProps['onSubmit'], text = '') {
+      vi.mocked(api.listSharedFolder).mockResolvedValue(course);
+      const done = vi.fn();
+      const { rerender } = render(<DownloadForm onSubmit={onSubmit} />);
+      if (text) fireEvent.change(box(), { target: { value: text } });
+      rerender(<DownloadForm onSubmit={onSubmit} browserFolder={LINK} onBrowserFolderDone={done} />);
+      await screen.findByLabelText('intro.mp4');
+      done.mockImplementation(() => rerender(<DownloadForm onSubmit={onSubmit} onBrowserFolderDone={done} />));
+      return done;
+    }
+
+    it('starts the chosen files and leaves the box as it is', async () => {
+      const onSubmit = vi.fn<DownloadFormProps['onSubmit']>().mockResolvedValue({ failures: [] });
+      const done = await clicked(onSubmit, 'https://example.com/other');
+      fireEvent.click(button('Download 3 files'));
+      await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+      expect(onSubmit.mock.calls[0][8]).toEqual(course.files);
+      expect(done).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(box()).toHaveValue('https://example.com/other');
+    });
+
+    it('adds a refused file to the links in the box', async () => {
+      const failure = { index: 0, source: course.files[0].source, message: 'No space.' };
+      await clicked(vi.fn<DownloadFormProps['onSubmit']>().mockResolvedValue({ failures: [failure] }), 'https://example.com/other');
+      fireEvent.click(button('Select none'));
+      fireEvent.click(screen.getByLabelText('intro.mp4'));
+      fireEvent.click(button('Download 1 file'));
+      expect(await screen.findByRole('alert')).toHaveTextContent('0 added, 1 not added');
+      expect(box()).toHaveValue(`https://example.com/other\n${course.files[0].source}`);
+    });
+  });
+
   it('knows the links of folders', () => {
     const id = '1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO';
     for (const link of [LINK, `https://drive.google.com/drive/u/1/folders/${id}`, `https://drive.google.com/folderview?usp=x&id=${id}`]) {

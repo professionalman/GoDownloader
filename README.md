@@ -49,7 +49,8 @@ can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads*
 
 **Google Drive.** Paste the share link of a file or a folder that is shared with "Anyone with the link". For a folder,
 GoDownloader lists the files in it and in all folders below it. You choose which ones to download, and they are saved in the
-same folders as on Google Drive. The built-in engine always does this.
+same folders as on Google Drive. A right-click on the link of a folder in your browser opens the same list. The built-in
+engine always does this.
 
 **Videos.** After you install yt-dlp, FFmpeg or Deno, quit GoDownloader with its icon next to the clock and start it again.
 Only then are they used. You choose the quality before the download starts, and subtitles where the page offers them. Some
@@ -101,8 +102,9 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 
 - The installer and the program are not signed yet, so Windows can warn about them.
 - FTP links are not supported by the built-in engine.
-- A video starts again from the beginning after a crash, and if you use **Retry** after an error. It continues after a pause and
-  after you quit GoDownloader. Live streams cannot be paused. While it loads, a video can take up twice its size on the drive.
+- A video starts again from the beginning after a crash of GoDownloader. After an error, for example without a network, it is
+  paused, and **Resume** continues it; if less than 1 MB was there, it starts again. Live streams cannot be paused. While it
+  loads, a video can take up twice its size on the drive.
 - From Google Drive, only files and folders can be loaded that are shared with "Anyone with the link", and no Google documents
   (Docs, Sheets, Slides). Google offers no official list of a folder without an account, so this can stop working when Google
   changes its pages. The list shows no file sizes.

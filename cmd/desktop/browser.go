@@ -15,6 +15,7 @@ import (
 	"downloader/internal/buildinfo"
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/sharelink"
 )
 
 // runBrowserHost answers one message of the browser extension (see internal/browserhost). The browser started this
@@ -52,6 +53,10 @@ func (s *DesktopService) answerBrowser(req browserhost.Request) browserhost.Resp
 	if req.Type != browserhost.TypeAdd {
 		return done
 	}
+	if sharelink.IsDriveFolder(req.URL) {
+		s.offerFolder(req.URL)
+		return done
+	}
 	engine := s.app.Manager().GetEngineRegistry().Detect(req.URL)
 	if req.Kind == browserhost.KindPage && engine != "ytdlp" {
 		// As a plain link, the page itself would be saved.
@@ -76,6 +81,33 @@ func (s *DesktopService) answerBrowser(req browserhost.Request) browserhost.Resp
 		}
 	}
 	return done
+}
+
+// folderLinkEvent tells the window that TakeFolderLink has a link for it.
+const folderLinkEvent = "godownloader.folder"
+
+// offerFolder shows the window, where the user chooses the files of a shared folder.
+func (s *DesktopService) offerFolder(link string) {
+	s.mu.Lock()
+	s.folderLink = link
+	lifecycle := s.lifecycle
+	s.mu.Unlock()
+	if lifecycle != nil {
+		go func() {
+			lifecycle.ShowMainWindow()
+			lifecycle.Emit(folderLinkEvent)
+		}()
+	}
+}
+
+// TakeFolderLink returns the link of a shared folder that was clicked in a browser, once, or "". The window also asks when
+// it opens: the click may have started GoDownloader.
+func (s *DesktopService) TakeFolderLink() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	link := s.folderLink
+	s.folderLink = ""
+	return link
 }
 
 // addFromBrowser creates a download like a link entered in the window with all options left as they are.

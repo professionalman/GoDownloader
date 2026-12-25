@@ -21,6 +21,7 @@ vi.mock('../bindings/downloader/cmd/desktop/desktopservice', () => {
     'InstallYtdlp', 'UpdateYtdlp', 'CheckYtdlpUpdate', 'GetDesktopPreferences', 'SetCloseToTray', 'SetAutostart',
     'ExportSupportBundle', 'GetAppVersion', 'RecordDiagnosticDelivery', 'RecordStateSyncCompleted',
     'PickFolder', 'ShowJobFile', 'GetBrowserSettings', 'SetBrowserConnected', 'OpenExtensionFolder', 'ListSharedFolder',
+    'TakeFolderLink',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -32,6 +33,21 @@ beforeEach(() => {
   for (const fn of Object.values(svc)) fn.mockReset();
   svc.RecordDiagnosticDelivery.mockResolvedValue(undefined);
   svc.RecordStateSyncCompleted.mockResolvedValue(undefined);
+});
+
+describe('folder links from a browser', () => {
+  it('are taken when the window opens and at each event', async () => {
+    const stop = vi.fn();
+    vi.mocked(Events.On).mockReturnValue(stop as never);
+    svc.TakeFolderLink.mockResolvedValueOnce('first').mockResolvedValueOnce('').mockRejectedValueOnce(new Error('x')).mockResolvedValue('second');
+    const listener = vi.fn();
+    expect(new DesktopBackendClient().browsers.onFolderLink(listener)).toBe(stop);
+    await vi.waitFor(() => expect(listener.mock.calls).toEqual([['first']]));
+    const [name, clicked] = vi.mocked(Events.On).mock.calls[0];
+    expect(name).toBe('godownloader.folder');
+    for (let i = 0; i < 3; i++) (clicked as () => void)();
+    await vi.waitFor(() => expect(listener.mock.calls).toEqual([['first'], ['second']]));
+  });
 });
 
 describe('DesktopBackendClient IPC mapping', () => {

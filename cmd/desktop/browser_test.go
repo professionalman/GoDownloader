@@ -121,6 +121,24 @@ func TestBrowser_KeepsFollowingTheHeadersOfTheSettings(t *testing.T) {
 	}
 }
 
+// The window asks for the link by itself, because the click may have started GoDownloader.
+func TestBrowser_SharedFolderWaitsForTheWindow(t *testing.T) {
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	const folder = "https://drive.google.com/drive/folders/1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO"
+	for _, kind := range []string{browserhost.KindLink, browserhost.KindPage} {
+		if resp := service.answerBrowser(addRequest(kind, folder, "")); !resp.OK {
+			t.Fatalf("%+v", resp)
+		}
+		if first, second := service.TakeFolderLink(), service.TakeFolderLink(); first != folder || second != "" {
+			t.Fatalf("the window gets %q, then %q", first, second)
+		}
+	}
+	if jobs, err := service.GetJobs(); err != nil || len(jobs) != 0 {
+		t.Fatalf("%d downloads, %v", len(jobs), err)
+	}
+}
+
 func TestBrowser_Refusals(t *testing.T) {
 	root := t.TempDir()
 	service := NewDesktopService(startCoreForTest(t, root).App(), root)

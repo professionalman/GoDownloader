@@ -251,6 +251,10 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 		}
 	}
 
+	if !isLive(j) {
+		// Otherwise yt-dlp leaves out the fragments that it cannot load, for example without a network, and reports success.
+		args = append(args, "--abort-on-unavailable-fragments")
+	}
 	if j.WorkDir != "" && downloadDir == j.WorkDir && !isLive(j) {
 		args = append(args, "--keep-fragments") // see fragmentRe
 	}
@@ -826,10 +830,17 @@ func (e *Engine) markStopped(state *downloadState, jobID string) {
 	log.Printf("ytdlp: job %s was stopped (its files are kept: %v)", jobID, keep)
 }
 
-// markFailed ends a download that yt-dlp could not finish; output is what yt-dlp said. A video that was continued is paused
-// instead: what was loaded before is worth keeping, and the network may only be gone for a moment.
+// worthKeeping is how much of a video must be there so that it is paused, and not failed, after an error. Less than that can
+// also be subtitles only. The tests use smaller videos.
+var worthKeeping int64 = 1 << 20
+
+// markFailed ends a download that yt-dlp could not finish; output is what yt-dlp said. A video of which something is there is
+// paused instead: that part is worth keeping, and the network may only be gone for a moment.
 func (e *Engine) markFailed(state *downloadState, jobID, errMsg, output string) {
-	paused := state.continued && !strings.Contains(output, "Requested format is not available")
+	state.mu.Lock()
+	loaded := state.continued || (state.workDir != "" && !state.live && state.progress.DownloadedBytes >= worthKeeping)
+	state.mu.Unlock()
+	paused := loaded && !strings.Contains(output, "Requested format is not available")
 	if paused {
 		seal(state.workDir, jobID)
 	}

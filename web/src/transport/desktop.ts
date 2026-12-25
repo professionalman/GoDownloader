@@ -610,6 +610,19 @@ class DesktopBrowserOperations implements BrowserOperations {
   async openExtensionFolder(): Promise<void> {
     await DesktopService.OpenExtensionFolder().catch(wrapIpcError);
   }
+
+  onFolderLink(listener: (link: string) => void): () => void {
+    const take = () => {
+      DesktopService.TakeFolderLink()
+        .then((link) => {
+          if (link) listener(link);
+        })
+        .catch(() => {});
+    };
+    const stop = Events.On('godownloader.folder', take);
+    take(); // the click may have opened this window
+    return stop;
+  }
 }
 
 class SupportBundleOperationsImpl implements SupportBundleOperations {

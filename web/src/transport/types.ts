@@ -248,6 +248,8 @@ export interface BrowserOperations {
   getSettings(): Promise<BrowserSettings>;
   setConnected(id: string, connected: boolean): Promise<BrowserSettings>;
   openExtensionFolder(): Promise<void>;
+  /** Calls back with the link of each shared folder that was clicked in a browser. Returns how to stop. */
+  onFolderLink(listener: (link: string) => void): () => void;
 }
 
 /** Result of the last installed (or rolled back) update. */

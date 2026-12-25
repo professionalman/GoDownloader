@@ -59,6 +59,9 @@ export interface DownloadFormProps {
   onOpenSettings?: (section: SettingsSection) => void;
   /** Desktop only. Resolves to null when the user cancels. */
   onPickFolder?: (current: string) => Promise<string | null>;
+  /** The link of a shared folder that was clicked in a browser. Its files are offered at once. */
+  browserFolder?: string;
+  onBrowserFolderDone?: () => void;
 }
 
 interface Problem {
@@ -103,6 +106,8 @@ export function DownloadForm({
   categoriesVersion,
   onOpenSettings,
   onPickFolder,
+  browserFolder,
+  onBrowserFolderDone,
 }: DownloadFormProps) {
   const composer = useDownloadComposer(categoriesVersion, settings?.network?.directEngine);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -186,7 +191,32 @@ export function DownloadForm({
     await submit(sources);
   };
 
-  const submit = async (sources: string[], files?: SharedFile[]) => {
+  // The dialog for a link in the box comes first.
+  const shownFolder = openFolder ?? (isSubmitting ? undefined : browserFolder);
+
+  const closeFolder = () => {
+    if (openFolder) setOpenFolder(null);
+    else onBrowserFolderDone?.();
+  };
+
+  const startFolder = (folder: string, files: SharedFile[]) => {
+    const sources = files.map((file) => file.source);
+    closeFolder();
+    if (openFolder) {
+      void submit(sources, files);
+      return;
+    }
+    startAttempt();
+    if (wrongDestination) {
+      if (!composer.inputText.trim()) composer.setInputText(folder);
+      blockForDestination('links');
+      return;
+    }
+    void submit(sources, files, true);
+  };
+
+  /** @param keepBox the links are not from the box, so what the user typed there stays */
+  const submit = async (sources: string[], files?: SharedFile[], keepBox = false) => {
     setIsSubmitting(true);
     try {
       let capabilities = composer.capabilities;
@@ -238,13 +268,18 @@ export function DownloadForm({
       const failures = [...(result?.failures ?? [])]
         .sort((a, b) => a.index - b.index)
         .map(({ index, source, message }) => ({ source: sources[index] ?? source, message: errorText(message) }));
-      if (failures.length > 0 && sources.length === 1) {
+      if (failures.length > 0 && sources.length === 1 && !keepBox) {
         setProblem({ text: failures[0].message });
         return;
       }
       if (failures.length > 0) setPartialResult({ added: sources.length - failures.length, failures });
       if (files && failures.length > 0) composer.setIsBatchMode(true); // the box shows the links of these files
-      composer.setInputText(composer.isBatchMode || files ? failures.map((f) => f.source).join('\n') : composer.otherLines);
+      const refused = failures.map((f) => f.source);
+      if (keepBox) {
+        if (refused.length > 0) composer.setInputText((text) => [text.trim(), ...refused].filter(Boolean).join('\n'));
+      } else {
+        composer.setInputText(composer.isBatchMode || files ? refused.join('\n') : composer.otherLines);
+      }
     } catch (err: unknown) {
       setProblem(toProblem(err, 'Failed to start download'));
     } finally {
@@ -498,14 +533,12 @@ export function DownloadForm({
           </div>
         )}
       </form>
-      {openFolder && (
+      {shownFolder && (
         <FolderFileSelector
-          source={openFolder}
-          onClose={() => setOpenFolder(null)}
-          onStart={(files) => {
-            setOpenFolder(null);
-            void submit(files.map((file) => file.source), files);
-          }}
+          key={shownFolder}
+          source={shownFolder}
+          onClose={closeFolder}
+          onStart={(files) => startFolder(shownFolder, files)}
         />
       )}
     </>
