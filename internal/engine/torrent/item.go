@@ -65,6 +65,7 @@ type run struct {
 	gate     *gate
 	store    *store // nil while the content of a magnet link is looked up
 	down, up *rate.Limiter
+	memory   peerMemory
 
 	quit    chan struct{}
 	stopped chan struct{}
@@ -258,6 +259,7 @@ func (it *item) connect() error {
 	}
 	cfg := conn.config(private, r.down, r.up)
 	r.gate.apply(cfg)
+	cfg.Callbacks.NewPeer = append(cfg.Callbacks.NewPeer, r.memory.connecting)
 	if it.e.adjust != nil {
 		it.e.adjust(cfg)
 	}
@@ -481,6 +483,9 @@ func (it *item) loop(r *run) {
 			it.measure(r)
 			if r.store != nil {
 				it.advance(r)
+			}
+			if r.store == nil || !r.store.finished() {
+				r.memory.reconnect(r.torrent, it.e.interval)
 			}
 		}
 	}

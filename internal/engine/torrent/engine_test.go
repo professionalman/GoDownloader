@@ -850,3 +850,48 @@ func TestFastDownloadIsSavedMoreOften(t *testing.T) {
 		return n >= 400<<10 && n < 3<<20 // it is saved at the end in any case
 	})
 }
+
+// Only one other person has the files, and the connection breaks. The next question to a tracker can be half an hour away.
+func TestLostConnectionIsMadeAgain(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"big.bin": 3 << 20})
+	relay, err := net.Listen("tcp", "127.0.0.1:0")
+	must(t, err)
+	defer relay.Close()
+	seeder := s.peers[0]
+	var broken atomic.Int32
+	go func() {
+		for {
+			conn, err := relay.Accept()
+			if err != nil {
+				return
+			}
+			target, err := net.Dial("tcp", seeder)
+			if err != nil {
+				conn.Close()
+				continue
+			}
+			go func() { _, _ = io.Copy(target, conn); target.Close() }()
+			go func() {
+				defer conn.Close()
+				defer target.Close()
+				if broken.Load() < 2 {
+					_, _ = io.CopyN(conn, target, 300<<10)
+					broken.Add(1)
+					return
+				}
+				_, _ = io.Copy(conn, target)
+			}()
+		}
+	}()
+	s.mu.Lock()
+	s.peers = []string{relay.Addr().String()}
+	s.mu.Unlock()
+	e, dir := newEngine(t, t.TempDir()), t.TempDir()
+	j := s.addFile(t, e, "job_1", dir)
+	must(t, e.Resume(ctx, j))
+	inState(t, e, j, stateSeeding)
+	s.check(t, filepath.Join(dir, "Pictures"), "big.bin")
+	if broken.Load() != 2 {
+		t.Errorf("the connection broke %d times", broken.Load())
+	}
+}
