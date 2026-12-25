@@ -1,7 +1,9 @@
 package networkpolicy
 
 import (
+	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -93,6 +95,11 @@ const (
 // Inherits reports whether part comes from the current Settings.
 func (p JobNetworkPolicy) Inherits(part string) bool {
 	return slices.Contains(p.Inherited, part)
+}
+
+// Address is host:port of a custom proxy. An IPv6 host may be stored with or without its brackets.
+func (p ProxyPolicy) Address() string {
+	return net.JoinHostPort(strings.Trim(p.Host, "[]"), strconv.Itoa(p.Port))
 }
 
 // SameServer reports whether both are the same custom proxy used with the same user name.

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -250,15 +251,7 @@ func appendNetworkArgs(args []string, runtime *networkpolicy.RuntimePolicy) []st
 	case networkpolicy.ProxyModeDisabled:
 		args = append(args, "--proxy", "")
 	case networkpolicy.ProxyModeCustom:
-		auth := ""
-		if p.Proxy.Username != "" {
-			auth = p.Proxy.Username
-			if runtime.ProxyPassword != "" {
-				auth += ":" + runtime.ProxyPassword
-			}
-			auth += "@"
-		}
-		args = append(args, "--proxy", fmt.Sprintf("%s://%s%s:%d", p.Proxy.Protocol, auth, p.Proxy.Host, p.Proxy.Port))
+		args = append(args, "--proxy", proxyURL(p.Proxy, runtime.ProxyPassword))
 	}
 	if p.DownloadLimitBytesPerSecond > 0 {
 		args = append(args, "--limit-rate", strconv.FormatInt(p.DownloadLimitBytesPerSecond, 10))
@@ -286,6 +279,18 @@ func appendNetworkArgs(args []string, runtime *networkpolicy.RuntimePolicy) []st
 		}
 	}
 	return args
+}
+
+// proxyURL is the address of a custom proxy with its sign-in in the escaped form.
+func proxyURL(p networkpolicy.ProxyPolicy, password string) string {
+	u := url.URL{Scheme: string(p.Protocol), Host: p.Address()}
+	if password != "" && p.Username != "" {
+		u.User = url.UserPassword(p.Username, password)
+	} else if p.Username != "" {
+		u.User = url.User(p.Username)
+	}
+	// yt-dlp reads a plus sign in the sign-in of a SOCKS proxy as a space.
+	return strings.ReplaceAll(u.String(), "+", "%2B")
 }
 
 // Pause is not supported for yt-dlp downloads.

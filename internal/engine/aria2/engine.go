@@ -81,8 +81,7 @@ func applyAria2Policy(opts map[string]any, runtime *networkpolicy.RuntimePolicy)
 	case networkpolicy.ProxyModeDisabled:
 		opts["all-proxy"] = ""
 	case networkpolicy.ProxyModeCustom:
-		host := fmt.Sprintf("http://%s:%d", p.Proxy.Host, p.Proxy.Port)
-		opts["all-proxy"] = host
+		opts["all-proxy"] = "http://" + p.Proxy.Address()
 		if p.Proxy.Username != "" {
 			opts["all-proxy-user"] = p.Proxy.Username
 		}
