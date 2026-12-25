@@ -42,6 +42,7 @@ import {
   type DesktopPreferences,
   type SupportBundleExportResult,
   type AppUpdateStatus,
+  type BrowserSettings,
 } from './transport';
 
 export {
@@ -57,6 +58,7 @@ export type {
   DesktopPreferences,
   SupportBundleExportResult,
   AppUpdateStatus,
+  BrowserSettings,
   RecoverySummary,
   RecoveryIssue,
   RecoveryIssueKind,
@@ -431,6 +433,34 @@ export async function pickFolder(current: string): Promise<string | null> {
 
 export async function showJobFile(jobId: string): Promise<void> {
   return desktopFileOps().showJobFile(jobId);
+}
+
+// ----------------------------------------------------------------------------
+// Browser Extension Domain Facade (desktop only)
+// ----------------------------------------------------------------------------
+
+function browserOps() {
+  const ops = getBackendClient().browsers;
+  if (!ops) {
+    throw new Error('Browsers cannot be connected in this mode.');
+  }
+  return ops;
+}
+
+export function hasBrowserConnections(): boolean {
+  return Boolean(getBackendClient().browsers);
+}
+
+export async function getBrowserSettings(): Promise<BrowserSettings> {
+  return browserOps().getSettings();
+}
+
+export async function setBrowserConnected(id: string, connected: boolean): Promise<BrowserSettings> {
+  return browserOps().setConnected(id, connected);
+}
+
+export async function openExtensionFolder(): Promise<void> {
+  return browserOps().openExtensionFolder();
 }
 
 // ----------------------------------------------------------------------------

@@ -12,6 +12,7 @@ vi.mock('../api', () => ({
   setCloseToTray: vi.fn(),
   setAutostart: vi.fn(),
   hasSupportBundle: vi.fn(),
+  hasBrowserConnections: () => false,
   exportSupportBundle: vi.fn(),
 }));
 

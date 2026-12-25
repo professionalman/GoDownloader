@@ -35,6 +35,8 @@ import {
   ApiResponseError,
   type AppUpdateOperations,
   type AppUpdateStatus,
+  type BrowserOperations,
+  type BrowserSettings,
   type BackendClient,
   type EventSubscribeOptions,
   type EventSubscription,
@@ -598,6 +600,20 @@ class DesktopPreferencesOperationsImpl implements DesktopPreferencesOperations {
   }
 }
 
+class DesktopBrowserOperations implements BrowserOperations {
+  async getSettings(): Promise<BrowserSettings> {
+    return (await DesktopService.GetBrowserSettings().catch(wrapIpcError)) as BrowserSettings;
+  }
+
+  async setConnected(id: string, connected: boolean): Promise<BrowserSettings> {
+    return (await DesktopService.SetBrowserConnected(id, connected).catch(wrapIpcError)) as BrowserSettings;
+  }
+
+  async openExtensionFolder(): Promise<void> {
+    await DesktopService.OpenExtensionFolder().catch(wrapIpcError);
+  }
+}
+
 class SupportBundleOperationsImpl implements SupportBundleOperations {
   async exportBundle(): Promise<SupportBundleExportResult> {
     const res = await DesktopService.ExportSupportBundle().catch(wrapIpcError);
@@ -649,6 +665,7 @@ export class DesktopBackendClient implements BackendClient {
   readonly desktopPreferences: DesktopPreferencesOperations = new DesktopPreferencesOperationsImpl();
   readonly appUpdates: AppUpdateOperations = new DesktopAppUpdateOperations();
   readonly supportBundle: SupportBundleOperations = new SupportBundleOperationsImpl();
+  readonly browsers: BrowserOperations = new DesktopBrowserOperations();
   readonly appInfo: AppInfoOperations = new DesktopAppInfoOperations();
 }
 

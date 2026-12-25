@@ -240,6 +240,20 @@ export interface BackendClient {
   readonly supportBundle?: SupportBundleOperations;
   readonly appInfo?: AppInfoOperations;
   readonly appUpdates?: AppUpdateOperations;
+  readonly browsers?: BrowserOperations;
+}
+
+/** Which browsers may pass downloads on, and the folder of the extension they need for it. */
+export interface BrowserSettings {
+  browsers: { id: string; name: string; connected: boolean }[];
+  extensionFolder: string;
+}
+
+/** Domain: the browser extension (desktop only) */
+export interface BrowserOperations {
+  getSettings(): Promise<BrowserSettings>;
+  setConnected(id: string, connected: boolean): Promise<BrowserSettings>;
+  openExtensionFolder(): Promise<void>;
 }
 
 /** Result of the last installed (or rolled back) update. */
