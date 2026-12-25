@@ -9,9 +9,9 @@ offer it in **Settings → About**, and install it only when the user clicks.
   - The public key is built into the app (`releaseKeyBase64` in `internal/updater/key.go`).
   - Keep `update-signing.key` secret, with an offline backup.
   - Anyone holding it can publish updates that installed copies accept.
-- **Second key (recommended, does not exist yet).** If the only key is lost, installed copies can never be updated again and every user has to install by hand. A second key prevents that, but only in copies that already know it:
-  - Create it with `genkey` in another folder and keep that folder offline, away from the first key.
-  - Put its public key into `backupPublicKeyBase64` in `internal/updater/key.go`. Installed copies then accept a release signed by either key.
+- **Second key.** It exists since 0.9.8, for the day the first one is lost: without any key, installed copies can never be updated again and every user has to install by hand.
+  - Its public key is `backupPublicKeyBase64` in `internal/updater/key.go`. Copies from 0.9.8 on accept a release signed by either key; older copies know only the first one.
+  - Keep its private half offline, away from the first key, and do not use it while the first key exists.
 - **NSIS.** Install it (`makensis`) and the Wails CLI (`wails3`) in the version of `go.mod`.
 - **C compiler.** Install MSYS2 and put its `mingw64\bin` **first** on PATH. Another `gcc`, such as the one of Git, breaks the build.
 

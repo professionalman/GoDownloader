@@ -189,14 +189,14 @@ func TestSecondUpdateKey(t *testing.T) {
 	if _, err := VerifyManifest(data, sig, []ed25519.PublicKey{main, backup}); err != nil {
 		t.Fatalf("a release signed with the backup key was refused: %v", err)
 	}
-	if n := len(PublicKeys()); n != 1 {
-		t.Fatalf("%d built-in keys without a backup key", n)
+	if keys := PublicKeys(); len(keys) != 2 || keys[0].Equal(keys[1]) {
+		t.Fatalf("%d different update keys are built in, want 2", len(keys))
 	}
 	old := backupPublicKeyBase64
 	t.Cleanup(func() { backupPublicKeyBase64 = old })
-	backupPublicKeyBase64 = publicKeyBase64
-	if n := len(PublicKeys()); n != 2 {
-		t.Fatalf("%d built-in keys with a backup key", n)
+	backupPublicKeyBase64 = "damaged"
+	if n := len(PublicKeys()); n != 1 {
+		t.Fatalf("%d built-in keys with a damaged second one", n)
 	}
 }
 

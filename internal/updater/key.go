@@ -14,8 +14,8 @@ const releaseKeyBase64 = "ANsovidSmD1E7M/cikF04ZtnID/s2da3p60Tfy8Nfr0="
 var publicKeyBase64 = releaseKeyBase64
 
 // backupPublicKeyBase64 is the public half of a second key that the owner keeps offline, for the day the first one is
-// lost. Empty until such a key exists. It must be in installed copies before it is needed.
-var backupPublicKeyBase64 = ""
+// lost. Installed copies know it since 0.9.8. It is a variable only for the tests.
+var backupPublicKeyBase64 = "VLJ1zx5O0uIJGqd8xe502gCG61Y2XmE+STtf3D6x4io="
 
 // ReleaseUpdates reports whether this build gets its updates like a release: from GitHub, signed with the release key.
 // It is false for a test build with a key or a release server of its own, which must never be published.
