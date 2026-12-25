@@ -38,7 +38,7 @@ If setup says that the Microsoft Edge WebView2 Runtime is missing, install it fr
 Paste a link and GoDownloader chooses the right way by itself. You can also paste many links at once, one per line.
 
 **From your browser.** With the extension for Chrome, Edge, Brave and other Chromium browsers you right-click a link, a
-picture, a video or a page and choose **Download with GoDownloader**. If GoDownloader is closed, it starts by itself. Switch
+picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed, it starts by itself. Switch
 your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It is not in the web stores
 yet, so you load it by hand and leave the developer mode of the browser's extensions page on.
 

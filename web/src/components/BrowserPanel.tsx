@@ -99,7 +99,7 @@ export function BrowserPanel() {
             </li>
             <li>Click the puzzle symbol of the browser and pin GoDownloader. Its icon then shows whether a download was added.</li>
           </ol>
-          <p className="text-xs text-muted-foreground">Then right-click a link, a picture, a video or a page and choose Download with GoDownloader. If GoDownloader is closed, it starts by itself.</p>
+          <p className="text-xs text-muted-foreground">Then right-click a link, a picture, a video or a page and choose the entry that ends with “with GoDownloader”. If GoDownloader is closed, it starts by itself.</p>
           <p className="text-xs text-muted-foreground">Your browser may remind you that extensions in developer mode are installed. Keep this one on. To stop using it, switch the browser off above and remove the extension on the extensions page.</p>
         </section>
       )}
