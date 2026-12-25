@@ -200,12 +200,17 @@ describe('App initial load', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('tolerates both snapshot and job list failing', async () => {
+  it('never shows an empty list as long as the list could not be loaded', async () => {
     m.getSyncSnapshot.mockRejectedValue(new Error('down'));
     m.getJobs.mockRejectedValue(new Error('also down'));
-    await renderApp();
-    expect(screen.getByRole('alert')).toHaveTextContent('could not be loaded');
-    expect(screen.getByTestId('count').textContent).toBe('0');
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded');
+    expect(screen.getByTestId('loading').textContent).toBe('true');
+    fireEvent.click(screen.getByLabelText('Dismiss error'));
+    expect(screen.getByTestId('loading').textContent).toBe('true');
+
+    m.getSyncSnapshot.mockResolvedValue(snapshot([], 5));
+    await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'), { timeout: 5_000 });
   });
 
   it('shows the recovery banner when interventions exist and hides it on dismiss', async () => {
@@ -634,7 +639,8 @@ describe('App queue view and settings', () => {
       await props.QueueSection.onReorder('high', ['b', 'a']);
     });
     expect(m.reorderQueue).toHaveBeenCalledWith('high', ['b', 'a']);
-    await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1));
+    // At once, without the pause that merges events: the next click on an arrow starts from the new order.
+    expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
 
     m.setJobPriority.mockRejectedValueOnce(new Error('priority locked'));
     await act(async () => {
@@ -793,10 +799,27 @@ describe('App: clearing finished downloads', () => {
     await act(async () => {
       await props.DownloadsPanel.onBulkAction('delete', ['bad']);
     });
-    expect(screen.getByRole('alertdialog', { name: 'Remove 1 download from the list?' })).toBeInTheDocument();
+    expect(screen.getByRole('alertdialog', { name: 'Remove 1 download from the list?' })).toHaveTextContent(
+      'What this download has already loaded will be deleted.',
+    );
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(m.bulkAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('App: what a removal says about the files', () => {
+  it.each([
+    [['done', 'stopped', 'badTorrent'], 'The downloaded files stay on your disk.'],
+    [['done', 'bad'], 'Finished files stay on your disk. What failed downloads have already loaded will be deleted.'],
+    [['badTorrent', 'bad'], 'Finished files and files of torrents stay on your disk. What failed downloads have already loaded will be deleted.'],
+  ])('for %s', async (ids, text) => {
+    m.getSyncSnapshot.mockResolvedValue(
+      snapshot([job('done', 'completed'), job('stopped', 'cancelled'), job('bad', 'failed'), withData('badTorrent', 'failed', 1024, 'torrent')], 5),
+    );
+    await renderApp();
+    await act(async () => { await props.DownloadsPanel.onBulkAction('delete', ids); });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(text);
   });
 });
 
@@ -839,6 +862,24 @@ describe('App: cancelling', () => {
     expect(screen.getByRole('alertdialog')).not.toHaveTextContent('Pause');
     await press('Cancel download');
     expect(m.cancelJob).toHaveBeenCalledWith('v');
+  });
+
+  it('says that the files of a torrent stay', async () => {
+    await open([withData('t', 'downloading', 3 * 1024 ** 3, 'torrent')]);
+    await cancel('t');
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'The torrent is removed from qBittorrent. The 3.0 GiB already downloaded stay on your disk. To continue later, choose Pause instead.',
+    );
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent('deleted');
+  });
+
+  it.each([
+    [['t', 'u'], 'The torrents are removed from qBittorrent. What they have already downloaded stays on your disk.'],
+    [['t', 'a'], 'What they have already downloaded will be deleted. Files of torrents stay on your disk.'],
+  ])('says for several downloads which files stay (%s)', async (ids, text) => {
+    await open([withData('t', 'downloading', 1024, 'torrent'), withData('u', 'paused', 1024, 'torrent'), withData('a', 'downloading', 1024)]);
+    await act(async () => { await props.DownloadsPanel.onBulkAction('cancel', ids); });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(text);
   });
 
   it('asks in the queue view too', async () => {

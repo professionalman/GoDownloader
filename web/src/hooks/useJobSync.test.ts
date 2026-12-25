@@ -123,6 +123,17 @@ describe('useJobSync: trying again', () => {
     expect(result.current.connectionState).toBe('reconnecting');
   });
 
+  it('uses the same pauses when the updates start every time but break again shortly after', async () => {
+    onSubscribe = (options) => {
+      if ((options.getCursor?.() ?? 0) === 0) return;
+      setTimeout(() => options.onConnected!(), 0);
+      setTimeout(() => options.onError!(new Error('lost')), 100);
+    };
+    await start();
+    const pauses = await pausesBetweenLoads(80_000);
+    expect(pauses.map((pause) => Math.round(pause / 1000))).toEqual([0, 1, 2, 5, 10, 30, 30]);
+  });
+
   it('starts again without a pause after the updates have worked for a while', async () => {
     const { result } = await start();
     act(() => newest().onError!(new Error('lost')));

@@ -451,7 +451,7 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
                     <li key={category.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-lg border border-border bg-surface p-3">
                       <div className="min-w-0"><p className="truncate text-sm font-medium">{category.name}</p><p className="truncate text-xs text-muted-foreground">Configured: {category.directory}</p>{category.resolvedDirectory && <p className="truncate text-xs text-muted-foreground">Resolved: {category.resolvedDirectory}</p>}</div>
                       <div className="flex gap-1.5">
-                        <button type="button" className="grid size-8 place-items-center rounded-md border border-border bg-surface-2 text-muted-foreground hover:text-foreground" aria-label={`Edit ${category.name}`} onClick={() => { setEditingCatId(category.id); setCatName(category.name); setCatDir(category.directory); }}><Pencil className="size-3.5" /></button>
+                        <button type="button" className="grid size-8 place-items-center rounded-md border border-border bg-surface-2 text-muted-foreground hover:text-foreground disabled:opacity-35" aria-label={`Edit ${category.name}`} disabled={categoryDirty} title={categoryDirty ? 'Save or cancel your changes below first.' : undefined} onClick={() => { setEditingCatId(category.id); setCatName(category.name); setCatDir(category.directory); }}><Pencil className="size-3.5" /></button>
                         <button type="button" className="grid size-8 place-items-center rounded-md border border-destructive/40 bg-destructive/10 text-destructive hover:bg-destructive/20" aria-label={`Delete ${category.name}`} onClick={() => void handleDeleteCategory(category.id)}><Trash2 className="size-3.5" /></button>
                       </div>
                     </li>
@@ -460,7 +460,10 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
                 <div className="grid gap-2 rounded-lg border border-border bg-surface p-3 sm:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)_auto]">
                   <input aria-label="Category name" className={inputClass} placeholder="Category name" value={catName} onChange={(event) => setCatName(event.target.value)} />
                   <FolderInput label="Category directory" className={inputClass} placeholder="Folder or absolute path" value={catDir} onChange={setCatDir} />
-                  <button type="button" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground" onClick={() => void handleSaveCategory()}><Plus className="size-4" />{editingCatId ? 'Update' : 'Add'}</button>
+                  <div className="flex justify-end gap-2">
+                    {(editingCatId || categoryDirty) && <button type="button" className="h-9 rounded-md border border-border bg-surface-2 px-3 text-sm" onClick={resetCategoryFields}>Cancel</button>}
+                    <button type="button" className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground" onClick={() => void handleSaveCategory()}><Plus className="size-4" />{editingCatId ? 'Update' : 'Add'}</button>
+                  </div>
                 </div>
               </div>
             )}

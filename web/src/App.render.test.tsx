@@ -1,5 +1,5 @@
 import { memo } from 'react';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { JobCardProps } from './components/job-card/JobCard';
 import type { Job } from './types';
@@ -23,6 +23,8 @@ vi.mock('./api', async (original) => ({
   getRecoverySummary: vi.fn(),
   getAppVersion: vi.fn(),
   subscribeEvents: vi.fn(),
+  createJob: vi.fn(),
+  resolveCapabilities: vi.fn(),
 }));
 const m = vi.mocked(api);
 
@@ -41,6 +43,7 @@ beforeEach(() => {
   m.getCategories.mockResolvedValue([]);
   m.getRecoverySummary.mockRejectedValue(new Error('none'));
   m.getAppVersion.mockResolvedValue(null as never);
+  m.resolveCapabilities.mockRejectedValue(new Error('unknown'));
   m.subscribeEvents.mockImplementation((options) => {
     onEvent = options.onEvent;
     return { close: () => {} };
@@ -56,4 +59,24 @@ it('progress of one download does not draw the cards of all the others again', a
   act(() => onEvent('job.progress', job('b', 10)));
   act(() => onEvent('job.progress', job('b', 20)));
   expect(drawn).toEqual(['b', 'b']);
+});
+
+it('shows a failed link and its error after the user looked at the queue meanwhile', async () => {
+  let fail!: (reason: Error) => void;
+  m.createJob.mockReturnValue(new Promise((_resolve, reject) => { fail = reject; }));
+  render(<App />);
+  await screen.findByText('a');
+  const link = 'https://example.com/big.iso';
+  fireEvent.change(document.getElementById('download-sources')!, { target: { value: link } });
+  fireEvent.submit(screen.getByRole('form', { name: 'Add downloads' }));
+  expect(m.createJob).toHaveBeenCalled();
+
+  const goTo = (name: RegExp) => fireEvent.click(screen.getAllByRole('button', { name })[0]);
+  goTo(/^Queue/);
+  expect(screen.queryByRole('form')).toBeNull();
+  await act(async () => fail(new Error('Not enough free space.')));
+
+  goTo(/^Downloads/);
+  expect(screen.getByRole('alert')).toHaveTextContent('Not enough free space.');
+  expect(document.getElementById('download-sources')).toHaveValue(link);
 });

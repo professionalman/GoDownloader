@@ -89,7 +89,7 @@ function isFinished(job: Job): boolean {
 }
 
 function App() {
-  const { queueSnapshot, setQueueSnapshot, refreshQueue } = useQueueRefresh();
+  const { queueSnapshot, setQueueSnapshot, refreshQueue, reloadQueue } = useQueueRefresh();
   const { jobs, jobsRef, updateJobs, initialLoading, loadFailed, connectionState } = useJobSync({
     refreshQueue,
     setQueueSnapshot,
@@ -191,12 +191,12 @@ function App() {
         const updated = await action();
         if (updated) updateJobs((current) => upsertJob(current, updated));
         setError('');
-        refreshQueue();
+        reloadQueue();
       } catch (err: unknown) {
         setError(messageOf(err, fallback));
       }
     },
-    [refreshQueue, updateJobs],
+    [reloadQueue, updateJobs],
   );
 
   // Errors of the form are thrown back to it: it shows them next to the links.
@@ -499,25 +499,28 @@ function App() {
       >
         <UpdateNotice settingsOpen={settingsSection !== null} onViewUpdate={handleViewUpdate} />
 
+        {/* Stays mounted behind the queue: links may still be on their way, and the form shows which ones failed. */}
+        <div hidden={viewMode !== 'downloads'}>
+          <DownloadForm
+            onSubmit={handleDownload}
+            onUploadTorrent={handleUploadTorrent}
+            disabled={submitting}
+            settings={settings}
+            categoriesVersion={categoriesVersion}
+            onOpenSettings={openSettings}
+            onPickFolder={hasDesktopFiles() ? pickFolder : undefined}
+          />
+        </div>
+
         {viewMode === 'downloads' ? (
           <>
-            <DownloadForm
-              onSubmit={handleDownload}
-              onUploadTorrent={handleUploadTorrent}
-              disabled={submitting}
-              settings={settings}
-              categoriesVersion={categoriesVersion}
-              onOpenSettings={openSettings}
-              onPickFolder={hasDesktopFiles() ? pickFolder : undefined}
-            />
-
             {!recoveryDismissed && recoverySummary && (
               <RecoveryBanner summary={recoverySummary} onDismiss={() => setRecoveryDismissed(true)} />
             )}
 
             <DownloadsPanel
               jobs={jobs}
-              initialLoading={initialLoading}
+              initialLoading={initialLoading || (loadFailed && jobs.length === 0)}
               selectedIds={selectedIds}
               queueSnapshot={queueSnapshot}
               categoryNames={categoryNames}
@@ -610,6 +613,29 @@ interface Confirmation {
   pausable: boolean;
 }
 
+function isTorrent(job: Job): boolean {
+  return job.type === 'torrent';
+}
+
+/** Files of torrents are never deleted. Other failed downloads lose the part that a retry would have continued. */
+function removalText(jobs: Job[]): string {
+  const losing = jobs.filter((job) => job.status === 'failed' && !isTorrent(job));
+  if (losing.length === 0) return 'The downloaded files stay on your disk.';
+  if (losing.length === jobs.length) {
+    return `What ${jobs.length === 1 ? 'this download has' : 'these downloads have'} already loaded will be deleted.`;
+  }
+  const kept = jobs.some(isTorrent) ? 'Finished files and files of torrents' : 'Finished files';
+  return `${kept} stay on your disk. What failed downloads have already loaded will be deleted.`;
+}
+
+function cancelText(jobs: Job[]): string {
+  if (jobs.every(isTorrent)) {
+    return 'The torrents are removed from qBittorrent. What they have already downloaded stays on your disk.';
+  }
+  const kept = jobs.some(isTorrent) ? ' Files of torrents stay on your disk.' : '';
+  return `What they have already downloaded will be deleted.${kept}`;
+}
+
 /** The text of a question, or null once there is nothing left to decide, for example because the download finished. */
 function describeQuestion(question: Question, jobs: Job[]): Confirmation | null {
   const asked = new Set(question.ids);
@@ -624,7 +650,7 @@ function describeQuestion(question: Question, jobs: Job[]): Confirmation | null 
     const kind = question.kind === 'clearFinished' ? 'finished and cancelled ' : '';
     return {
       title: `Remove ${n} ${kind}${n === 1 ? 'download' : 'downloads'} from the list?`,
-      message: 'The downloaded files stay on your disk.',
+      message: removalText(affected),
       closeLabel: 'Keep in list',
       ids,
       pausable: false,
@@ -633,7 +659,7 @@ function describeQuestion(question: Question, jobs: Job[]): Confirmation | null 
   if (n > 1) {
     return {
       title: `Cancel ${n} downloads?`,
-      message: 'What they have already downloaded will be deleted.',
+      message: cancelText(affected),
       closeLabel: 'Keep downloads',
       ids,
       pausable: false,
@@ -641,11 +667,13 @@ function describeQuestion(question: Question, jobs: Job[]): Confirmation | null 
   }
 
   const pausable = canPause(first);
+  const size = formatBytes(first.completedBytes);
   return {
     title: 'Cancel this download?',
-    message:
-      `${formatBytes(first.completedBytes)} already downloaded will be deleted.` +
-      (pausable ? ' To keep it, choose Pause instead.' : ''),
+    message: isTorrent(first)
+      ? `The torrent is removed from qBittorrent. The ${size} already downloaded stay on your disk.` +
+        (pausable ? ' To continue later, choose Pause instead.' : '')
+      : `${size} already downloaded will be deleted.` + (pausable ? ' To keep it, choose Pause instead.' : ''),
     closeLabel: first.status === 'paused' ? 'Keep download' : 'Keep downloading',
     ids,
     pausable,

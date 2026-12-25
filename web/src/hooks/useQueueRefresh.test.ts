@@ -31,6 +31,15 @@ describe('useQueueRefresh', () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
+  it('reloads at once after an action of the user, and only once', async () => {
+    const { result } = renderHook(() => useQueueRefresh());
+    result.current.refreshQueue();
+    result.current.reloadQueue();
+    expect(load).toHaveBeenCalledTimes(1);
+    await wait(250);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it('ignores an answer that arrives after a newer one', async () => {
     const answers: ((snapshot: QueueSnapshot) => void)[] = [];
     load.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));

@@ -239,6 +239,23 @@ describe('Settings: folders and sections', () => {
     expect(screen.queryByText(hint)).toBeNull();
   });
 
+  it('does not replace a category that is being typed with another one', async () => {
+    m.getCategories.mockResolvedValue([
+      { id: 'c1', name: 'Films', directory: 'D:\\Films' },
+      { id: 'c2', name: 'Music', directory: 'D:\\Music' },
+    ] as never);
+    open({ initialSection: 'categories' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Films' }));
+    type('Category name', 'Movies');
+    expect(screen.getByRole('button', { name: 'Edit Music' })).toBeDisabled();
+
+    await press('Cancel');
+    expect(screen.getByLabelText('Category name')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Add' })).toBeInTheDocument();
+    await press('Edit Music');
+    expect(screen.getByLabelText('Category name')).toHaveValue('Music');
+  });
+
   it('tells the page when a category was added', async () => {
     const onCategoriesChanged = vi.fn();
     m.createCategory.mockResolvedValue({} as never);

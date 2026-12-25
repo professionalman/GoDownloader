@@ -16,19 +16,23 @@ export function useQueueRefresh() {
     setSnapshot(snapshot);
   }, []);
 
-  const refreshQueue = useCallback(() => {
-    if (timer.current !== null) return;
-    timer.current = setTimeout(() => {
-      timer.current = null;
-      const request = ++newestRequest.current;
-      getQueueSnapshot()
-        .then((snapshot) => {
-          if (request === newestRequest.current) setSnapshot(snapshot);
-        })
-        // The last known queue stays on screen; the next change or the regular reload tries again.
-        .catch(() => undefined);
-    }, MERGE_REFRESHES_MS);
+  /** Reloads at once. For what the user just did: the next click must already see the result. */
+  const reloadQueue = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    const request = ++newestRequest.current;
+    getQueueSnapshot()
+      .then((snapshot) => {
+        if (request === newestRequest.current) setSnapshot(snapshot);
+      })
+      // The last known queue stays on screen; the next change or the regular reload tries again.
+      .catch(() => undefined);
   }, []);
+
+  /** Reloads soon, together with other changes that follow. */
+  const refreshQueue = useCallback(() => {
+    if (timer.current === null) timer.current = setTimeout(reloadQueue, MERGE_REFRESHES_MS);
+  }, [reloadQueue]);
 
   // Why a download waits can change without any download changing.
   const waiting = (queueSnapshot?.queuedDownloads ?? 0) > 0;
@@ -47,5 +51,5 @@ export function useQueueRefresh() {
     [],
   );
 
-  return { queueSnapshot, setQueueSnapshot, refreshQueue };
+  return { queueSnapshot, setQueueSnapshot, refreshQueue, reloadQueue };
 }
