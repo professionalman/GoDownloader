@@ -162,7 +162,7 @@ func TestCov_RecoverJobPausedInEngineAndSummaryNil(t *testing.T) {
 	_ = repo.Create(ctx, mj)
 	var summary RecoverySummary
 	m.recoverJob(ctx, mj, &summary)
-	if summary.RestartedMetadataAcquisitions != 1 || lastEventFor(bus, "ma") != EventJobUpdated {
+	if summary.RestartedMediaAnalyses != 1 || lastEventFor(bus, "ma") != EventJobUpdated {
 		t.Fatalf("analysis resumption not recorded: %+v", summary)
 	}
 }

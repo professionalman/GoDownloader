@@ -21,7 +21,9 @@ type RecoveryIssue struct {
 type RecoverySummary struct {
 	ReconciledFinalizations       int             `json:"reconciledFinalizations"`
 	ReattachedTransfers           int             `json:"reattachedTransfers"`
-	RestartedMetadataAcquisitions int             `json:"restartedMetadataAcquisitions"`
+	RestartedMetadataAcquisitions int             `json:"restartedMetadataAcquisitions"` // torrents
+	RestartedMediaAnalyses        int             `json:"restartedMediaAnalyses"`
+	RequeuedMediaJobs             int             `json:"requeuedMediaJobs"` // videos that start again by themselves
 	InterruptedMediaJobs          int             `json:"interruptedMediaJobs"`
 	Issues                        []RecoveryIssue `json:"issues,omitempty"`
 }

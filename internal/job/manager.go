@@ -261,6 +261,13 @@ func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 				if j.Status == StatusFailed && isStagedDirect(&j) {
 					preservedJobIDs[j.ID] = true
 				}
+				// CleanupStaleWorkDirs looks into the temporary folder only; work folders can also be next to the
+				// downloads, where another installation of GoDownloader can have its own ones.
+				if !preservedJobIDs[j.ID] && j.WorkDir != "" {
+					if err := m.storageService.CleanupWorkDir(ctx, j.ID, j.WorkDir); err != nil {
+						log.Printf("startup: cleanup of the work folder of job %s: %v", j.ID, err)
+					}
+				}
 			}
 			if err := m.storageService.CleanupStaleWorkDirs(ctx, preservedJobIDs); err != nil {
 				log.Printf("startup: cleanup stale workdirs error: %v", err)
@@ -4018,7 +4025,7 @@ func (m *Manager) persistDispatchFailure(ctx context.Context, j *Job, qj *Queued
 	// Conditional on the state the dispatch observed: a cancellation that committed meanwhile is not overwritten.
 	expected := j.Status
 	j.Status = targetStatus
-	j.Error = dispatchErr.Error()
+	j.Error = shownError(dispatchErr)
 	j.SpeedBytesPerSecond = 0
 	j.ETASeconds = 0
 	j.UpdatedAt = time.Now()
@@ -4035,7 +4042,7 @@ func (m *Manager) persistDispatchFailure(ctx context.Context, j *Job, qj *Queued
 			Action:       qj.Action,
 			Kind:         DispatchFailureStatePersistence,
 			TargetStatus: targetStatus,
-			TargetError:  dispatchErr.Error(),
+			TargetError:  j.Error,
 			Err:          err,
 		}
 	}
@@ -4193,7 +4200,7 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 	}
 
 	if m.storageService != nil {
-		if preflightErr := m.storageService.Preflight(ctx, targetDir, j.WorkDir, preflightTotal, preflightCompleted); preflightErr != nil {
+		if preflightErr := m.preflight(ctx, j, targetDir, preflightTotal, preflightCompleted); preflightErr != nil {
 			log.Printf("dispatchQueuedJob: storage preflight failed for job %s (action=%s): %v", j.ID, qj.Action, preflightErr)
 			targetStatus := StatusPaused
 			if qj.Action == QueueActionStart {

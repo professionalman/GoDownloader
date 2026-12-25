@@ -154,7 +154,7 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		log.Printf("recovery: media job %s was analyzing without metadata, queuing for bounded analysis resumption", j.ID)
 		m.publish(EventJobUpdated, j)
 		if summary != nil {
-			summary.RestartedMetadataAcquisitions++
+			summary.RestartedMediaAnalyses++
 		}
 		m.recordPendingMediaAnalysis(j.ID)
 		return
@@ -184,14 +184,18 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 
 	// 3. Media subprocesses in DOWNLOADING or PROCESSING state do not survive backend restart.
 	if (j.Type == TypeMedia || j.Engine == "ytdlp") && (j.Status == StatusDownloading || j.Status == StatusProcessing) {
+		if m.requeueInterruptedMedia(ctx, j, summary) {
+			return
+		}
+		was := j.Status
 		log.Printf("recovery: active media job %s was in status %s during restart, marking failed", j.ID, j.Status)
 		j.Status = StatusFailed
 		j.Error = "Media download was interrupted by application restart. Retry the job."
 		j.SpeedBytesPerSecond = 0
 		j.ETASeconds = 0
 		j.UpdatedAt = time.Now()
-		if updateErr := m.repo.Update(ctx, j); updateErr != nil {
-			log.Printf("recovery error: failed to persist failed status for media job %s: %v", j.ID, updateErr)
+		if won, updateErr := m.saveIfStatus(ctx, j, was); updateErr != nil || !won {
+			log.Printf("recovery error: failed status for media job %s not persisted (won=%v): %v", j.ID, won, updateErr)
 			return
 		}
 		m.publish(EventJobFailed, j)
@@ -303,6 +307,14 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 	}
 
 	if j.Engine == string(EngineFamilyNativeHTTP) && (j.Status == StatusDownloading || j.Status == StatusQueued) {
+		if err := m.recreateWorkDir(ctx, j); err != nil {
+			log.Printf("recovery: job %s cannot start over: %v", j.ID, err)
+			m.failJobWithReason(ctx, j, shownError(err))
+			if summary != nil {
+				summary.Issues = append(summary.Issues, RecoveryIssue{JobID: j.ID, Kind: RecoveryIssueExternalStateUnrecoverable})
+			}
+			return
+		}
 		// The built-in engine re-attaches a running download by resuming it in-process (Status): give it the runtime
 		// policy (proxy password, sensitive header values, effective limits) first. Without it the engine falls back
 		// to the stored policy, which carries no secrets.
@@ -464,4 +476,16 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 			summary.Issues = append(summary.Issues, RecoveryIssue{JobID: j.ID, Kind: RecoveryIssueExternalStateUnrecoverable})
 		}
 	}
+}
+
+// recreateWorkDir gives a job whose work folder was deleted a new one, in which the built-in engine starts over.
+func (m *Manager) recreateWorkDir(ctx context.Context, j *Job) error {
+	if m.storageService == nil || j.WorkDir == "" {
+		return nil
+	}
+	if _, err := os.Stat(j.WorkDir); !os.IsNotExist(err) {
+		return nil
+	}
+	log.Printf("recovery: the work folder of job %s is gone; the download starts over", j.ID)
+	return m.storageService.PrepareWorkDir(ctx, j.ID, j.WorkDir)
 }

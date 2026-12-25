@@ -18,8 +18,9 @@ import (
 	"github.com/google/uuid"
 )
 
-// validateArtifactFile checks whether an artifact exists at filePath and satisfies size and digest requirements.
-func validateArtifactFile(filePath string, expectedSize int64, expectedDigest string) bool {
+// validateArtifactFile checks whether an artifact exists at filePath and satisfies size and digest requirements. A file of
+// unknown size (0) may only be empty with allowEmpty.
+func validateArtifactFile(filePath string, expectedSize int64, expectedDigest string, allowEmpty bool) bool {
 	if filePath == "" {
 		return false
 	}
@@ -34,7 +35,7 @@ func validateArtifactFile(filePath string, expectedSize int64, expectedDigest st
 		if fi.Size() != expectedSize {
 			return false
 		}
-	} else if fi.Size() <= 0 {
+	} else if fi.Size() <= 0 && !allowEmpty {
 		return false
 	}
 
@@ -58,6 +59,9 @@ func validateArtifactFile(filePath string, expectedSize int64, expectedDigest st
 
 	return true
 }
+
+// acceptsEmpty reports whether an empty file is a valid result for j: some files on the web are empty, a video never is.
+func acceptsEmpty(j *Job) bool { return j.Type == TypeDownload }
 
 // fileExists checks whether a non-directory file exists at filePath.
 func fileExists(filePath string) bool {
@@ -98,7 +102,7 @@ func findRenamedArtifact(destDir, originalDestPath string, expectedSize int64, e
 	for counter := 1; counter <= 1000; counter++ {
 		candidate := fmt.Sprintf("%s (%d)%s", cleanBase, counter, ext)
 		candPath := filepath.Join(destDir, candidate)
-		if fileExists(candPath) && validateArtifactFile(candPath, expectedSize, expectedDigest) {
+		if fileExists(candPath) && validateArtifactFile(candPath, expectedSize, expectedDigest, false) {
 			return candPath, true
 		}
 	}
@@ -229,6 +233,66 @@ func (m *Manager) failJobWithReason(ctx context.Context, j *Job, reason string) 
 	}
 }
 
+// Reasons for a download that finished, but whose file is not there. They are shown to the user.
+const (
+	errFileUnusable = "The downloaded file is empty or incomplete. Retry downloads it again."
+	errFileGone     = "The downloaded file was not found after the restart. Retry downloads it again."
+)
+
+// failSaving ends a job whose finished file could not be moved to its folder. The built-in engine finds the finished file
+// again and saves it without another download. aria2 cannot: it would load the file again, under a second name next to this
+// one, so the file is removed.
+func (m *Manager) failSaving(ctx context.Context, j *Job, err error) {
+	what, retry := "file", "Retry saves it without downloading again."
+	if j.Type == TypeMedia {
+		what = "video"
+	}
+	if j.Type == TypeMedia || j.Engine != string(EngineFamilyNativeHTTP) {
+		retry = "Retry downloads it again."
+	}
+	if isStagedDirect(j) && j.Engine != string(EngineFamilyNativeHTTP) {
+		if cleanErr := removeWorkDirFilesKeepingMarker(j.ID, j.WorkDir); cleanErr != nil {
+			log.Printf("failSaving: the unsaved file of job %s stays in its work folder: %v", j.ID, cleanErr)
+		}
+	}
+	m.failJobWithReason(ctx, j, fmt.Sprintf("The %s is downloaded, but it could not be saved to %s: %s. %s", what, j.DestinationDir, storage.Reason(err), retry))
+}
+
+// announceSaving tells the user that a finished file is being copied to another drive, which can take minutes. The text is
+// only shown, never stored.
+func (m *Manager) announceSaving(j *Job, srcFile string) {
+	if s, ok := m.storageService.(interface{ NeedsCopy(src, dir string) bool }); ok && s.NeedsCopy(srcFile, j.DestinationDir) {
+		saving := *j
+		saving.Error = fmt.Sprintf("Saving the file to %s...", j.DestinationDir)
+		m.publishProgress(&saving)
+	}
+}
+
+func markFromWeb(j *Job, path string) {
+	if err := storage.MarkFromWeb(path, j.Source); err != nil {
+		log.Printf("the file of job %s could not be marked as coming from the internet: %v", j.ID, err)
+	}
+}
+
+// preflight checks the free space for j before it starts.
+func (m *Manager) preflight(ctx context.Context, j *Job, targetDir string, total, completed int64) error {
+	staged, ok := m.storageService.(interface {
+		PreflightStaged(ctx context.Context, jobID, destinationDir, workDir string, totalBytes int64) error
+	})
+	if ok && j.WorkDir != "" && j.Type != TypeTorrent {
+		return staged.PreflightStaged(ctx, j.ID, targetDir, j.WorkDir, total)
+	}
+	return m.storageService.Preflight(ctx, targetDir, j.WorkDir, total, completed)
+}
+
+// shownError is the text of err for the user.
+func shownError(err error) string {
+	if text := storage.UserText(err); text != "" {
+		return text
+	}
+	return err.Error()
+}
+
 // publicationMu serializes destination resolution, journaling and the move of a finalization, so two Jobs completing
 // at once cannot both resolve the same free name: the second resolves after the first published (D-6 concurrent
 // same-name completion). A file created by another program between resolution and move still hits the fail-safe
@@ -247,6 +311,13 @@ func lockPublication() func() {
 func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile string, expectedSize int64) {
 	// observed is the live state the completion observation was made in; the COMPLETED commit is conditional on it.
 	observed := j.Status
+	// Checked before the file is moved: Retry must not find an unusable file in the destination.
+	if !validateArtifactFile(srcFile, expectedSize, "", acceptsEmpty(j)) {
+		log.Printf("finalizeMediaArtifact: job %s: %s is not usable (expected %d bytes)", j.ID, srcFile, expectedSize)
+		m.failJobWithReason(ctx, j, errFileUnusable)
+		return
+	}
+	m.announceSaving(j, srcFile)
 	publishUnlock := lockPublication()
 	defer publishUnlock()
 	targetPath := filepath.Join(j.DestinationDir, filepath.Base(srcFile))
@@ -254,7 +325,7 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 		resolved, err := m.storageService.ResolveFinalPath(srcFile, j.DestinationDir, storage.FilenameConflictPolicy(j.ConflictPolicy))
 		if err != nil {
 			log.Printf("finalizeMediaArtifact: resolve final path failed for job %s: %v", j.ID, err)
-			m.failJobWithReason(ctx, j, fmt.Sprintf("file finalization failed: %v", err))
+			m.failSaving(ctx, j, err)
 			return
 		}
 		targetPath = resolved
@@ -308,21 +379,22 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 		if rec != nil && m.execRepo != nil {
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, finErr.Error())
 		}
-		m.failJobWithReason(ctx, j, fmt.Sprintf("file finalization failed: %v", finErr))
+		m.failSaving(ctx, j, finErr)
 		return
 	}
 
 	finalPath := targetPath
 
-	if !validateArtifactFile(finalPath, expectedSize, "") {
+	if !validateArtifactFile(finalPath, expectedSize, "", acceptsEmpty(j)) {
 		valErr := fmt.Sprintf("finalized file validation failed for job %s at %s", j.ID, finalPath)
 		log.Printf("finalizeMediaArtifact: %s", valErr)
 		if rec != nil && m.execRepo != nil {
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, valErr)
 		}
-		m.failJobWithReason(ctx, j, valErr)
+		m.failJobWithReason(ctx, j, errFileUnusable)
 		return
 	}
+	markFromWeb(j, finalPath)
 
 	if rec != nil && m.execRepo != nil {
 		rec.Phase = FinalizationPhaseValidated
@@ -348,6 +420,7 @@ func (m *Manager) finalizeMediaArtifact(ctx context.Context, j *Job, srcFile str
 	}
 
 	j.Status = StatusCompleted
+	j.Error = ""
 	j.Progress = 100
 	j.SpeedBytesPerSecond = 0
 	j.ETASeconds = 0
@@ -450,7 +523,7 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 
 	srcExists := fileExists(rec.StagingPath)
 	dstExists := fileExists(rec.DestinationPath)
-	dstValid := dstExists && validateArtifactFile(rec.DestinationPath, rec.ExpectedSize, rec.ExpectedDigest)
+	dstValid := dstExists && validateArtifactFile(rec.DestinationPath, rec.ExpectedSize, rec.ExpectedDigest, acceptsEmpty(j))
 
 	switch rec.Phase {
 	case FinalizationPhasePrepared:
@@ -463,7 +536,7 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 		} else {
 			log.Printf("reconcileFinalizationRecord: job %s staging file missing in prepared phase", j.ID)
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "staging file missing")
-			m.failJobWithReason(ctx, j, "staging file missing during finalization recovery")
+			m.failJobWithReason(ctx, j, errFileGone)
 			if summary != nil {
 				summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 			}
@@ -488,14 +561,14 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 			} else if dstExists {
 				log.Printf("reconcileFinalizationRecord: job %s destination invalid and staging missing; preserving destination", j.ID)
 				_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "destination file invalid and staging missing")
-				m.failJobWithReason(ctx, j, "finalization failed: destination invalid and staging missing")
+				m.failJobWithReason(ctx, j, errFileGone)
 				if summary != nil {
 					summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 				}
 			} else {
 				log.Printf("reconcileFinalizationRecord: job %s staging and destination missing in in_progress phase", j.ID)
 				_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "artifacts missing")
-				m.failJobWithReason(ctx, j, "finalization failed: artifacts missing")
+				m.failJobWithReason(ctx, j, errFileGone)
 				if summary != nil {
 					summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 				}
@@ -504,14 +577,14 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 			// Invariant: Do NOT overwrite or delete user destination when source is missing
 			log.Printf("reconcileFinalizationRecord: job %s destination invalid and staging missing; preserving destination", j.ID)
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "destination file invalid and staging missing")
-			m.failJobWithReason(ctx, j, "finalization failed: destination invalid and staging missing")
+			m.failJobWithReason(ctx, j, errFileGone)
 			if summary != nil {
 				summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 			}
 		} else {
 			log.Printf("reconcileFinalizationRecord: job %s staging and destination missing in in_progress phase", j.ID)
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "artifacts missing")
-			m.failJobWithReason(ctx, j, "finalization failed: artifacts missing")
+			m.failJobWithReason(ctx, j, errFileGone)
 			if summary != nil {
 				summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 			}
@@ -525,7 +598,7 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 		} else {
 			log.Printf("reconcileFinalizationRecord: job %s validated destination missing and staging missing", j.ID)
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, "validated destination missing and staging missing")
-			m.failJobWithReason(ctx, j, "finalization failed: validated destination missing")
+			m.failJobWithReason(ctx, j, errFileGone)
 			if summary != nil {
 				summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 			}
@@ -554,6 +627,7 @@ func (m *Manager) reconcileFinalizationRecord(ctx context.Context, rec *Finaliza
 // resumeFinalizationFromSource moves/copies the staging artifact to the destination and completes finalization.
 func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec *FinalizationRecord, summary *RecoverySummary) {
 	policy := storage.FilenameConflictPolicy(rec.ConflictPolicy)
+	storage.RemoveUnfinishedCopy(rec.StagingPath, rec.DestinationPath)
 	publishUnlock := lockPublication()
 	defer publishUnlock()
 	targetPath := rec.DestinationPath
@@ -562,7 +636,7 @@ func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec 
 		if err != nil {
 			log.Printf("resumeFinalizationFromSource: resolve path failed for job %s: %v", j.ID, err)
 			_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, err.Error())
-			m.failJobWithReason(ctx, j, fmt.Sprintf("file finalization recovery failed: %v", err))
+			m.failSaving(ctx, j, err)
 			if summary != nil {
 				summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 			}
@@ -594,7 +668,7 @@ func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec 
 	if finErr != nil {
 		log.Printf("resumeFinalizationFromSource: finalization failed for job %s: %v", j.ID, finErr)
 		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, finErr.Error())
-		m.failJobWithReason(ctx, j, fmt.Sprintf("file finalization recovery failed: %v", finErr))
+		m.failSaving(ctx, j, finErr)
 		if summary != nil {
 			summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 		}
@@ -603,11 +677,11 @@ func (m *Manager) resumeFinalizationFromSource(ctx context.Context, j *Job, rec 
 
 	finalPath := targetPath
 
-	if !validateArtifactFile(finalPath, rec.ExpectedSize, rec.ExpectedDigest) {
+	if !validateArtifactFile(finalPath, rec.ExpectedSize, rec.ExpectedDigest, acceptsEmpty(j)) {
 		valErr := fmt.Sprintf("resumed finalization file validation failed for job %s at %s", j.ID, finalPath)
 		log.Printf("resumeFinalizationFromSource: %s", valErr)
 		_ = m.execRepo.UpdateFinalizationPhase(ctx, rec.ID, FinalizationPhaseFailed, valErr)
-		m.failJobWithReason(ctx, j, valErr)
+		m.failJobWithReason(ctx, j, errFileUnusable)
 		if summary != nil {
 			summary.Issues = append(summary.Issues, RecoveryIssue{JobID: rec.JobID, Kind: RecoveryIssueFinalizationFailed})
 		}
@@ -632,6 +706,7 @@ func (m *Manager) commitAndCleanupFinalization(ctx context.Context, j *Job, rec 
 		j.CompletedBytes = fi.Size()
 	}
 	m.updateActiveJobFinalization(j.ID, j.FinalPath, j.Name)
+	markFromWeb(j, j.FinalPath)
 
 	// Finalize standalone subtitle sidecars if staging path is known and workdir exists
 	if rec.StagingPath != "" {
@@ -639,6 +714,7 @@ func (m *Manager) commitAndCleanupFinalization(ctx context.Context, j *Job, rec 
 	}
 
 	j.Status = StatusCompleted
+	j.Error = ""
 	j.Progress = 100
 	j.SpeedBytesPerSecond = 0
 	j.ETASeconds = 0

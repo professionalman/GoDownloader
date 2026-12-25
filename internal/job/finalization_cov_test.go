@@ -145,7 +145,7 @@ func TestCov_ValidateArtifactFileAndHelpers(t *testing.T) {
 		{"bad digest", f, 5, sha("other"), false},
 	}
 	for _, c := range cases {
-		if got := validateArtifactFile(c.path, c.size, c.digest); got != c.want {
+		if got := validateArtifactFile(c.path, c.size, c.digest, false); got != c.want {
 			t.Errorf("%s: got %v want %v", c.name, got, c.want)
 		}
 	}
@@ -569,5 +569,23 @@ func TestCov_ResumeFinalizationFromSourceFailures(t *testing.T) {
 	e.m.commitAndCleanupFinalization(ctx, jj, &FinalizationRecord{ID: "r2", DestinationPath: rec.DestinationPath}, &s)
 	if e.exec.lastPhase("r2") != FinalizationPhaseFailed || len(s.Issues) != 1 {
 		t.Fatal("db error must journal failure")
+	}
+}
+
+// The user cancels a video at the moment in which recovery wants to queue it again.
+func TestCancelledVideoIsNotQueuedByRecovery(t *testing.T) {
+	ctx := context.Background()
+	mgr, repo, _, storageSvc, _, dataDir := setupStorageTestEnv(t)
+	mgr.SetExecutionRepository(newCovExecRepo())
+	j := &Job{ID: "v", Type: TypeMedia, Engine: "ytdlp", Status: StatusCancelled, WorkDir: filepath.Join(dataDir, "tmp", "v"), MediaInfo: &MediaInfo{SelectedFmt: "137"}}
+	if err := errors.Join(repo.Create(ctx, j), storageSvc.PrepareWorkDir(ctx, j.ID, j.WorkDir)); err != nil {
+		t.Fatal(err)
+	}
+	old := *j
+	old.Status = StatusDownloading
+	summary := RecoverySummary{}
+	mgr.recoverJob(ctx, &old, &summary)
+	if stored, _ := repo.GetByID(ctx, j.ID); stored.Status != StatusCancelled || summary.RequeuedMediaJobs != 0 || summary.InterruptedMediaJobs != 0 {
+		t.Fatalf("%s, %+v", stored.Status, summary)
 	}
 }

@@ -468,7 +468,7 @@ func TestCov_MoveOrCopyFileExact(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	})
-	t.Run("backup rename failure keeps destination", func(t *testing.T) {
+	t.Run("refused replacement keeps both files", func(t *testing.T) {
 		restore := SetRenameFuncForTest(func(string, string) error { return errors.New("denied") })
 		defer restore()
 		dir := t.TempDir()
@@ -476,11 +476,11 @@ func TestCov_MoveOrCopyFileExact(t *testing.T) {
 		writeFile(t, src, "new")
 		writeFile(t, dst, "old")
 		err := MoveOrCopyFileExact(src, dst, true)
-		if err == nil || !strings.Contains(err.Error(), "backup existing target file") {
+		if err == nil || !strings.Contains(err.Error(), "replace ") {
 			t.Fatalf("err = %v", err)
 		}
 		if readFile(t, dst) != "old" || readFile(t, src) != "new" {
-			t.Fatal("data changed after failed backup")
+			t.Fatal("data changed after a refused replacement")
 		}
 		entries, _ := os.ReadDir(dir)
 		for _, e := range entries {
@@ -694,8 +694,8 @@ func TestCov_Preflight(t *testing.T) {
 		{"dest statfs error", dest, "", 0, 0, &covFreeSpace{errs: map[string]error{dest: boom}}, ErrStorageError, "failed to check free space for"},
 		{"dest insufficient", dest, "", 100, 0, &covFreeSpace{def: reserve + 99}, ErrInsufficientDiskSpace, "insufficient free space in " + dest},
 		{"work uncreatable", dest, filepath.Join(blocker, "w"), 0, 0, &covFreeSpace{def: reserve}, ErrStorageError, "failed to create work directory"},
-		{"work statfs error", dest, work, 0, 0, &covFreeSpace{def: reserve, errs: map[string]error{work: boom}}, ErrStorageError, "workdir"},
-		{"work insufficient", dest, work, 10, 0, &covFreeSpace{def: reserve + 10, free: map[string]int64{work: 5}}, ErrInsufficientDiskSpace, "insufficient free space in workdir"},
+		{"work statfs error", dest, work, 0, 0, &covFreeSpace{def: reserve, errs: map[string]error{work: boom}}, ErrStorageError, "failed to check free space for " + work},
+		{"work insufficient", dest, work, 10, 0, &covFreeSpace{def: reserve + 10, free: map[string]int64{work: 5}}, ErrInsufficientDiskSpace, "insufficient free space in " + work},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

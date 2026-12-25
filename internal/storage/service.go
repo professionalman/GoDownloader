@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"downloader/internal/settings"
 )
@@ -35,6 +36,10 @@ type StorageService struct {
 	freeSpaceProvider  IFreeSpaceProvider
 	defaultDownloadDir string
 	dataDir            string
+
+	volumeOf             func(path string) string // names the drive of a path
+	keepsUnfinishedFiles func(dir string) bool
+	stagingMu            sync.Mutex // creating a work folder and removing the empty folder it is in
 }
 
 // NewStorageService creates a new StorageService.
@@ -48,6 +53,9 @@ func NewStorageService(catRepo ICategoryRepository, settingsSvc *settings.Settin
 		freeSpaceProvider:  freeSpace,
 		defaultDownloadDir: defaultDownloadDir,
 		dataDir:            dataDir,
+
+		volumeOf:             volumeOf,
+		keepsUnfinishedFiles: keepsUnfinishedFiles,
 	}
 }
 
@@ -160,7 +168,10 @@ func (s *StorageService) ResolveDestination(ctx context.Context, categoryID, cus
 	// the same Job (D-6), never by another Job whose output has the same file name.
 	resolvedWorkDir := ""
 	if needsWorkDir {
-		resolvedWorkDir = filepath.Join(effectiveTempDir, jobID)
+		resolvedWorkDir = s.stagingDirIn(resolvedDest, effectiveTempDir, jobID)
+		if resolvedWorkDir == "" {
+			resolvedWorkDir = filepath.Join(effectiveTempDir, jobID)
+		}
 	}
 
 	return &StorageResolution{
@@ -176,7 +187,20 @@ func (s *StorageService) PrepareWorkDir(ctx context.Context, jobID, workDir stri
 	if workDir == "" {
 		return nil
 	}
-	return WriteWorkDirMarker(workDir, jobID)
+	s.stagingMu.Lock()
+	defer s.stagingMu.Unlock()
+	if err := os.MkdirAll(workDir, 0o755); err != nil {
+		return unusableFolder("create work directory", workDir, err)
+	}
+	if err := WriteWorkDirMarker(workDir, jobID); err != nil {
+		return err
+	}
+	if parent := filepath.Dir(filepath.Clean(workDir)); filepath.Base(parent) == stagingFolder {
+		if err := hide(parent); err != nil {
+			log.Printf("PrepareWorkDir: %s stays visible: %v", parent, err)
+		}
+	}
+	return nil
 }
 
 // Preflight checks that destinationDir and workDir have sufficient free space before engine execution.
@@ -191,37 +215,19 @@ func (s *StorageService) Preflight(ctx context.Context, destinationDir, workDir 
 		}
 	}
 
-	requiredBytes := remainingBytes + minFreeSpace
-
 	// Verify & create destination directory if needed
 	if err := os.MkdirAll(destinationDir, 0755); err != nil {
-		return fmt.Errorf("%w: failed to create destination directory %s: %v", ErrStorageError, destinationDir, err)
+		return unusableFolder("create destination directory", destinationDir, err)
 	}
-
-	destFree, err := s.freeSpaceProvider.FreeBytes(destinationDir)
-	if err != nil {
-		return fmt.Errorf("%w: failed to check free space for %s: %v", ErrStorageError, destinationDir, err)
-	}
-
-	if destFree < requiredBytes {
-		return fmt.Errorf("%w: insufficient free space in %s (free: %d, required: %d, reserve: %d, remaining: %d)",
-			ErrInsufficientDiskSpace, destinationDir, destFree, requiredBytes, minFreeSpace, remainingBytes)
+	if err := s.checkFree(destinationDir, remainingBytes, minFreeSpace); err != nil {
+		return err
 	}
 
 	if workDir != "" {
 		if err := os.MkdirAll(workDir, 0755); err != nil {
-			return fmt.Errorf("%w: failed to create work directory %s: %v", ErrStorageError, workDir, err)
+			return unusableFolder("create work directory", workDir, err)
 		}
-
-		workFree, err := s.freeSpaceProvider.FreeBytes(workDir)
-		if err != nil {
-			return fmt.Errorf("%w: failed to check free space for workdir %s: %v", ErrStorageError, workDir, err)
-		}
-
-		if workFree < requiredBytes {
-			return fmt.Errorf("%w: insufficient free space in workdir %s (free: %d, required: %d, reserve: %d, remaining: %d)",
-				ErrInsufficientDiskSpace, workDir, workFree, requiredBytes, minFreeSpace, remainingBytes)
-		}
+		return s.checkFree(workDir, remainingBytes, minFreeSpace)
 	}
 
 	return nil
@@ -247,11 +253,11 @@ func (s *StorageService) FinalizeFileToPath(ctx context.Context, srcPath, exactD
 
 	destDir := filepath.Dir(exactDestPath)
 	if err := os.MkdirAll(destDir, 0755); err != nil {
-		return fmt.Errorf("%w: failed to create destination directory %s: %v", ErrStorageError, destDir, err)
+		return fmt.Errorf("%w: failed to create destination directory %s: %w", ErrStorageError, destDir, err)
 	}
 
 	if err := MoveOrCopyFileExact(srcPath, exactDestPath, allowOverwrite); err != nil {
-		return fmt.Errorf("%w: failed to move file to final destination %s: %v", ErrStorageError, exactDestPath, err)
+		return fmt.Errorf("%w: failed to move file to final destination %s: %w", ErrStorageError, exactDestPath, err)
 	}
 
 	return nil
@@ -267,7 +273,7 @@ func (s *StorageService) FinalizeFile(ctx context.Context, srcPath, destinationD
 	}
 
 	if err := os.MkdirAll(destinationDir, 0755); err != nil {
-		return "", fmt.Errorf("%w: failed to create destination directory %s: %v", ErrStorageError, destinationDir, err)
+		return "", fmt.Errorf("%w: failed to create destination directory %s: %w", ErrStorageError, destinationDir, err)
 	}
 
 	finalPath, err := ResolveFinalPath(srcPath, destinationDir, policy)
@@ -277,7 +283,7 @@ func (s *StorageService) FinalizeFile(ctx context.Context, srcPath, destinationD
 
 	allowOverwrite := (policy == ConflictPolicyOverwrite)
 	if err := MoveOrCopyFileExact(srcPath, finalPath, allowOverwrite); err != nil {
-		return "", fmt.Errorf("%w: failed to move file to final destination %s: %v", ErrStorageError, finalPath, err)
+		return "", fmt.Errorf("%w: failed to move file to final destination %s: %w", ErrStorageError, finalPath, err)
 	}
 
 	return finalPath, nil
@@ -293,6 +299,7 @@ func (s *StorageService) CleanupWorkDir(ctx context.Context, jobID, workDir stri
 
 	fi, err := os.Stat(workDir)
 	if errors.Is(err, os.ErrNotExist) {
+		s.removeEmptyStagingFolder(workDir)
 		return nil
 	}
 	if err != nil {
@@ -306,7 +313,11 @@ func (s *StorageService) CleanupWorkDir(ctx context.Context, jobID, workDir stri
 		return fmt.Errorf("refusing workdir cleanup for job %s: %w", jobID, err)
 	}
 
-	return removeAllFunc(workDir)
+	if err := removeAllFunc(workDir); err != nil {
+		return err
+	}
+	s.removeEmptyStagingFolder(workDir)
+	return nil
 }
 
 // CleanupStaleWorkDirs removes orphaned work directories in tempDir whose job is inactive or absent.

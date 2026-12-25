@@ -1,14 +1,15 @@
 package storage
 
 import (
-	"crypto/rand"
-	"encoding/hex"
+	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 var (
@@ -180,6 +181,7 @@ func ResolveFinalPath(srcPath, destinationDir string, policy FilenameConflictPol
 
 // MoveOrCopyFileExact moves src to dst.
 // If dst exists and allowOverwrite is false, it returns ErrFileConflict without modifying dst or removing src.
+// With allowOverwrite the old file is replaced in one step: whatever happens, dst is either the old or the new file.
 func MoveOrCopyFileExact(src, dst string, allowOverwrite bool) error {
 	if src == dst {
 		return nil
@@ -190,88 +192,107 @@ func MoveOrCopyFileExact(src, dst string, allowOverwrite bool) error {
 		return fmt.Errorf("mkdir dst dir: %w", err)
 	}
 
-	// Ensure dst is not a directory if it exists
-	if fi, err := os.Stat(dst); err == nil {
-		if fi.IsDir() {
-			return fmt.Errorf("%w: target destination %s is a directory", ErrFileConflict, dst)
-		}
-		if !allowOverwrite {
-			return fmt.Errorf("%w: destination file %s already exists", ErrFileConflict, dst)
-		}
+	exists, err := checkTarget(dst, allowOverwrite)
+	if err != nil {
+		return err
+	}
+	err = renamePatiently(src, dst)
+	if err == nil {
+		return nil
+	}
+	if exists && !errors.Is(err, errOtherDrive) {
+		return replaceError(dst, err)
 	}
 
-	// 1. Try fast atomic rename first if dst does NOT exist
-	if _, err := os.Stat(dst); os.IsNotExist(err) {
-		if err := renameFunc(src, dst); err == nil {
-			return nil
+	// The drives differ, or another program keeps src from being renamed: copy it next to dst first.
+	tempPath := unfinishedCopy(src, dst)
+	if err := copyFile(src, tempPath); err != nil {
+		os.Remove(tempPath)
+		return err
+	}
+	exists, err = checkTarget(dst, allowOverwrite)
+	if err == nil {
+		if err = renamePatiently(tempPath, dst); err != nil && exists {
+			err = replaceError(dst, err)
 		}
 	}
+	if err != nil {
+		os.Remove(tempPath)
+		return fmt.Errorf("rename temp file to dst: %w", err)
+	}
+	os.Remove(src)
+	return nil
+}
 
-	// 2. Safe copy-then-replace with rollback protection
-	randBuf := make([]byte, 4)
-	rand.Read(randBuf)
-	tempPath := dst + ".tmp-" + hex.EncodeToString(randBuf)
+// checkTarget reports whether dst exists, and refuses one that must not be replaced.
+func checkTarget(dst string, allowOverwrite bool) (exists bool, err error) {
+	fi, err := os.Stat(dst)
+	switch {
+	case err != nil:
+		return false, nil
+	case fi.IsDir():
+		return true, fmt.Errorf("%w: target destination %s is a directory", ErrFileConflict, dst)
+	case !allowOverwrite:
+		return true, fmt.Errorf("%w: destination file %s already exists", ErrFileConflict, dst)
+	}
+	return true, nil
+}
 
+// renamePatiently renames a file. Virus scanners open new files for a moment, so a refusal is tried again.
+func renamePatiently(from, to string) error {
+	err := renameFunc(from, to)
+	for i := 0; i < 5 && isHeldOpen(err); i++ {
+		time.Sleep(200 * time.Millisecond)
+		err = renameFunc(from, to)
+	}
+	return err
+}
+
+// replaceError explains why the existing file dst could not be replaced. Windows gives the same answer for an open file and
+// for a folder without write access; the second one also refuses to open the file for writing.
+func replaceError(dst string, err error) error {
+	if isHeldOpen(err) {
+		f, openErr := os.OpenFile(dst, os.O_RDWR, 0)
+		if openErr == nil {
+			f.Close()
+		}
+		if !errors.Is(openErr, os.ErrPermission) {
+			return fmt.Errorf("%w: replace %s: %w", ErrFileInUse, dst, err)
+		}
+	}
+	return fmt.Errorf("replace %s: %w", dst, err)
+}
+
+// unfinishedCopy is the name a copy has until it is complete. It depends on both paths only, so that a copy that was cut off
+// is written again, or found and removed, after a restart.
+func unfinishedCopy(src, dst string) string {
+	h := fnv.New32a()
+	h.Write([]byte(src))
+	return fmt.Sprintf("%s.tmp-%08x", dst, h.Sum32())
+}
+
+// RemoveUnfinishedCopy removes what an interrupted MoveOrCopyFileExact left next to dst.
+func RemoveUnfinishedCopy(src, dst string) {
+	os.Remove(unfinishedCopy(src, dst))
+}
+
+func copyFile(src, dst string) error {
 	sf, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("open src file %s: %w", src, err)
 	}
-
-	tf, err := os.OpenFile(tempPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
+	defer sf.Close()
+	tf, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0644)
 	if err != nil {
-		sf.Close()
-		return fmt.Errorf("create temp file %s: %w", tempPath, err)
+		return fmt.Errorf("create temp file %s: %w", dst, err)
 	}
-
 	_, copyErr := io.Copy(tf, sf)
-	syncErr := tf.Sync()
-	closeErr := tf.Close()
-	sf.Close()
-
-	if copyErr != nil || syncErr != nil || closeErr != nil {
-		os.Remove(tempPath)
-		if copyErr != nil {
-			return fmt.Errorf("copy file bytes: %w", copyErr)
-		}
-		if syncErr != nil {
-			return fmt.Errorf("sync temp file: %w", syncErr)
-		}
-		return fmt.Errorf("close temp file: %w", closeErr)
+	if copyErr == nil {
+		copyErr = tf.Sync()
 	}
-
-	// 3. Handle replacement if dst exists (using destination-side backup)
-	var backupPath string
-	hasBackup := false
-	if _, err := os.Stat(dst); err == nil {
-		if !allowOverwrite {
-			os.Remove(tempPath)
-			return fmt.Errorf("%w: destination file %s already exists", ErrFileConflict, dst)
-		}
-		backupPath = dst + ".bak-" + hex.EncodeToString(randBuf)
-		if err := renameFunc(dst, backupPath); err != nil {
-			os.Remove(tempPath)
-			return fmt.Errorf("backup existing target file %s: %w", dst, err)
-		}
-		hasBackup = true
+	if err := errors.Join(copyErr, tf.Close()); err != nil {
+		return fmt.Errorf("copy file bytes: %w", err)
 	}
-
-	// 4. Rename temp file to final destination
-	if replaceErr := renameFunc(tempPath, dst); replaceErr != nil {
-		// Replacement failed! Rollback backup if present
-		os.Remove(tempPath)
-		if hasBackup {
-			if restoreErr := renameFunc(backupPath, dst); restoreErr != nil {
-				return fmt.Errorf("replacement failed (%v) and backup restoration failed (%v); original target data preserved at %s", replaceErr, restoreErr, backupPath)
-			}
-		}
-		return fmt.Errorf("rename temp file to dst: %w", replaceErr)
-	}
-
-	// 5. Success! Clean up backup and remove source file
-	if hasBackup {
-		os.Remove(backupPath)
-	}
-	os.Remove(src)
 	return nil
 }
 
