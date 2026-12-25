@@ -33,6 +33,7 @@ type startRecorder struct {
 	fakeEngine
 	caps    networkpolicy.EngineCapabilities
 	started []*networkpolicy.RuntimePolicy
+	resumed []*networkpolicy.RuntimePolicy
 	sources []string
 }
 
@@ -41,6 +42,10 @@ func (e *startRecorder) Start(_ context.Context, j *job.Job, _ string) (string, 
 	e.started = append(e.started, j.RuntimeNetworkPolicy())
 	e.sources = append(e.sources, j.Source)
 	return "gid", nil
+}
+func (e *startRecorder) Resume(_ context.Context, j *job.Job) error {
+	e.resumed = append(e.resumed, j.RuntimeNetworkPolicy())
+	return nil
 }
 
 // networkEnv is a manager with a real database, Settings with encrypted secrets, and the real built-in engine.
@@ -221,6 +226,36 @@ func TestStartUsesTheCurrentProxyPassword(t *testing.T) {
 				t.Fatalf("password in the stored job: %s", raw)
 			}
 		})
+	}
+}
+
+// The proxy is changed while an aria2 download is paused. It continues with the new one, or not at all when aria2 cannot
+// use it: going on with the old one would be a connection the user has just forbidden.
+func TestAria2ResumesWithTheCurrentProxy(t *testing.T) {
+	ctx := context.Background()
+	e := newNetworkEnv(t, true)
+	e.registry.SetDirectEngine("aria2")
+	e.save(t, fmt.Sprintf(proxySettings, "http", "old.local", "8080", "old-password"))
+	j, err := e.manager.Create(ctx, "https://example.com/f.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.EngineID = "gid"
+	if err := e.jobs.Update(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	e.save(t, fmt.Sprintf(proxySettings, "http", "new.local", "8080", "new-password"))
+	resume := &job.QueuedJob{JobID: j.ID, Action: job.QueueActionResume}
+	if err := e.manager.DispatchQueuedJob(ctx, resume); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.aria2.resumed; len(got) != 1 || got[0] == nil || got[0].Policy.Proxy.Host != "new.local" || got[0].ProxyPassword != "new-password" {
+		t.Fatalf("resumed with %+v", got)
+	}
+
+	e.save(t, fmt.Sprintf(proxySettings, "socks5", "new.local", "1080", "new-password"))
+	if err := e.manager.DispatchQueuedJob(ctx, resume); err == nil || len(e.aria2.resumed) != 1 {
+		t.Fatalf("resumed %d times with a proxy that aria2 cannot use: %v", len(e.aria2.resumed), err)
 	}
 }
 

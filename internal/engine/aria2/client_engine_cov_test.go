@@ -647,6 +647,38 @@ func TestEngine_PerJobDownloadLimit(t *testing.T) {
 	}
 }
 
+// The user changed the proxy and removed a header and the speed limit while the download was paused.
+func TestResumeUsesTheCurrentNetworkSettings(t *testing.T) {
+	f := newFakeAria2(t, map[string]string{"aria2.getGlobalOption": result(`{"user-agent":"aria2","split":"5","max-tries":"5","dir":"C:/x"}`)})
+	j := &job.Job{ID: "j", EngineID: "g"}
+	j.SetRuntimeNetworkPolicy(&networkpolicy.RuntimePolicy{ProxyPassword: "pw", Policy: networkpolicy.JobNetworkPolicy{
+		Proxy:       networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeCustom, Protocol: networkpolicy.ProxyProtocolHTTP, Host: "new.lan", Port: 3128},
+		RetryPolicy: networkpolicy.RetryPolicy{MaxAttempts: 9},
+	}})
+	if err := NewEngine(f.url, "").Resume(context.Background(), j); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.recorded()
+	if len(calls) != 3 || calls[1].Method != "aria2.changeOption" || calls[2].Method != "aria2.unpause" {
+		t.Fatalf("calls %+v", calls)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(calls[1].Params[1], &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"all-proxy": "http://new.lan:3128", "all-proxy-user": "", "all-proxy-passwd": "pw", "user-agent": "aria2",
+		"split": "5", "max-tries": "9", "header": []any{""}, "max-download-limit": "0"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("options %v\nwant    %v", got, want)
+	}
+
+	// With the wrong proxy the download must not go on.
+	f = newFakeAria2(t, map[string]string{"aria2.getGlobalOption": result(`{}`), "aria2.changeOption": rpcFailure(1, "bad value")})
+	if err := NewEngine(f.url, "").Resume(context.Background(), j); err == nil || f.last(t).Method != "aria2.changeOption" {
+		t.Fatalf("resumed with the old settings: %v", err)
+	}
+}
+
 func TestEngine_PauseResumeCancel(t *testing.T) {
 	cases := []struct {
 		name, method, failPrefix string

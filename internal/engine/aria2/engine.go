@@ -160,10 +160,40 @@ func (e *Aria2Engine) Pause(ctx context.Context, j *job.Job) error {
 	return nil
 }
 
-// Resume resumes a paused aria2 download.
+// changeableOptions are the options of applyAria2Policy that aria2 gives a paused download other values for.
+var changeableOptions = []string{"all-proxy", "all-proxy-user", "all-proxy-passwd", "user-agent", "split", "max-connection-per-server",
+	"min-split-size", "max-tries", "retry-wait", "connect-timeout", "timeout"}
+
+// updateNetworkOptions gives a paused download the network settings of runtime. aria2 keeps the options that a download was
+// started with, so whatever runtime leaves open is set back to the value that a new download would get.
+func (e *Aria2Engine) updateNetworkOptions(gid string, runtime *networkpolicy.RuntimePolicy) error {
+	defaults, err := e.client.GetGlobalOption()
+	if err != nil {
+		return err
+	}
+	opts := map[string]any{
+		// One header per line. An empty one replaces the earlier headers; an empty list would keep them.
+		"header":             strings.Split(strings.TrimRight(defaults["header"], "\n"), "\n"),
+		"max-download-limit": "0",
+	}
+	for _, name := range changeableOptions {
+		if value, known := defaults[name]; known || strings.HasPrefix(name, "all-proxy") {
+			opts[name] = value
+		}
+	}
+	applyAria2Policy(opts, runtime)
+	return e.client.ChangeOption(gid, opts)
+}
+
+// Resume resumes a paused aria2 download with the network settings it has now.
 func (e *Aria2Engine) Resume(ctx context.Context, j *job.Job) error {
 	if j.EngineID == "" {
 		return fmt.Errorf("no engine ID for job %s", j.ID)
+	}
+	if runtime := j.RuntimeNetworkPolicy(); runtime != nil {
+		if err := e.updateNetworkOptions(j.EngineID, runtime); err != nil {
+			return fmt.Errorf("aria2 did not accept the current network settings: %w", err)
+		}
 	}
 	if err := e.client.Unpause(j.EngineID); err != nil {
 		return fmt.Errorf("aria2 unpause failed: %w", err)

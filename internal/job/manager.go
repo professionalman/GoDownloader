@@ -4232,9 +4232,9 @@ func (m *Manager) dispatchQueuedJob(ctx context.Context, qj *QueuedJob) error {
 		return &DispatchHandledError{Err: fmt.Errorf("job %s cancelled during dispatch", j.ID)}
 	}
 
-	if qj.Action != QueueActionStart && j.Engine == string(EngineFamilyNativeHTTP) {
-		// The built-in engine runs in-process: resuming rebuilds its HTTP client, which needs the runtime policy
-		// (proxy password, sensitive header values, effective limits) like a fresh start.
+	if qj.Action != QueueActionStart && isDirectHTTPEngine(j.Engine) {
+		// A download continues with the current network settings. The runtime policy also carries what the stored one
+		// does not: the proxy password, sensitive header values and effective limits.
 		if err := m.prepareNetworkDispatch(ctx, j, eng); err != nil {
 			return err
 		}
