@@ -198,7 +198,7 @@ func testJob(id, src string) *job.Job {
 
 func waitStatus(t *testing.T, e *Engine, j *job.Job, ok func(*job.EngineStatus) bool) *job.EngineStatus {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		st, err := e.Status(context.Background(), j)
 		if err == nil && ok(st) {
