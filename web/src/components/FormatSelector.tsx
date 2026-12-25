@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef, useId } from 'react';
+import React, { useState, useId } from 'react';
 import {
   Video, Music, Check, ChevronDown, ChevronUp, X, Download, Loader2, Sparkles, ShieldCheck, Zap, Info, Volume2
 } from 'lucide-react';
 import type { Job, MediaFormat, SubtitleOptions } from '../types';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { SubtitleSelector } from './SubtitleSelector';
 
 export interface FormatSelectorProps {
@@ -264,9 +265,6 @@ export const FormatSelector: React.FC<FormatSelectorProps> = ({ job, onSelect, o
   const videoPanelId = `panel-video-${modalId}`;
   const audioPanelId = `panel-audio-${modalId}`;
 
-  const modalRef = useRef<HTMLDivElement>(null);
-  const prevFocusRef = useRef<HTMLElement | null>(null);
-
   const formats = mediaInfo?.formats || [];
   const { groups: videoGroups, bestVideoFormat } = groupVideoFormats(formats);
   const { audioItems, bestAudioFormat } = groupAudioFormats(formats);
@@ -286,26 +284,9 @@ export const FormatSelector: React.FC<FormatSelectorProps> = ({ job, onSelect, o
   const [subtitleOptions, setSubtitleOptions] = useState<SubtitleOptions | undefined>(undefined);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  // Store previously focused element and focus modal on mount
-  useEffect(() => {
-    prevFocusRef.current = document.activeElement as HTMLElement;
-    modalRef.current?.focus();
-    return () => {
-      prevFocusRef.current?.focus();
-    };
-  }, []);
-
-  // Keyboard escape handler
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) {
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose, isSubmitting]);
+  const modalRef = useDialogFocus<HTMLDivElement>(() => {
+    if (!isSubmitting) onClose();
+  });
 
   if (!mediaInfo) return null;
 
@@ -343,7 +324,7 @@ export const FormatSelector: React.FC<FormatSelectorProps> = ({ job, onSelect, o
         await onSelect(job.id, selectedFormatId);
       }
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to select format');
+      setError(err instanceof Error ? err.message : 'This format could not be selected. Try again.');
       setIsSubmitting(false);
     }
   };

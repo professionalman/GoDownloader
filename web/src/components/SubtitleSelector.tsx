@@ -104,7 +104,7 @@ export function SubtitleSelector({
         className={`flex items-center justify-between p-2 rounded-md border text-xs cursor-pointer transition-colors ${
           isChecked
             ? 'border-primary/50 bg-primary/10 text-foreground'
-            : 'border-border/40 bg-card hover:bg-accent/40 text-foreground/80'
+            : 'border-border/40 bg-card hover:bg-surface-2 text-foreground/80'
         } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
       >
         <div className="flex items-center space-x-2 truncate pr-2">
@@ -191,7 +191,7 @@ export function SubtitleSelector({
             className={`flex items-center space-x-2 p-2 rounded-md border text-xs cursor-pointer transition-colors ${
               englishTranslation
                 ? 'border-primary/50 bg-primary/10 text-foreground'
-                : 'border-border/40 bg-card hover:bg-accent/40 text-foreground/80'
+                : 'border-border/40 bg-card hover:bg-surface-2 text-foreground/80'
             } ${disabled ? 'opacity-50 cursor-not-allowed' : ''}`}
           >
             <input

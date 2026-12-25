@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Download, ListOrdered, LoaderCircle, Settings, Wifi, WifiOff } from 'lucide-react';
+import { Download, ListOrdered, LoaderCircle, Settings, Wifi, WifiOff, X } from 'lucide-react';
 
 export type ViewMode = 'downloads' | 'queue';
 export type ConnectionState = 'connecting' | 'connected' | 'reconnecting';
@@ -14,6 +14,9 @@ interface AppShellProps {
    * backend cannot report one, no version label is shown.
    */
   appVersion?: string | null;
+  /** The last problem, shown above every view until it is closed. Several lines are allowed. */
+  error?: string;
+  onDismissError?: () => void;
   onViewModeChange: (viewMode: ViewMode) => void;
   onOpenSettings: () => void;
   children: ReactNode;
@@ -111,6 +114,8 @@ export function AppShell({
   queueCount,
   connectionState,
   appVersion,
+  error,
+  onDismissError,
   onViewModeChange,
   onOpenSettings,
   children,
@@ -167,6 +172,23 @@ export function AppShell({
             appVersion={appVersion}
             onViewModeChange={onViewModeChange}
           />
+
+          {error && (
+            <div
+              className="flex items-start justify-between gap-3 border-t border-destructive/40 bg-destructive/15 px-4 py-2.5 text-sm text-destructive lg:px-6"
+              role="alert"
+            >
+              <span className="scrollbar-thin max-h-32 min-w-0 overflow-y-auto whitespace-pre-line break-words">{error}</span>
+              <button
+                type="button"
+                aria-label="Dismiss error"
+                className="grid size-6 shrink-0 place-items-center rounded-md hover:bg-destructive/20"
+                onClick={onDismissError}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </header>
 
         <main className="min-w-0 flex-1 px-4 py-5 lg:px-6">

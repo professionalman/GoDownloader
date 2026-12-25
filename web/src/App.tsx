@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { DownloadForm } from './components/DownloadForm';
 import { DownloadsPanel } from './components/DownloadsPanel';
 import { QueueSection } from './components/QueueSection';
@@ -6,63 +6,106 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { FormatSelector } from './components/FormatSelector';
 import { TorrentFileSelector } from './components/TorrentFileSelector';
 import { DeleteConfirmDialog } from './components/DeleteConfirmDialog';
+import { ConfirmDialog, type ConfirmAction } from './components/ConfirmDialog';
 import { RecoveryBanner, hasRecoveryInterventions } from './components/RecoveryBanner';
+import { UpdateNotice } from './components/UpdateNotice';
 import { AppShell } from './components/AppShell';
-import type { ConnectionState } from './components/AppShell';
 import type {
-  Job,
-  JobPriority,
-  QueueSnapshot,
+  AddDownloadsResult,
   AppSettings,
-  TorrentFileSelection,
-  JobNetworkPolicyOverride,
-  SeedingPolicy,
   BulkAction,
+  BulkItemResult,
+  FilenameConflictPolicy,
+  Job,
+  JobNetworkPolicyOverride,
+  JobPriority,
+  SeedingPolicy,
   SubtitleOptions,
+  TorrentFileSelection,
+  UpdateSettingsPayload,
 } from './types';
-import { removeJob, replaceJobsFromInitialLoad, reconcileJobsFromSnapshot, upsertJob, upsertJobs } from './jobState';
+import type { SettingsSection } from './settingsSections';
+import { formatBytes } from './downloadUi';
+import { canCancel, canPause, isEnded, removeJobs, upsertJob, upsertJobs } from './jobState';
 import { useJobSelection } from './hooks/useJobSelection';
+import { useJobSync } from './hooks/useJobSync';
+import { useQueueRefresh } from './hooks/useQueueRefresh';
 import {
-  getJobs,
-  getSyncSnapshot,
-  getAppVersion,
-  getRecoverySummary,
-  type RecoverySummary,
-  createJob,
-  createBatchJobs,
   bulkAction,
   cancelJob,
+  createBatchJobs,
+  createJob,
   deleteJob,
+  getAppVersion,
+  getCategories,
+  getRecoverySummary,
+  getSettings,
+  hasDesktopFiles,
+  openFolder,
   pauseJob,
+  pickFolder,
+  reorderQueue,
   resumeJob,
   retryJob,
-  getSettings,
-  updateSettings,
-  getQueueSnapshot,
-  reorderQueue,
+  selectFormat,
+  setJobPriority,
+  showJobFile,
   startTorrent,
   stopSeeding,
-  openFolder,
-  selectFormat,
+  updateSettings,
   uploadTorrent,
-  setJobPriority,
-  subscribeEvents,
-  type EventSubscription,
+  type RecoverySummary,
 } from './api';
 import './App.css';
 
+/** The most downloads the backend accepts in one call. */
+const GROUP_SIZE = 100;
+const MAX_LISTED_FAILURES = 10;
+const LOAD_FAILED = 'Your downloads could not be loaded. GoDownloader tries again by itself.';
+
+const BULK_FAILURE_TEXT: Record<BulkAction, string> = {
+  pause: 'could not be paused',
+  resume: 'could not be resumed',
+  cancel: 'could not be cancelled',
+  retry: 'could not be started again',
+  delete: 'could not be removed from the list',
+};
+
+/** A question that is open in front of the page. The ids are fixed when the question is asked. */
+type Question = { kind: 'cancel' | 'remove' | 'clearFinished'; ids: string[] };
+
+function groupsOf<T>(items: T[]): T[][] {
+  const groups: T[][] = [];
+  for (let start = 0; start < items.length; start += GROUP_SIZE) groups.push(items.slice(start, start + GROUP_SIZE));
+  return groups;
+}
+
+function messageOf(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
+}
+
+function isFinished(job: Job): boolean {
+  return job.status === 'completed' || job.status === 'cancelled';
+}
+
 function App() {
-  const [jobs, setJobs] = useState<Job[]>([]);
-  const [initialLoading, setInitialLoading] = useState(true);
+  const { queueSnapshot, setQueueSnapshot, refreshQueue, reloadQueue } = useQueueRefresh();
+  const { jobs, jobsRef, updateJobs, initialLoading, loadFailed, connectionState } = useJobSync({
+    refreshQueue,
+    setQueueSnapshot,
+  });
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [loadFailureDismissed, setLoadFailureDismissed] = useState(false);
   const [recoverySummary, setRecoverySummary] = useState<RecoverySummary | null>(null);
   const [recoveryDismissed, setRecoveryDismissed] = useState(false);
   const [viewMode, setViewMode] = useState<'downloads' | 'queue'>('downloads');
-  const [queueSnapshot, setQueueSnapshot] = useState<QueueSnapshot | null>(null);
   const [settings, setSettings] = useState<AppSettings | null>(null);
-  const [showSettings, setShowSettings] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
+  const [categoriesVersion, setCategoriesVersion] = useState(0);
+  const [categoryNames, setCategoryNames] = useState<ReadonlyMap<string, string>>(new Map());
   const [appVersion, setAppVersion] = useState<string | null>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
   const {
     selectedIds,
     setSelectedIds,
@@ -74,29 +117,20 @@ function App() {
   const [formatJobId, setFormatJobId] = useState<string | null>(null);
   const [torrentJobId, setTorrentJobId] = useState<string | null>(null);
   const [deleteJobId, setDeleteJobId] = useState<string | null>(null);
-  const [connectionState, setConnectionState] = useState<ConnectionState>('connecting');
-  const lastAppliedCursorRef = useRef<number>(0);
-  const rehydrationGenRef = useRef<number>(0);
-  const activeSubRef = useRef<EventSubscription | null>(null);
-  const [streamTrigger, setStreamTrigger] = useState<number>(0);
-
-  const fetchQueue = useCallback(async () => {
-    try {
-      const q = await getQueueSnapshot();
-      setQueueSnapshot(q);
-    } catch {
-      // ignore
-    }
-  }, []);
+  const settingsLoadedRef = useRef(false);
 
   const fetchSettings = useCallback(async () => {
     try {
-      const s = await getSettings();
-      setSettings(s);
+      setSettings(await getSettings());
+      settingsLoadedRef.current = true;
     } catch {
-      // ignore
+      // The settings dialog says that they are missing; opening it tries again.
     }
   }, []);
+
+  useEffect(() => {
+    void fetchSettings();
+  }, [fetchSettings]);
 
   // The version label comes from the running build; nothing is shown until (or unless) it is known.
   useEffect(() => {
@@ -111,140 +145,73 @@ function App() {
     };
   }, []);
 
-  // Fetch initial authoritative data on mount
   useEffect(() => {
     let cancelled = false;
-    setInitialLoading(true);
-
-    getSyncSnapshot()
-      .then((snapshot) => {
-        if (!cancelled) {
-          lastAppliedCursorRef.current = snapshot.cursor;
-          setJobs(snapshot.jobs);
-          setQueueSnapshot(snapshot.queue);
-          if (snapshot.cursor > 0) {
-            setStreamTrigger((t) => t + 1);
-          }
-        }
-      })
-      .catch((err) => {
-        getJobs()
-          .then((loadedJobs) => {
-            if (!cancelled) {
-              setJobs((currentJobs) =>
-                replaceJobsFromInitialLoad(currentJobs, loadedJobs)
-              );
-            }
-          })
-          .catch(() => {});
-        if (!cancelled) setError(err.message);
-      })
-      .finally(() => {
-        if (!cancelled) setInitialLoading(false);
-      });
-
-    fetchSettings();
-
     getRecoverySummary()
       .then((summary) => {
-        if (!cancelled && hasRecoveryInterventions(summary)) {
-          setRecoverySummary(summary);
-        }
+        if (!cancelled && hasRecoveryInterventions(summary)) setRecoverySummary(summary);
       })
       .catch((err) => {
         console.warn('Failed to fetch recovery summary:', err);
       });
-
     return () => {
       cancelled = true;
     };
-  }, [fetchSettings]);
-
-  const handleEvent = useCallback((eventType: string, updatedJob: Job, seq?: number) => {
-    if (seq !== undefined && seq > 0) {
-      if (seq <= lastAppliedCursorRef.current) {
-        // Idempotent deduplication: already applied
-        return;
-      }
-      lastAppliedCursorRef.current = seq;
-    }
-
-    if (eventType === 'job.deleted') {
-      setJobs((currentJobs) => removeJob(currentJobs, updatedJob.id));
-    } else {
-      setJobs((currentJobs) => upsertJob(currentJobs, updatedJob));
-    }
-    fetchQueue();
-  }, [fetchQueue]);
-
-  const handleSyncRequired = useCallback(async () => {
-    const gen = ++rehydrationGenRef.current;
-    setConnectionState('reconnecting');
-
-    if (activeSubRef.current) {
-      try {
-        activeSubRef.current.close();
-      } catch {
-        // ignore
-      }
-      activeSubRef.current = null;
-    }
-
-    try {
-      const snapshot = await getSyncSnapshot();
-      if (gen !== rehydrationGenRef.current) {
-        // Superseded by newer rehydration request
-        return;
-      }
-      setJobs((currentJobs) => reconcileJobsFromSnapshot(currentJobs, snapshot.jobs));
-      setQueueSnapshot(snapshot.queue);
-      lastAppliedCursorRef.current = snapshot.cursor;
-
-      // Trigger reconnection from authoritative snapshot cursor
-      setStreamTrigger((t) => t + 1);
-    } catch (err) {
-      console.error('Failed to rehydrate state from sync snapshot:', err);
-    }
   }, []);
 
-  // Connect live event stream for progress and bounded replay
   useEffect(() => {
-    const handleOpen = () => setConnectionState('connected');
-    const handleError = () => {
-      setConnectionState('reconnecting');
-      handleSyncRequired();
-    };
-
-    const sub = subscribeEvents({
-      onEvent: handleEvent,
-      onSyncRequired: handleSyncRequired,
-      getCursor: () => lastAppliedCursorRef.current,
-      onConnected: handleOpen,
-      onError: handleError,
-    });
-    activeSubRef.current = sub;
-
+    let cancelled = false;
+    getCategories()
+      .then((categories) => {
+        if (!cancelled) setCategoryNames(new Map(categories.map((category) => [category.id, category.name])));
+      })
+      // Cards then show no category name, which is no reason to bother the user.
+      .catch(() => undefined);
     return () => {
-      if (activeSubRef.current === sub) {
-        sub.close();
-        activeSubRef.current = null;
-      }
+      cancelled = true;
     };
-  }, [streamTrigger, handleEvent, handleSyncRequired]);
+  }, [categoriesVersion]);
 
+  const handleCategoriesChanged = useCallback(() => setCategoriesVersion((version) => version + 1), []);
+
+  const openSettings = useCallback(
+    (section: SettingsSection) => {
+      setSettingsSection(section);
+      if (!settingsLoadedRef.current) void fetchSettings();
+    },
+    [fetchSettings],
+  );
+  const handleOpenSettings = useCallback(() => openSettings('general'), [openSettings]);
+  const handleViewUpdate = useCallback(() => openSettings('about'), [openSettings]);
+
+  /** Runs one action for one download and shows in the error bar when it did not work. */
+  const act = useCallback(
+    async (action: () => Promise<Job | void>, fallback: string) => {
+      try {
+        const updated = await action();
+        if (updated) updateJobs((current) => upsertJob(current, updated));
+        setError('');
+        reloadQueue();
+      } catch (err: unknown) {
+        setError(messageOf(err, fallback));
+      }
+    },
+    [reloadQueue, updateJobs],
+  );
+
+  // Errors of the form are thrown back to it: it shows them next to the links.
   const handleDownload = useCallback(
     async (
       sources: string[],
       priority: JobPriority,
       categoryId?: string,
       destinationDir?: string,
-      conflictPolicy?: import('./types').FilenameConflictPolicy,
+      conflictPolicy?: FilenameConflictPolicy,
       networkPolicy?: JobNetworkPolicyOverride,
       seedingPolicy?: SeedingPolicy,
-      trackers?: string[]
-    ) => {
+      trackers?: string[],
+    ): Promise<AddDownloadsResult> => {
       setSubmitting(true);
-      setError('');
       try {
         if (sources.length === 1) {
           const job = await createJob(
@@ -255,35 +222,58 @@ function App() {
             conflictPolicy,
             networkPolicy,
             seedingPolicy,
-            trackers
+            trackers,
           );
-          setJobs((currentJobs) => upsertJob(currentJobs, job));
-        } else {
-          const resp = await createBatchJobs(
-            sources.map((s) => ({
-              source: s,
-              priority,
-              categoryId,
-              destinationDir,
-              conflictPolicy,
-              networkPolicy,
-              seedingPolicy,
-              trackers,
-            }))
-          );
-          const newJobs = resp.items.map((it) => it.job).filter((j): j is Job => !!j);
-          setJobs((currentJobs) => upsertJobs(currentJobs, newJobs));
+          updateJobs((current) => upsertJob(current, job));
+          refreshQueue();
+          return { failures: [] };
         }
-        fetchQueue();
+
+        const failures: AddDownloadsResult['failures'] = [];
+        let answered = false;
+        let firstError: unknown;
+        for (const [groupIndex, group] of groupsOf(sources).entries()) {
+          const offset = groupIndex * GROUP_SIZE;
+          try {
+            const response = await createBatchJobs(
+              group.map((source) => ({
+                source,
+                priority,
+                categoryId,
+                destinationDir,
+                conflictPolicy,
+                networkPolicy,
+                seedingPolicy,
+                trackers,
+              })),
+            );
+            answered = true;
+            const added = response.items.map((item) => item.job).filter((job): job is Job => Boolean(job));
+            updateJobs((current) => upsertJobs(current, added));
+            for (const item of response.items) {
+              if (item.job) continue;
+              failures.push({
+                index: offset + item.index,
+                source: group[item.index],
+                message: item.error?.message || 'This link could not be added.',
+              });
+            }
+          } catch (err: unknown) {
+            firstError ??= err;
+            const message = messageOf(err, 'This link could not be added.');
+            failures.push(...group.map((source, index) => ({ index: offset + index, source, message })));
+          }
+        }
+        if (!answered) throw firstError;
+        refreshQueue();
+        return { failures };
       } catch (err: unknown) {
-        const errorObj = err instanceof Error ? err : new Error('Failed to start download');
-        setError(errorObj.message);
-        throw errorObj;
+        throw err instanceof Error ? err : new Error('The download could not be added. Try again.');
       } finally {
         setSubmitting(false);
       }
     },
-    [fetchQueue]
+    [refreshQueue, updateJobs],
   );
 
   const handleUploadTorrent = useCallback(
@@ -294,10 +284,9 @@ function App() {
       destinationDir?: string,
       networkPolicy?: JobNetworkPolicyOverride,
       seedingPolicy?: SeedingPolicy,
-      trackers?: string[]
+      trackers?: string[],
     ) => {
       setSubmitting(true);
-      setError('');
       try {
         const job = await uploadTorrent(
           file,
@@ -306,233 +295,194 @@ function App() {
           destinationDir,
           networkPolicy,
           seedingPolicy,
-          trackers
+          trackers,
         );
-        setJobs((currentJobs) => upsertJob(currentJobs, job));
-        fetchQueue();
+        updateJobs((current) => upsertJob(current, job));
+        refreshQueue();
       } catch (err: unknown) {
-        const errorObj = err instanceof Error ? err : new Error('Failed to upload torrent');
-        setError(errorObj.message);
-        throw errorObj;
+        throw err instanceof Error ? err : new Error('The torrent file could not be added. Try again.');
       } finally {
         setSubmitting(false);
       }
     },
-    [fetchQueue]
+    [refreshQueue, updateJobs],
   );
 
-  const handleJobUpdated = useCallback((updated: Job) => {
-    setJobs((currentJobs) => upsertJob(currentJobs, updated));
-  }, []);
+  const handleJobUpdated = useCallback(
+    (updated: Job) => updateJobs((current) => upsertJob(current, updated)),
+    [updateJobs],
+  );
+
+  const runBulkAction = useCallback(
+    async (action: BulkAction, ids: string[]) => {
+      // The names are needed after the entries are gone.
+      const names = new Map(jobsRef.current.map((job) => [job.id, job.name]));
+      const failed: { id: string; message: string }[] = [];
+
+      for (const group of groupsOf(ids)) {
+        let results: BulkItemResult[];
+        try {
+          results = (await bulkAction(action, group)).results;
+        } catch (err: unknown) {
+          const message = messageOf(err, 'GoDownloader did not answer. Try again.');
+          failed.push(...group.map((id) => ({ id, message })));
+          continue;
+        }
+
+        const done = new Set(results.filter((result) => result.success).map((result) => result.jobId));
+        const updated = results.map((result) => result.job).filter((job): job is Job => Boolean(job));
+        updateJobs((current) => (action === 'delete' ? removeJobs(current, done) : upsertJobs(current, updated)));
+        setSelectedIds((current) => new Set([...current].filter((id) => !done.has(id))));
+        for (const result of results) {
+          if (!result.success) failed.push({ id: result.jobId, message: result.error?.message || 'Try again.' });
+        }
+      }
+
+      setError(failed.length > 0 ? bulkFailureText(action, ids.length, failed, names) : '');
+      refreshQueue();
+    },
+    [jobsRef, refreshQueue, setSelectedIds, updateJobs],
+  );
 
   const handleBulkAction = useCallback(
     async (action: BulkAction, eligibleIds: string[]) => {
       if (eligibleIds.length === 0) return;
-
-      try {
-        const response = await bulkAction(action, eligibleIds);
-
-        const updatedJobs = response.results
-          .map((result) => result.job)
-          .filter((job): job is Job => Boolean(job));
-
-        setJobs((currentJobs) => upsertJobs(currentJobs, updatedJobs));
-
-        const succeededIds = new Set(
-          response.results
-            .filter((result) => result.success)
-            .map((result) => result.jobId)
-        );
-
-        setSelectedIds((current) => new Set([...current].filter((id) => !succeededIds.has(id))));
-
-        if (response.failed > 0) {
-          const details = response.results
-            .filter((result) => !result.success)
-            .map((result) => {
-              const job = jobs.find((candidate) => candidate.id === result.jobId);
-              return `${job?.name ?? result.jobId}: ${
-                result.error?.message ?? 'Action failed'
-              }`;
-            })
-            .join(' | ');
-
-          setError(
-            `${response.succeeded} succeeded, ${response.failed} failed. ${details}`
-          );
-        } else {
-          setError('');
-        }
-
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : `Failed to ${action} selected jobs`
-        );
-      }
+      const eligible = new Set(eligibleIds);
+      const losesData = jobsRef.current.some((job) => eligible.has(job.id) && canCancel(job) && job.completedBytes > 0);
+      if (action === 'delete') setQuestion({ kind: 'remove', ids: eligibleIds });
+      else if (action === 'cancel' && losesData) setQuestion({ kind: 'cancel', ids: eligibleIds });
+      else await runBulkAction(action, eligibleIds);
     },
-    [jobs, fetchQueue, setSelectedIds]
+    [jobsRef, runBulkAction],
   );
+
+  const handleClearFinished = useCallback(() => {
+    const ids = jobsRef.current.filter(isFinished).map((job) => job.id);
+    if (ids.length > 0) setQuestion({ kind: 'clearFinished', ids });
+  }, [jobsRef]);
 
   const handleSetPriority = useCallback(
-    async (jobId: string, priority: JobPriority) => {
-      try {
-        const updated = await setJobPriority(jobId, priority);
-        setJobs((currentJobs) => upsertJob(currentJobs, updated));
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to change priority');
-      }
-    },
-    [fetchQueue]
+    (id: string, priority: JobPriority) =>
+      act(() => setJobPriority(id, priority), 'The priority could not be changed. Try again.'),
+    [act],
   );
-
   const handleReorderQueue = useCallback(
-    async (priority: JobPriority, jobIds: string[]) => {
-      try {
-        await reorderQueue(priority, jobIds);
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to reorder queue');
-      }
+    (priority: JobPriority, ids: string[]) =>
+      act(async () => {
+        await reorderQueue(priority, ids);
+      }, 'The order could not be changed. Try again.'),
+    [act],
+  );
+  const cancelNow = useCallback(
+    (id: string) => act(() => cancelJob(id), 'The download could not be cancelled. Try again.'),
+    [act],
+  );
+  const handleCancel = useCallback(
+    async (id: string) => {
+      const job = jobsRef.current.find((candidate) => candidate.id === id);
+      if (job && canCancel(job) && job.completedBytes > 0) setQuestion({ kind: 'cancel', ids: [id] });
+      else await cancelNow(id);
     },
-    [fetchQueue]
+    [cancelNow, jobsRef],
+  );
+  const handlePause = useCallback(
+    (id: string) => act(() => pauseJob(id), 'The download could not be paused. Try again.'),
+    [act],
+  );
+  const handleResume = useCallback(
+    (id: string) => act(() => resumeJob(id), 'The download could not be resumed. Try again.'),
+    [act],
+  );
+  const handleRetry = useCallback(
+    (id: string) => act(() => retryJob(id), 'The download could not be started again. Try again.'),
+    [act],
+  );
+  const handleStopSeeding = useCallback(
+    (id: string) => act(() => stopSeeding(id), 'Seeding could not be stopped. Try again.'),
+    [act],
+  );
+  const handleOpenFolder = useCallback(
+    () => act(() => openFolder(), 'The download folder could not be opened.'),
+    [act],
+  );
+  const handleShowFile = useCallback(
+    (id: string) => act(() => showJobFile(id), 'The folder of this download could not be opened.'),
+    [act],
   );
 
   const handleUpdateSettings = useCallback(
-    async (payload: import('./types').UpdateSettingsPayload) => {
-      const updated = await updateSettings(payload);
-      setSettings(updated);
-      fetchQueue();
+    async (payload: UpdateSettingsPayload) => {
+      setSettings(await updateSettings(payload));
+      refreshQueue();
     },
-    [fetchQueue]
+    [refreshQueue],
   );
 
-  const handleCancel = useCallback(
-    async (id: string) => {
-      try {
-        const updated = await cancelJob(id);
-        setJobs((currentJobs) => upsertJob(currentJobs, updated));
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to cancel download');
-      }
-    },
-    [fetchQueue]
-  );
-
+  // The dialogs below stay open after an error and show it themselves.
   const handleDelete = useCallback(
     async (id: string, deleteFiles: boolean) => {
-      try {
-        await deleteJob(id, deleteFiles);
-        setJobs((currentJobs) => removeJob(currentJobs, id));
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to delete download');
-        throw err;
-      }
+      await deleteJob(id, deleteFiles);
+      updateJobs((current) => removeJobs(current, new Set([id])));
+      refreshQueue();
     },
-    [fetchQueue]
+    [refreshQueue, updateJobs],
   );
-
-  const handleOpenDelete = useCallback((id: string) => {
-    setDeleteJobId(id);
-  }, []);
-
-  const handlePause = useCallback(
-    async (id: string) => {
-      try {
-        const updated = await pauseJob(id);
-        setJobs((currentJobs) => upsertJob(currentJobs, updated));
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to pause download');
-      }
-    },
-    [fetchQueue]
-  );
-
-  const handleResume = useCallback(
-    async (id: string) => {
-      try {
-        const updated = await resumeJob(id);
-        setJobs((currentJobs) => upsertJob(currentJobs, updated));
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to resume download');
-      }
-    },
-    [fetchQueue]
-  );
-
-  const handleRetry = useCallback(
-    async (id: string) => {
-      try {
-        const updated = await retryJob(id);
-        setJobs((currentJobs) => upsertJob(currentJobs, updated));
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to retry download');
-      }
-    },
-    [fetchQueue]
-  );
-
-  const handleSelectFormat = useCallback((id: string) => {
-    setFormatJobId(id);
-  }, []);
-
   const handleFormatSelected = useCallback(
     async (jobId: string, formatId: string, subtitleOptions?: SubtitleOptions) => {
-      try {
-        const updated = await selectFormat(jobId, formatId, subtitleOptions);
-        setJobs((currentJobs) => upsertJob(currentJobs, updated));
-        setFormatJobId(null);
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to select format');
-        throw err;
-      }
+      const updated = await selectFormat(jobId, formatId, subtitleOptions);
+      updateJobs((current) => upsertJob(current, updated));
+      setFormatJobId(null);
+      refreshQueue();
     },
-    [fetchQueue]
+    [refreshQueue, updateJobs],
   );
-
-  const handleSelectTorrentFiles = useCallback((id: string) => {
-    setTorrentJobId(id);
-  }, []);
-
   const handleStartTorrent = useCallback(
-    async (
-      jobId: string,
-      files: TorrentFileSelection[],
-      seedingPolicy: SeedingPolicy
-    ) => {
+    async (jobId: string, files: TorrentFileSelection[], seedingPolicy: SeedingPolicy) => {
       const updated = await startTorrent(jobId, files, seedingPolicy);
-      setJobs((currentJobs) => upsertJob(currentJobs, updated));
+      updateJobs((current) => upsertJob(current, updated));
       setTorrentJobId(null);
-      fetchQueue();
+      refreshQueue();
     },
-    [fetchQueue]
-  );
-
-  const handleStopSeeding = useCallback(
-    async (id: string) => {
-      try {
-        const updated = await stopSeeding(id);
-        setJobs((currentJobs) => upsertJob(currentJobs, updated));
-        fetchQueue();
-      } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Failed to stop seeding');
-      }
-    },
-    [fetchQueue]
+    [refreshQueue, updateJobs],
   );
 
   const formatJob = formatJobId ? jobs.find((j) => j.id === formatJobId) : null;
   const torrentJob = torrentJobId ? jobs.find((j) => j.id === torrentJobId) : null;
   const jobToDelete = deleteJobId ? jobs.find((j) => j.id === deleteJobId) : null;
+
+  const shownError = error || (loadFailed && !loadFailureDismissed ? LOAD_FAILED : '');
+  const dismissError = () => {
+    if (error) setError('');
+    else setLoadFailureDismissed(true);
+  };
+
+  const confirmation = question && describeQuestion(question, jobs);
+  const questionSettled = question !== null && confirmation === null;
+  useEffect(() => {
+    if (questionSettled) setQuestion(null);
+  }, [questionSettled]);
+  const closeQuestion = () => setQuestion(null);
+  const answer = (action: () => void) => () => {
+    setQuestion(null);
+    action();
+  };
+  const confirmActions = (): ConfirmAction[] => {
+    if (!question || !confirmation) return [];
+    const { ids, pausable } = confirmation;
+    const [id] = ids;
+    if (question.kind !== 'cancel') {
+      return [{ label: 'Remove from list', danger: true, onClick: answer(() => void runBulkAction('delete', ids)) }];
+    }
+    if (ids.length > 1) {
+      return [
+        { label: `Cancel ${ids.length} downloads`, danger: true, onClick: answer(() => void runBulkAction('cancel', ids)) },
+      ];
+    }
+    return [
+      ...(pausable ? [{ label: 'Pause', onClick: answer(() => void handlePause(id)) }] : []),
+      { label: 'Cancel download', danger: true, onClick: answer(() => void cancelNow(id)) },
+    ];
+  };
 
   return (
     <>
@@ -542,61 +492,56 @@ function App() {
         queueCount={queueSnapshot?.queuedDownloads ?? 0}
         connectionState={connectionState}
         appVersion={appVersion}
+        error={shownError}
+        onDismissError={dismissError}
         onViewModeChange={setViewMode}
-        onOpenSettings={() => setShowSettings(true)}
+        onOpenSettings={handleOpenSettings}
       >
+        <UpdateNotice settingsOpen={settingsSection !== null} onViewUpdate={handleViewUpdate} />
+
+        {/* Stays mounted behind the queue: links may still be on their way, and the form shows which ones failed. */}
+        <div hidden={viewMode !== 'downloads'}>
+          <DownloadForm
+            onSubmit={handleDownload}
+            onUploadTorrent={handleUploadTorrent}
+            disabled={submitting}
+            settings={settings}
+            categoriesVersion={categoriesVersion}
+            onOpenSettings={openSettings}
+            onPickFolder={hasDesktopFiles() ? pickFolder : undefined}
+          />
+        </div>
+
         {viewMode === 'downloads' ? (
           <>
-            <DownloadForm
-              onSubmit={handleDownload}
-              onUploadTorrent={handleUploadTorrent}
-              disabled={submitting}
-            />
-
-            {error && (
-              <div
-                className="my-2 flex items-center justify-between rounded-md border border-destructive/40 bg-destructive/10 p-3 text-xs text-destructive"
-                role="alert"
-              >
-                <span>{error}</span>
-                <button
-                  type="button"
-                  aria-label="Dismiss error"
-                  className="text-base font-bold leading-none hover:opacity-80"
-                  onClick={() => setError('')}
-                >
-                  ×
-                </button>
-              </div>
-            )}
-
             {!recoveryDismissed && recoverySummary && (
-              <RecoveryBanner
-                summary={recoverySummary}
-                onDismiss={() => setRecoveryDismissed(true)}
-              />
+              <RecoveryBanner summary={recoverySummary} onDismiss={() => setRecoveryDismissed(true)} />
             )}
 
             <DownloadsPanel
               jobs={jobs}
-              initialLoading={initialLoading}
+              initialLoading={initialLoading || (loadFailed && jobs.length === 0)}
               selectedIds={selectedIds}
               queueSnapshot={queueSnapshot}
+              categoryNames={categoryNames}
               onToggleSelect={handleToggleSelect}
               onSelectVisible={handleSelectVisible}
               onDeselectVisible={handleDeselectVisible}
               onBulkAction={handleBulkAction}
               onClearSelection={handleClearSelection}
+              onClearFinished={handleClearFinished}
               onCancel={handleCancel}
               onPause={handlePause}
               onResume={handleResume}
               onRetry={handleRetry}
-              onDelete={handleOpenDelete}
-              onOpenFolder={openFolder}
-              onSelectFormat={handleSelectFormat}
-              onSelectTorrentFiles={handleSelectTorrentFiles}
+              onDelete={setDeleteJobId}
+              onOpenFolder={handleOpenFolder}
+              onShowFile={hasDesktopFiles() ? handleShowFile : undefined}
+              onSelectFormat={setFormatJobId}
+              onSelectTorrentFiles={setTorrentJobId}
               onStopSeeding={handleStopSeeding}
               onJobUpdated={handleJobUpdated}
+              onOpenSettings={openSettings}
             />
           </>
         ) : (
@@ -611,43 +556,128 @@ function App() {
         )}
       </AppShell>
 
-      {/* Settings Modal */}
-      {showSettings && (
+      {settingsSection && (
         <SettingsPanel
           settings={settings}
+          initialSection={settingsSection}
           onSave={handleUpdateSettings}
-          onClose={() => setShowSettings(false)}
+          onCategoriesChanged={handleCategoriesChanged}
+          onClose={() => setSettingsSection(null)}
         />
       )}
 
-      {/* Format Selector Modal */}
       {formatJob && (
-        <FormatSelector
-          job={formatJob}
-          onSelect={handleFormatSelected}
-          onClose={() => setFormatJobId(null)}
-        />
+        <FormatSelector job={formatJob} onSelect={handleFormatSelected} onClose={() => setFormatJobId(null)} />
       )}
 
-      {/* Torrent File Selector Modal */}
       {torrentJob && (
-        <TorrentFileSelector
-          job={torrentJob}
-          onStart={handleStartTorrent}
-          onClose={() => setTorrentJobId(null)}
-        />
+        <TorrentFileSelector job={torrentJob} onStart={handleStartTorrent} onClose={() => setTorrentJobId(null)} />
       )}
 
-      {/* Delete Confirmation Modal */}
       {jobToDelete && (
-        <DeleteConfirmDialog
-          job={jobToDelete}
-          onConfirm={handleDelete}
-          onClose={() => setDeleteJobId(null)}
+        <DeleteConfirmDialog job={jobToDelete} onConfirm={handleDelete} onClose={() => setDeleteJobId(null)} />
+      )}
+
+      {confirmation && (
+        <ConfirmDialog
+          title={confirmation.title}
+          message={confirmation.message}
+          closeLabel={confirmation.closeLabel}
+          actions={confirmActions()}
+          onClose={closeQuestion}
         />
       )}
     </>
   );
+}
+
+function bulkFailureText(
+  action: BulkAction,
+  total: number,
+  failed: { id: string; message: string }[],
+  names: ReadonlyMap<string, string>,
+): string {
+  const lines = failed
+    .slice(0, MAX_LISTED_FAILURES)
+    .map(({ id, message }) => `${names.get(id) || 'A download that is no longer in the list'}: ${message}`);
+  if (failed.length > lines.length) lines.push(`and ${failed.length - lines.length} more`);
+  const count = total === 1 ? 'The download' : `${failed.length} of ${total} downloads`;
+  return [`${count} ${BULK_FAILURE_TEXT[action]}.`, ...lines].join('\n');
+}
+
+interface Confirmation {
+  title: string;
+  message?: string;
+  closeLabel: string;
+  ids: string[];
+  pausable: boolean;
+}
+
+function isTorrent(job: Job): boolean {
+  return job.type === 'torrent';
+}
+
+/** Files of torrents are never deleted. Other failed downloads lose the part that a retry would have continued. */
+function removalText(jobs: Job[]): string {
+  const losing = jobs.filter((job) => job.status === 'failed' && !isTorrent(job));
+  if (losing.length === 0) return 'The downloaded files stay on your disk.';
+  if (losing.length === jobs.length) {
+    return `What ${jobs.length === 1 ? 'this download has' : 'these downloads have'} already loaded will be deleted.`;
+  }
+  const kept = jobs.some(isTorrent) ? 'Finished files and files of torrents' : 'Finished files';
+  return `${kept} stay on your disk. What failed downloads have already loaded will be deleted.`;
+}
+
+function cancelText(jobs: Job[]): string {
+  if (jobs.every(isTorrent)) {
+    return 'The torrents are removed from qBittorrent. What they have already downloaded stays on your disk.';
+  }
+  const kept = jobs.some(isTorrent) ? ' Files of torrents stay on your disk.' : '';
+  return `What they have already downloaded will be deleted.${kept}`;
+}
+
+/** The text of a question, or null once there is nothing left to decide, for example because the download finished. */
+function describeQuestion(question: Question, jobs: Job[]): Confirmation | null {
+  const asked = new Set(question.ids);
+  const stillPossible = question.kind === 'cancel' ? canCancel : question.kind === 'remove' ? isEnded : isFinished;
+  const affected = jobs.filter((job) => asked.has(job.id) && stillPossible(job));
+  if (affected.length === 0) return null;
+
+  const ids = affected.map((job) => job.id);
+  const [first] = affected;
+  const n = affected.length;
+  if (question.kind !== 'cancel') {
+    const kind = question.kind === 'clearFinished' ? 'finished and cancelled ' : '';
+    return {
+      title: `Remove ${n} ${kind}${n === 1 ? 'download' : 'downloads'} from the list?`,
+      message: removalText(affected),
+      closeLabel: 'Keep in list',
+      ids,
+      pausable: false,
+    };
+  }
+  if (n > 1) {
+    return {
+      title: `Cancel ${n} downloads?`,
+      message: cancelText(affected),
+      closeLabel: 'Keep downloads',
+      ids,
+      pausable: false,
+    };
+  }
+
+  const pausable = canPause(first);
+  const size = formatBytes(first.completedBytes);
+  return {
+    title: 'Cancel this download?',
+    message: isTorrent(first)
+      ? `The torrent is removed from qBittorrent. The ${size} already downloaded stay on your disk.` +
+        (pausable ? ' To continue later, choose Pause instead.' : '')
+      : `${size} already downloaded will be deleted.` + (pausable ? ' To keep it, choose Pause instead.' : ''),
+    closeLabel: first.status === 'paused' ? 'Keep download' : 'Keep downloading',
+    ids,
+    pausable,
+  };
 }
 
 export default App;

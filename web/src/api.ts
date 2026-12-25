@@ -2,6 +2,7 @@ import type {
   Job,
   JobPriority,
   CreateBatchResponse,
+  BulkAction,
   BulkActionResponse,
   QueueSnapshot,
   AppSettings,
@@ -103,7 +104,7 @@ export async function createBatchJobs(
 }
 
 export async function bulkAction(
-  action: 'pause' | 'resume' | 'cancel' | 'retry',
+  action: BulkAction,
   jobIds: string[]
 ): Promise<BulkActionResponse> {
   return getBackendClient().jobs.bulkAction(action, jobIds);
@@ -405,6 +406,31 @@ export async function downloadAppUpdate(): Promise<AppUpdateStatus> {
 
 export async function installAppUpdate(): Promise<void> {
   return appUpdateOps().install();
+}
+
+// ----------------------------------------------------------------------------
+// Folders and Files Domain Facade (desktop only)
+// ----------------------------------------------------------------------------
+
+function desktopFileOps() {
+  const ops = getBackendClient().desktopFiles;
+  if (!ops) {
+    throw new Error('Folders cannot be opened from the browser.');
+  }
+  return ops;
+}
+
+export function hasDesktopFiles(): boolean {
+  return Boolean(getBackendClient().desktopFiles);
+}
+
+/** Resolves to null when the user cancels. */
+export async function pickFolder(current: string): Promise<string | null> {
+  return desktopFileOps().pickFolder(current);
+}
+
+export async function showJobFile(jobId: string): Promise<void> {
+  return desktopFileOps().showJobFile(jobId);
 }
 
 // ----------------------------------------------------------------------------

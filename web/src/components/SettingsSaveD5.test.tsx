@@ -25,6 +25,8 @@ vi.mock('../api', () => ({
   hasSupportBundle: vi.fn(),
   exportSupportBundle: vi.fn(),
   hasManagedToolSupport: vi.fn(),
+  hasDesktopFiles: vi.fn(),
+  pickFolder: vi.fn(),
 }));
 
 const settings: AppSettings = {
@@ -58,10 +60,10 @@ describe('D-5: network settings can be saved from their own tab', () => {
   it('shows an accessible save control on the Network tab and persists the global download limit', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<PowerSettingsPanel settings={settings} onSave={onSave} activeSection="network" />);
-    fireEvent.change(screen.getByLabelText('Global download limit (bytes/s)'), { target: { value: '500000' } });
+    fireEvent.change(screen.getByLabelText(/^Global download limit/), { target: { value: '2' } });
     fireEvent.click(saveButton());
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      network: expect.objectContaining({ globalDownloadLimitBytesPerSecond: 500000 }),
+      network: expect.objectContaining({ globalDownloadLimitBytesPerSecond: 2 << 20 }),
     })));
   });
 
@@ -117,21 +119,21 @@ describe('D-5: SettingsPanel tab switching', () => {
   it('keeps unsaved Network edits when switching to another tab and back, and warns about them', async () => {
     render(<SettingsPanel settings={settings} onSave={vi.fn().mockResolvedValue(undefined)} onClose={vi.fn()} />);
     openSection('Network');
-    fireEvent.change(screen.getByLabelText('Global download limit (bytes/s)'), { target: { value: '500000' } });
+    fireEvent.change(screen.getByLabelText(/^Global download limit/), { target: { value: '2' } });
     openSection('General');
     expect(await screen.findByText(/Unsaved Network, Direct Downloads or Torrents changes/)).toBeInTheDocument();
     openSection('Network');
-    expect(screen.getByLabelText('Global download limit (bytes/s)')).toHaveValue(500000);
+    expect(screen.getByLabelText(/^Global download limit/)).toHaveValue(2);
   });
 
   it('saves Network edits from the Network tab through the app save handler', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<SettingsPanel settings={settings} onSave={onSave} onClose={vi.fn()} />);
     openSection('Network');
-    fireEvent.change(screen.getByLabelText('Global download limit (bytes/s)'), { target: { value: '500000' } });
+    fireEvent.change(screen.getByLabelText(/^Global download limit/), { target: { value: '2' } });
     fireEvent.click(saveButton());
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({
-      network: expect.objectContaining({ globalDownloadLimitBytesPerSecond: 500000 }),
+      network: expect.objectContaining({ globalDownloadLimitBytesPerSecond: 2 << 20 }),
     })));
   });
 

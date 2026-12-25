@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Search, X } from 'lucide-react';
+import { ListX, Search, X } from 'lucide-react';
 import type { Job, QueueSnapshot, BulkAction } from '../types';
 import type { DownloadFilter } from '../downloadUi';
 import {
@@ -11,29 +11,37 @@ import {
   jobMatchesQuery,
   queueEntryMap,
 } from '../downloadUi';
+import type { SettingsSection } from '../settingsSections';
 import { JobList } from './JobList';
 import { BulkActionBar } from './BulkActionBar';
+
+/** Long lists are shown in steps: hundreds of cards at once make the window slow. */
+const CARDS_PER_STEP = 100;
 
 interface DownloadsPanelProps {
   jobs: Job[];
   initialLoading: boolean;
   selectedIds: Set<string>;
   queueSnapshot: QueueSnapshot | null;
+  categoryNames?: ReadonlyMap<string, string>;
   onToggleSelect: (id: string) => void;
   onSelectVisible: (ids: string[]) => void;
   onDeselectVisible?: (ids: string[]) => void;
   onBulkAction: (action: BulkAction, eligibleIds: string[]) => void;
   onClearSelection: () => void;
+  onClearFinished?: () => void;
   onCancel: (id: string) => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onRetry: (id: string) => void;
   onDelete?: (id: string) => void;
   onOpenFolder: () => void;
+  onShowFile?: (id: string) => void;
   onSelectFormat: (id: string) => void;
   onSelectTorrentFiles: (id: string) => void;
   onStopSeeding: (id: string) => void;
   onJobUpdated: (job: Job) => void;
+  onOpenSettings?: (section: SettingsSection) => void;
 }
 
 function Meter({
@@ -55,8 +63,18 @@ function Meter({
 }
 
 export function DownloadsPanel(props: DownloadsPanelProps) {
-  const [filter, setFilter] = useState<DownloadFilter>('Active');
+  const [filter, setFilter] = useState<DownloadFilter>('All');
   const [query, setQuery] = useState('');
+  const [cardLimit, setCardLimit] = useState(CARDS_PER_STEP);
+
+  const changeFilter = (next: DownloadFilter) => {
+    setFilter(next);
+    setCardLimit(CARDS_PER_STEP);
+  };
+  const changeQuery = (next: string) => {
+    setQuery(next);
+    setCardLimit(CARDS_PER_STEP);
+  };
 
   const counts = useMemo(
     () => ({
@@ -85,7 +103,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
     props.queueSnapshot?.queuedDownloads ??
     props.jobs.filter((job) => job.status === 'queued').length;
 
-  const visibleJobs = useMemo(
+  const matchingJobs = useMemo(
     () =>
       props.jobs.filter(
         (job) =>
@@ -93,6 +111,9 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
       ),
     [props.jobs, filter, query]
   );
+  const visibleJobs = useMemo(() => matchingJobs.slice(0, cardLimit), [matchingJobs, cardLimit]);
+  const hiddenCount = matchingJobs.length - visibleJobs.length;
+  const finishedCount = counts.Completed + counts.Cancelled;
 
   const queueByJobId = useMemo(
     () => queueEntryMap(props.queueSnapshot?.items ?? []),
@@ -126,8 +147,8 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
       {/* Transfer summary card */}
       <div
         className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border bg-surface px-3 py-2"
+        role="group"
         aria-label="Transfer status"
-        aria-live="polite"
       >
         <Meter
           value={downloadingJobs.length}
@@ -166,7 +187,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
             <button
               key={option}
               type="button"
-              onClick={() => setFilter(option)}
+              onClick={() => changeFilter(option)}
               aria-pressed={filter === option}
               className={cx(
                 'flex h-8 shrink-0 items-center gap-2 rounded-md border px-3 text-sm transition-colors',
@@ -194,7 +215,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
           <input
             id="search-downloads"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => changeQuery(event.target.value)}
             placeholder="Search downloads"
             className="h-8 w-full rounded-md border border-border bg-surface pl-9 pr-8 text-sm text-foreground outline-none transition focus:border-primary focus:ring-2 focus:ring-primary/20"
           />
@@ -202,7 +223,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
             <button
               type="button"
               className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              onClick={() => setQuery('')}
+              onClick={() => changeQuery('')}
               aria-label="Clear search"
             >
               <X className="size-4" />
@@ -213,7 +234,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
 
       {/* Master selection header bar */}
       {visibleJobs.length > 0 && (
-        <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted-foreground">
           <label className="flex items-center gap-2 cursor-pointer select-none font-medium hover:text-foreground">
             <input
               type="checkbox"
@@ -234,10 +255,22 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
             />
             <span>{allVisibleSelected ? 'Deselect visible' : 'Select visible'}</span>
           </label>
-          <span>
-            Showing <span className="num text-foreground font-medium">{visibleJobs.length}</span> of{' '}
-            <span className="num text-foreground font-medium">{props.jobs.length}</span>
-          </span>
+          <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+            <span>
+              Showing <span className="num text-foreground font-medium">{visibleJobs.length}</span> of{' '}
+              <span className="num text-foreground font-medium">{matchingJobs.length}</span>
+            </span>
+            {props.onClearFinished && finishedCount > 0 && ['All', 'Completed', 'Cancelled'].includes(filter) && (
+              <button
+                type="button"
+                className="flex h-7 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-foreground hover:border-border-strong"
+                onClick={props.onClearFinished}
+              >
+                <ListX className="size-3.5" aria-hidden="true" />
+                Clear finished
+              </button>
+            )}
+          </div>
         </div>
       )}
 
@@ -252,22 +285,36 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
           ))}
         </div>
       ) : visibleJobs.length > 0 ? (
-        <JobList
-          jobs={visibleJobs}
-          selectedIds={props.selectedIds}
-          queueByJobId={queueByJobId}
-          onToggleSelect={props.onToggleSelect}
-          onCancel={props.onCancel}
-          onPause={props.onPause}
-          onResume={props.onResume}
-          onRetry={props.onRetry}
-          onDelete={props.onDelete}
-          onOpenFolder={props.onOpenFolder}
-          onSelectFormat={props.onSelectFormat}
-          onSelectTorrentFiles={props.onSelectTorrentFiles}
-          onStopSeeding={props.onStopSeeding}
-          onJobUpdated={props.onJobUpdated}
-        />
+        <>
+          <JobList
+            jobs={visibleJobs}
+            selectedIds={props.selectedIds}
+            queueByJobId={queueByJobId}
+            categoryNames={props.categoryNames}
+            onToggleSelect={props.onToggleSelect}
+            onCancel={props.onCancel}
+            onPause={props.onPause}
+            onResume={props.onResume}
+            onRetry={props.onRetry}
+            onDelete={props.onDelete}
+            onOpenFolder={props.onOpenFolder}
+            onShowFile={props.onShowFile}
+            onSelectFormat={props.onSelectFormat}
+            onSelectTorrentFiles={props.onSelectTorrentFiles}
+            onStopSeeding={props.onStopSeeding}
+            onJobUpdated={props.onJobUpdated}
+            onOpenSettings={props.onOpenSettings}
+          />
+          {hiddenCount > 0 && (
+            <button
+              type="button"
+              className="h-9 w-full rounded-lg border border-border bg-surface text-sm text-foreground hover:border-border-strong"
+              onClick={() => setCardLimit((limit) => limit + CARDS_PER_STEP)}
+            >
+              Show {Math.min(hiddenCount, CARDS_PER_STEP)} more
+            </button>
+          )}
+        </>
       ) : (
         <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-surface/50 py-12 text-center">
           <p className="text-sm font-medium text-muted-foreground">
@@ -277,7 +324,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
             <button
               type="button"
               className="mt-2 text-xs text-primary hover:underline"
-              onClick={() => setQuery('')}
+              onClick={() => changeQuery('')}
             >
               Clear search filter
             </button>

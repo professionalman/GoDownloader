@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { DesktopBackendClient, DesktopEventSubscription } from './desktop';
+import { DesktopBackendClient, DesktopEventSubscription, wrapIpcError } from './desktop';
 import { ApiResponseError } from './types';
 import * as DesktopService from '../bindings/downloader/cmd/desktop/desktopservice';
 import { Events } from '@wailsio/runtime';
@@ -20,6 +20,7 @@ vi.mock('../bindings/downloader/cmd/desktop/desktopservice', () => {
     'DeleteMediaCookies', 'GetSyncSnapshot', 'GetEventsAfter', 'GetYtdlpToolStatus', 'GetMediaDependencyStatus',
     'InstallYtdlp', 'UpdateYtdlp', 'CheckYtdlpUpdate', 'GetDesktopPreferences', 'SetCloseToTray', 'SetAutostart',
     'ExportSupportBundle', 'GetAppVersion', 'RecordDiagnosticDelivery', 'RecordStateSyncCompleted',
+    'PickFolder', 'ShowJobFile',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -93,6 +94,8 @@ describe('DesktopBackendClient IPC mapping', () => {
       args: ['j', JSON.stringify(policy)],
     },
     { name: 'jobs.openFolder', ipc: 'OpenFolder', call: () => client.jobs.openFolder(), args: [] },
+    { name: 'desktopFiles.showJobFile', ipc: 'ShowJobFile', call: () => client.desktopFiles.showJobFile('j'), args: ['j'] },
+    { name: 'jobs.bulkAction delete', ipc: 'BulkAction', call: () => client.jobs.bulkAction('delete', ['a']), args: ['delete', ['a']] },
     { name: 'queue.reorder', ipc: 'ReorderQueue', call: () => client.queue.reorder('low', ['a', 'b']), args: ['low', ['a', 'b']] },
     {
       name: 'categories.createCategory',
@@ -429,5 +432,37 @@ describe('DesktopEventSubscription edge cases', () => {
     d.resolve({ gapDetected: true });
     await sub.ready;
     expect(onEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('desktop folders and messages', () => {
+  const client = new DesktopBackendClient();
+
+  it('returns the chosen folder, and null when the user cancels', async () => {
+    svc.PickFolder.mockResolvedValueOnce('D:\\Films');
+    expect(await client.desktopFiles.pickFolder('C:\\Downloads')).toBe('D:\\Films');
+    expect(svc.PickFolder).toHaveBeenCalledWith('C:\\Downloads');
+    svc.PickFolder.mockResolvedValueOnce('');
+    expect(await client.desktopFiles.pickFolder('')).toBeNull();
+  });
+
+  it('never shows the code in front of a message with several lines', () => {
+    expect(() => wrapIpcError(new Error('[INVALID_REQUEST] The folder is not usable.\nChoose another one.'))).toThrowError(
+      expect.objectContaining({ code: 'INVALID_REQUEST', message: 'The folder is not usable.\nChoose another one.' }),
+    );
+  });
+
+  it('reports the connection only after the missed events were read', async () => {
+    vi.mocked(Events.On).mockReturnValue(vi.fn());
+    svc.GetEventsAfter.mockRejectedValueOnce(new Error('unavailable'));
+    const failed = { onConnected: vi.fn(), onError: vi.fn() };
+    await new DesktopEventSubscription({ onEvent: vi.fn(), getCursor: () => 3, ...failed }).ready;
+    expect(failed.onConnected).not.toHaveBeenCalled();
+    expect(failed.onError).toHaveBeenCalledTimes(1);
+
+    svc.GetEventsAfter.mockResolvedValueOnce({ events: [] });
+    const connected = vi.fn();
+    await new DesktopEventSubscription({ onEvent: vi.fn(), getCursor: () => 3, onConnected: connected }).ready;
+    expect(connected).toHaveBeenCalledTimes(1);
   });
 });

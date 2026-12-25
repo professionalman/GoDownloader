@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppSettings, DirectEngine, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TrackerSource, UpdateSettingsPayload } from '../types';
 import { createTrackerSource, deleteTrackerSource, getTrackerSources, refreshAllTrackerSources, refreshTrackerSource, updateTrackerSource } from '../api';
 import { DEFAULT_CONNECTIONS } from './download-form/downloadPolicy';
@@ -9,27 +9,58 @@ interface Props {
   // 'none' keeps the panel mounted (so unsaved edits survive tab switches) while every section is hidden.
   activeSection?: 'all' | 'network' | 'direct' | 'torrents' | 'trackers' | 'none';
   onDirtyChange?: (dirty: boolean) => void;
+  onTrackersDirtyChange?: (dirty: boolean) => void;
 }
 
 // Sections whose fields are persisted together by the single "Save network controls" action.
 const SAVED_TOGETHER = ['all', 'network', 'direct', 'torrents'] as const;
+
+const MIB = 1 << 20;
+
+interface LimitFieldProps {
+  label: string;
+  bytesPerSecond: number;
+  onChange: (bytesPerSecond: number) => void;
+  disabled?: boolean;
+}
+
+/** A speed limit in MiB/s. The stored number of bytes stays exactly the same as long as the field is not changed. */
+const LimitField: React.FC<LimitFieldProps> = ({ label, bytesPerSecond, onChange, disabled }) => {
+  const [original] = useState(() => ({ bytesPerSecond, text: String(Number((bytesPerSecond / MIB).toPrecision(4))) }));
+  const [text, setText] = useState(original.text);
+  return (
+    <label>{label} (MiB/s, 0 = no limit)<input type="number" min="0" step="any" value={text} onChange={(event) => {
+      const next = event.target.value;
+      setText(next);
+      onChange(next === original.text ? original.bytesPerSecond : Math.round(Number(next) * MIB));
+    }} disabled={disabled} /></label>
+  );
+};
 
 interface TrackerSourceRowProps {
   source: TrackerSource;
   onChanged: (source: TrackerSource) => void;
   onDeleted: (id: string) => void;
   onError: (message: string) => void;
+  onDirtyChange: (id: string, dirty: boolean) => void;
 }
 
-const TrackerSourceRow: React.FC<TrackerSourceRowProps> = ({ source, onChanged, onDeleted, onError }) => {
+const TrackerSourceRow: React.FC<TrackerSourceRowProps> = ({ source, onChanged, onDeleted, onError, onDirtyChange }) => {
   const [name, setName] = useState(source.name);
   const [url, setURL] = useState(source.url);
   const [enabled, setEnabled] = useState(source.enabled);
   const [interval, setInterval] = useState(source.refreshIntervalSeconds);
+  const dirty = name !== source.name || url !== source.url || interval !== source.refreshIntervalSeconds;
+  useEffect(() => {
+    onDirtyChange(source.id, dirty);
+    return () => onDirtyChange(source.id, false);
+  }, [source.id, dirty, onDirtyChange]);
   const save = async (nextEnabled = enabled) => {
     const updated = await updateTrackerSource(source.id, {
       name, url, enabled: nextEnabled, refreshIntervalSeconds: interval,
     });
+    setName(updated.name);
+    setURL(updated.url);
     setEnabled(updated.enabled);
     setInterval(updated.refreshIntervalSeconds);
     onChanged(updated);
@@ -63,7 +94,7 @@ const TrackerSourceRow: React.FC<TrackerSourceRowProps> = ({ source, onChanged, 
   );
 };
 
-export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSection = 'all', onDirtyChange }) => {
+export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSection = 'all', onDirtyChange, onTrackersDirtyChange }) => {
   const network = settings?.network;
   const torrent = settings?.torrent;
   const [globalLimit, setGlobalLimit] = useState(network?.globalDownloadLimitBytesPerSecond ?? 0);
@@ -128,12 +159,28 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
     getTrackerSources().then(setSources).catch(() => setSources([]));
   }, []);
 
+  const [editedRows, setEditedRows] = useState<ReadonlySet<string>>(new Set());
+  const markRow = useCallback((id: string, edited: boolean) => {
+    setEditedRows((rows) => {
+      if (rows.has(id) === edited) return rows;
+      const next = new Set(rows);
+      if (edited) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
+  const trackersDirty = editedRows.size > 0 || sourceName !== '' || sourceURL !== '';
+  useEffect(() => { onTrackersDirtyChange?.(trackersDirty); }, [trackersDirty, onTrackersDirtyChange]);
+
+  // Only a changed value is taken over: saving another group sends the same values again and must not undo edits here.
+  const savedQBitURL = qbit?.url;
+  const savedQBitUsername = qbit?.username;
   useEffect(() => {
-    if (settings?.qbittorrent) {
-      setQBitURL(settings.qbittorrent.url);
-      setQBitUsername(settings.qbittorrent.username);
-    }
-  }, [settings?.qbittorrent]);
+    if (savedQBitURL !== undefined) setQBitURL(savedQBitURL);
+  }, [savedQBitURL]);
+  useEffect(() => {
+    if (savedQBitUsername !== undefined) setQBitUsername(savedQBitUsername);
+  }, [savedQBitUsername]);
 
   const savePower = async () => {
     const seedingPolicy: SeedingPolicy = { mode: seedingMode };
@@ -209,10 +256,11 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
 
   return (
     <>
+      <fieldset disabled={saveState === 'saving'} className="contents">
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'network'}>
         <h4>Network</h4>
         <div className="power-grid">
-          <label>Global download limit (bytes/s)<input type="number" min="0" value={globalLimit} onChange={(e) => setGlobalLimit(Number(e.target.value))} disabled={settings?.overrides?.['network.globalDownloadLimitBytesPerSecond']} /></label>
+          <LimitField label="Global download limit" bytesPerSecond={globalLimit} onChange={setGlobalLimit} disabled={settings?.overrides?.['network.globalDownloadLimitBytesPerSecond']} />
           <label>Proxy mode<select value={proxyMode} onChange={(e) => setProxyMode(e.target.value as ProxyMode)} disabled={settings?.overrides?.['network.proxy']}><option value="disabled">Disabled</option><option value="system">System</option><option value="custom">Custom</option></select></label>
           {proxyMode === 'custom' && <>
             <label>Protocol<select value={proxyProtocol} onChange={(e) => setProxyProtocol(e.target.value as ProxyProtocol)}><option value="http">HTTP</option><option value="https">HTTPS</option><option value="socks5">SOCKS5</option></select></label>
@@ -253,8 +301,8 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'torrents'}>
         <h4>Torrents</h4>
         <div className="power-grid">
-          <label>Download limit (bytes/s)<input type="number" min="0" value={torrentDownload} onChange={(e) => setTorrentDownload(Number(e.target.value))} /></label>
-          <label>Upload limit (bytes/s)<input type="number" min="0" value={torrentUpload} onChange={(e) => setTorrentUpload(Number(e.target.value))} /></label>
+          <LimitField label="Download limit" bytesPerSecond={torrentDownload} onChange={setTorrentDownload} />
+          <LimitField label="Upload limit" bytesPerSecond={torrentUpload} onChange={setTorrentUpload} />
           <label>Default seeding policy<select value={seedingMode} onChange={(e) => setSeedingMode(e.target.value as SeedingMode)}><option value="none">None</option><option value="unlimited">Unlimited</option><option value="ratio">Ratio</option><option value="duration">Duration</option><option value="ratio_or_duration">Ratio or duration</option></select></label>
           {(seedingMode === 'ratio' || seedingMode === 'ratio_or_duration') && <label>Ratio target<input type="number" min="0.01" max="1000" value={seedRatio} onChange={(e) => setSeedRatio(Number(e.target.value))} /></label>}
           {(seedingMode === 'duration' || seedingMode === 'ratio_or_duration') && <label>Active hours<input type="number" min="0.01" value={seedHours} onChange={(e) => setSeedHours(Number(e.target.value))} /></label>}
@@ -274,7 +322,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
         <div className="power-grid">
           <label>
             Web API endpoint URL
-            {qbit?.urlEnvironmentOverride && <span className="setting-hint" style={{ marginLeft: '8px', color: '#888' }}>(Overridden by QBIT_URL)</span>}
+            {qbit?.urlEnvironmentOverride && <span className="setting-hint" style={{ marginLeft: '8px' }}>(Overridden by QBIT_URL)</span>}
             <input
               type="text"
               aria-label="qBittorrent Web API endpoint URL"
@@ -286,7 +334,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
           </label>
           <label>
             Username
-            {qbit?.usernameEnvironmentOverride && <span className="setting-hint" style={{ marginLeft: '8px', color: '#888' }}>(Overridden by QBIT_USERNAME)</span>}
+            {qbit?.usernameEnvironmentOverride && <span className="setting-hint" style={{ marginLeft: '8px' }}>(Overridden by QBIT_USERNAME)</span>}
             <input
               type="text"
               aria-label="qBittorrent username"
@@ -298,7 +346,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
           </label>
           <label>
             Password <span className="secret-state">{qbit?.hasPassword ? 'Configured' : 'Not configured'}</span>
-            {qbit?.passwordEnvironmentOverride && <span className="setting-hint" style={{ marginLeft: '8px', color: '#888' }}>(Overridden by QBIT_PASSWORD)</span>}
+            {qbit?.passwordEnvironmentOverride && <span className="setting-hint" style={{ marginLeft: '8px' }}>(Overridden by QBIT_PASSWORD)</span>}
             <input
               type="password"
               aria-label="qBittorrent password"
@@ -324,6 +372,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
           )}
         </div>
       </section>
+      </fieldset>
       {/* One save bar for the Network, Direct Downloads and Torrents tabs: all three are persisted by one request. */}
       <div className="setting-section" hidden={!(SAVED_TOGETHER as readonly string[]).includes(activeSection)}>
         <span className="setting-hint" style={{ display: 'block' }}>Saves the Network, Direct Downloads and Torrents settings together.</span>
@@ -339,6 +388,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
           onChanged={(updated) => setSources((all) => all.map((item) => item.id === updated.id ? updated : item))}
           onDeleted={(id) => setSources((all) => all.filter((item) => item.id !== id))}
           onError={setTrackerStatus}
+          onDirtyChange={markRow}
         />)}
         <div className="power-grid">
           <label>Name<input aria-label="New tracker source name" value={sourceName} onChange={(e) => setSourceName(e.target.value)} /></label>

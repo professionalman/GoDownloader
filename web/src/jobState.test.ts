@@ -89,4 +89,13 @@ describe('Job state reconciliation', () => {
     // fresh-job from snapshot is included
     expect(result[1].id).toBe('fresh-job');
   });
+
+  it('keeps the newest download on top and never moves one because it changed', () => {
+    const at = (id: string, createdAt: string, status: Job['status'] = 'queued') => ({ ...makeJob(id, createdAt, status), createdAt });
+    const list = [at('b', '2026-08-02T00:00:00Z'), at('a', '2026-08-01T00:00:00Z')];
+    const added = upsertJobs(list, [at('c', '2026-08-03T00:00:00Z'), at('between', '2026-08-01T12:00:00Z')]);
+    expect(added.map((job) => job.id)).toEqual(['c', 'b', 'between', 'a']);
+    const finished = upsertJobs(added, [{ ...added[2], status: 'completed', updatedAt: '2026-08-09T00:00:00Z' }]);
+    expect(finished.map((job) => job.id)).toEqual(['c', 'b', 'between', 'a']);
+  });
 });

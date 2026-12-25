@@ -4,6 +4,7 @@ import type {
   CreateJobRequest,
   CreateBatchRequest,
   CreateBatchResponse,
+  BulkAction,
   BulkActionRequest,
   BulkActionResponse,
   QueueSnapshot,
@@ -266,7 +267,7 @@ class HttpJobsOperations implements JobsOperations {
   }
 
   async bulkAction(
-    action: 'pause' | 'resume' | 'cancel' | 'retry',
+    action: BulkAction,
     jobIds: string[]
   ): Promise<BulkActionResponse> {
     const body: BulkActionRequest = { action, jobIds };
@@ -398,7 +399,8 @@ class HttpJobsOperations implements JobsOperations {
   }
 
   async openFolder(): Promise<void> {
-    await authFetch(`${API_BASE}/open-folder`, { method: 'POST' });
+    const res = await authFetch(`${API_BASE}/open-folder`, { method: 'POST' });
+    if (!res.ok) await handleResponse(res);
   }
 
   async getRecoverySummary(): Promise<RecoverySummary> {

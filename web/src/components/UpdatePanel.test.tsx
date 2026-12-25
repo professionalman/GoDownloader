@@ -36,7 +36,7 @@ describe('UpdatePanel', () => {
     expect(screen.getByText('Faster downloads')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Download update' }));
     await screen.findByRole('button', { name: 'Install and restart' });
-    expect(screen.getByText(/downloaded and verified/)).toBeInTheDocument();
+    expect(screen.getByText(/GoDownloader closes and starts again\. File downloads continue where they stopped; video downloads start again from the beginning\./)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Install and restart' }));
     await waitFor(() => expect(ops.install).toHaveBeenCalledTimes(1));
     expect(await screen.findByText(/restarts by itself/)).toBeInTheDocument();
@@ -88,11 +88,40 @@ describe('UpdatePanel', () => {
       install: vi.fn().mockRejectedValue(new Error('no verified update is ready')),
     }));
     render(<UpdatePanel />);
-    expect(await screen.findByRole('status', undefined, { timeout: 5000 })).toHaveTextContent('Downloading 1.0 MB of 4.0 MB');
+    expect(await screen.findByRole('status', undefined, { timeout: 5000 })).toHaveTextContent('Downloading…');
+    expect(screen.getByText('1.0 MB of 4.0 MB')).toBeInTheDocument();
     await act(async () => {
       vi.advanceTimersByTime(1100);
     });
     fireEvent.click(await screen.findByRole('button', { name: 'Install and restart' }, { timeout: 5000 }));
     expect(await screen.findByRole('alert', undefined, { timeout: 5000 })).toHaveTextContent('no verified update is ready');
+  });
+
+  it('says at once that the download started', async () => {
+    let finish!: (status: AppUpdateStatus) => void;
+    setBackendClient(client({
+      getStatus: vi.fn().mockResolvedValue({ ...base, state: 'available', availableVersion: '0.9.2' }),
+      download: vi.fn(() => new Promise<AppUpdateStatus>((resolve) => { finish = resolve; })),
+    }));
+    render(<UpdatePanel />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Download update' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Downloading…');
+    await act(async () => finish({ ...base, state: 'ready', availableVersion: '0.9.2' }));
+    expect(screen.getByRole('button', { name: 'Install and restart' })).toBeInTheDocument();
+  });
+
+  it.each([
+    ['available', 'Download update', 'The download was interrupted. Try again.'],
+    ['ready', 'Install and restart', 'The installer could not be started.'],
+  ] as const)('shows once why the last attempt failed and offers it again (%s)', async (state, button, problem) => {
+    const failed = { ...base, state, availableVersion: '0.9.2', error: problem };
+    const attempt = vi.fn().mockRejectedValue(new Error(problem));
+    setBackendClient(client({ getStatus: vi.fn().mockResolvedValue(failed), download: attempt, install: attempt }));
+    render(<UpdatePanel />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(problem);
+    fireEvent.click(screen.getByRole('button', { name: button }));
+    await waitFor(() => expect(attempt).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByRole('button', { name: button })).toBeEnabled());
+    expect(screen.getAllByText(problem)).toHaveLength(1);
   });
 });

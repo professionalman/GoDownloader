@@ -12,7 +12,7 @@ import App from './App';
 const props: Record<string, any> = {};
 
 vi.mock('./components/AppShell', () => ({
-  AppShell: (p: { children: ReactNode; connectionState: string; appVersion: string | null; downloadCount: number; queueCount: number }) => {
+  AppShell: (p: { children: ReactNode; connectionState: string; appVersion: string | null; downloadCount: number; queueCount: number; error?: string; onDismissError: () => void }) => {
     props.AppShell = p;
     return (
       <div>
@@ -20,6 +20,12 @@ vi.mock('./components/AppShell', () => ({
         <span data-testid="version">{p.appVersion ?? 'none'}</span>
         <span data-testid="count">{p.downloadCount}</span>
         <span data-testid="qcount">{p.queueCount}</span>
+        {p.error && (
+          <div role="alert">
+            <span>{p.error}</span>
+            <button aria-label="Dismiss error" onClick={p.onDismissError} />
+          </div>
+        )}
         {p.children}
       </div>
     );
@@ -95,7 +101,8 @@ vi.mock('./api', () => {
     'getJobs', 'getSyncSnapshot', 'getAppVersion', 'getRecoverySummary', 'createJob', 'createBatchJobs', 'bulkAction',
     'cancelJob', 'deleteJob', 'pauseJob', 'resumeJob', 'retryJob', 'getSettings', 'updateSettings', 'getQueueSnapshot',
     'reorderQueue', 'startTorrent', 'stopSeeding', 'openFolder', 'selectFormat', 'uploadTorrent', 'setJobPriority',
-    'subscribeEvents',
+    'subscribeEvents', 'getCategories', 'hasDesktopFiles', 'pickFolder', 'showJobFile', 'hasAppUpdates',
+    'getAppUpdateStatus',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -147,10 +154,15 @@ beforeEach(() => {
     issues: [],
   } as never);
   m.getQueueSnapshot.mockResolvedValue(queue(5));
+  m.getCategories.mockResolvedValue([]);
+  m.hasDesktopFiles.mockReturnValue(false);
+  m.hasAppUpdates.mockReturnValue(false);
+  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe('App initial load', () => {
@@ -175,23 +187,30 @@ describe('App initial load', () => {
     expect(subs.slice(0, -1).every((s) => s.close.mock.calls.length > 0)).toBe(true);
   });
 
-  it('falls back to getJobs and shows the snapshot error when the snapshot fails', async () => {
+  it('falls back to getJobs and says in plain words that the list could not be loaded', async () => {
     m.getSyncSnapshot.mockRejectedValue(new Error('snapshot unavailable'));
     m.getJobs.mockResolvedValue([job('z')]);
     await renderApp();
-    expect(screen.getByRole('alert')).toHaveTextContent('snapshot unavailable');
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Your downloads could not be loaded. GoDownloader tries again by itself.',
+    );
     await waitFor(() => expect(screen.getByTestId('job-z')).toBeInTheDocument());
 
     fireEvent.click(screen.getByLabelText('Dismiss error'));
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
-  it('tolerates both snapshot and job list failing', async () => {
+  it('never shows an empty list as long as the list could not be loaded', async () => {
     m.getSyncSnapshot.mockRejectedValue(new Error('down'));
     m.getJobs.mockRejectedValue(new Error('also down'));
-    await renderApp();
-    expect(screen.getByRole('alert')).toHaveTextContent('down');
-    expect(screen.getByTestId('count').textContent).toBe('0');
+    render(<App />);
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not be loaded');
+    expect(screen.getByTestId('loading').textContent).toBe('true');
+    fireEvent.click(screen.getByLabelText('Dismiss error'));
+    expect(screen.getByTestId('loading').textContent).toBe('true');
+
+    m.getSyncSnapshot.mockResolvedValue(snapshot([], 5));
+    await waitFor(() => expect(screen.getByTestId('loading').textContent).toBe('false'), { timeout: 5_000 });
   });
 
   it('shows the recovery banner when interventions exist and hides it on dismiss', async () => {
@@ -279,7 +298,6 @@ describe('App live events', () => {
   });
 
   it('ignores a superseded rehydration and logs a failed one', async () => {
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await renderApp();
     const { onSyncRequired } = latestSub().options;
 
@@ -300,11 +318,12 @@ describe('App live events', () => {
     expect(screen.queryByTestId('job-stale')).toBeNull();
 
     m.getSyncSnapshot.mockRejectedValueOnce(new Error('rehydrate failed'));
+    vi.useFakeTimers();
     await act(async () => {
       await latestSub().options.onSyncRequired!({ cursor: 0, reason: 'z' });
+      await vi.advanceTimersByTimeAsync(5_000);
     });
-    expect(error).toHaveBeenCalledWith('Failed to rehydrate state from sync snapshot:', expect.any(Error));
-    error.mockRestore();
+    expect(console.error).toHaveBeenCalledWith('Failed to rehydrate state from sync snapshot:', expect.any(Error));
   });
 });
 
@@ -325,15 +344,19 @@ describe('App download submission', () => {
     expect(m.createJob).toHaveBeenCalledWith('https://e/x', 'high', 'c', 'd', 'rename', undefined, undefined, ['t']);
     expect(screen.getByTestId('job-x')).toBeInTheDocument();
     expect(screen.getByTestId('form-disabled').textContent).toBe('false');
-    expect(m.getQueueSnapshot).toHaveBeenCalled();
+    await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalled());
   });
 
   it('creates a batch and keeps only items that produced a job', async () => {
-    m.createBatchJobs.mockResolvedValue({ items: [{ job: job('p') }, { error: { message: 'bad' } }, { job: job('q') }] } as never);
+    m.createBatchJobs.mockResolvedValue({
+      items: [{ index: 0, job: job('p') }, { index: 1, error: { message: 'bad' } }, { index: 2, job: job('q') }],
+    } as never);
     await renderApp();
+    let result: unknown;
     await act(async () => {
-      await props.DownloadForm.onSubmit(['s1', 's2', 's3'], 'normal');
+      result = await props.DownloadForm.onSubmit(['s1', 's2', 's3'], 'normal');
     });
+    expect(result).toEqual({ failures: [{ index: 1, source: 's2', message: 'bad' }] });
     expect(m.createBatchJobs).toHaveBeenCalledWith([
       expect.objectContaining({ source: 's1', priority: 'normal' }),
       expect.objectContaining({ source: 's2' }),
@@ -345,8 +368,8 @@ describe('App download submission', () => {
 
   it.each([
     { label: 'Error', thrown: new Error('quota exceeded'), message: 'quota exceeded' },
-    { label: 'non-Error', thrown: 'weird', message: 'Failed to start download' },
-  ])('surfaces and rethrows a $label from job creation', async ({ thrown, message }) => {
+    { label: 'non-Error', thrown: 'weird', message: 'The download could not be added. Try again.' },
+  ])('gives a $label from job creation back to the form and leaves the error bar empty', async ({ thrown, message }) => {
     m.createJob.mockRejectedValue(thrown);
     await renderApp();
     let caught: unknown;
@@ -354,11 +377,11 @@ describe('App download submission', () => {
       await props.DownloadForm.onSubmit(['s'], 'normal').catch((e: unknown) => { caught = e; });
     });
     expect((caught as Error).message).toBe(message);
-    expect(screen.getByRole('alert')).toHaveTextContent(message);
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByTestId('form-disabled').textContent).toBe('false');
   });
 
-  it('uploads a torrent and surfaces upload failures', async () => {
+  it('uploads a torrent and gives upload failures back to the form', async () => {
     const file = new File(['x'], 'a.torrent');
     m.uploadTorrent.mockResolvedValueOnce(job('t1'));
     await renderApp();
@@ -373,8 +396,8 @@ describe('App download submission', () => {
     await act(async () => {
       await props.DownloadForm.onUploadTorrent(file, 'low').catch((e: unknown) => { caught = e; });
     });
-    expect((caught as Error).message).toBe('Failed to upload torrent');
-    expect(screen.getByRole('alert')).toHaveTextContent('Failed to upload torrent');
+    expect((caught as Error).message).toBe('The torrent file could not be added. Try again.');
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });
 
@@ -387,11 +410,11 @@ describe('App job actions', () => {
     from?: 'DownloadsPanel' | 'QueueSection';
   };
   const actions: ActionCase[] = [
-    { name: 'cancel', prop: 'onCancel', api: 'cancelJob', fallback: 'Failed to cancel download' },
-    { name: 'pause', prop: 'onPause', api: 'pauseJob', fallback: 'Failed to pause download' },
-    { name: 'resume', prop: 'onResume', api: 'resumeJob', fallback: 'Failed to resume download' },
-    { name: 'retry', prop: 'onRetry', api: 'retryJob', fallback: 'Failed to retry download' },
-    { name: 'stop seeding', prop: 'onStopSeeding', api: 'stopSeeding', fallback: 'Failed to stop seeding' },
+    { name: 'cancel', prop: 'onCancel', api: 'cancelJob', fallback: 'The download could not be cancelled. Try again.' },
+    { name: 'pause', prop: 'onPause', api: 'pauseJob', fallback: 'The download could not be paused. Try again.' },
+    { name: 'resume', prop: 'onResume', api: 'resumeJob', fallback: 'The download could not be resumed. Try again.' },
+    { name: 'retry', prop: 'onRetry', api: 'retryJob', fallback: 'The download could not be started again. Try again.' },
+    { name: 'stop seeding', prop: 'onStopSeeding', api: 'stopSeeding', fallback: 'Seeding could not be stopped. Try again.' },
   ];
 
   it.each(actions)('$name applies the updated job', async ({ prop, api: fn }) => {
@@ -403,7 +426,7 @@ describe('App job actions', () => {
     });
     expect(m[fn]).toHaveBeenCalledWith('a');
     expect(screen.getByTestId('job-a').textContent).toBe('a:paused');
-    expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1));
   });
 
   it.each(actions)('$name surfaces Error messages and falls back for non-Errors', async ({ prop, api: fn, fallback }) => {
@@ -420,11 +443,15 @@ describe('App job actions', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(fallback);
   });
 
-  it('updates a job in place via onJobUpdated and passes openFolder through', async () => {
+  it('updates a job in place via onJobUpdated and says when the folder cannot be opened', async () => {
     await renderApp();
     act(() => props.DownloadsPanel.onJobUpdated(job('b', 'failed')));
     expect(screen.getByTestId('job-b').textContent).toBe('b:failed');
-    expect(props.DownloadsPanel.onOpenFolder).toBe(m.openFolder);
+    m.openFolder.mockRejectedValueOnce(new Error('The folder is gone.'));
+    await act(async () => {
+      await props.DownloadsPanel.onOpenFolder();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('The folder is gone.');
   });
 
   it('opens the delete dialog, deletes the job, and rethrows delete failures', async () => {
@@ -444,14 +471,15 @@ describe('App job actions', () => {
     expect(screen.queryByTestId('delete-dialog')).toBeNull();
 
     act(() => props.DownloadsPanel.onDelete('b'));
-    for (const [thrown, msg] of [[new Error('locked'), 'locked'], ['x', 'Failed to delete download']] as const) {
+    for (const thrown of [new Error('locked'), 'x']) {
       m.deleteJob.mockRejectedValueOnce(thrown);
       let caught: unknown;
       await act(async () => {
         await props.DeleteConfirmDialog.onConfirm('b', false).catch((e: unknown) => { caught = e; });
       });
       expect(caught).toBe(thrown);
-      expect(screen.getByRole('alert')).toHaveTextContent(msg);
+      // The dialog is still open and shows the problem itself.
+      expect(screen.queryByRole('alert')).toBeNull();
     }
     expect(screen.getByTestId('job-b')).toBeInTheDocument();
   });
@@ -472,14 +500,15 @@ describe('App job actions', () => {
     expect(screen.queryByTestId('format-selector')).toBeNull();
 
     act(() => props.DownloadsPanel.onSelectFormat('a'));
-    for (const [thrown, msg] of [[new Error('format gone'), 'format gone'], [null, 'Failed to select format']] as const) {
+    for (const thrown of [new Error('format gone'), null]) {
       m.selectFormat.mockRejectedValueOnce(thrown);
       let caught: unknown = 'unset';
       await act(async () => {
         await props.FormatSelector.onSelect('a', 'f1').catch((e: unknown) => { caught = e; });
       });
       expect(caught).toBe(thrown);
-      expect(screen.getByRole('alert')).toHaveTextContent(msg);
+      // The dialog is still open and shows the problem itself.
+      expect(screen.queryByRole('alert')).toBeNull();
     }
     expect(screen.getByTestId('format-selector')).toBeInTheDocument();
   });
@@ -561,15 +590,15 @@ describe('App bulk actions', () => {
     await act(async () => {
       await props.DownloadsPanel.onBulkAction('pause', ['a', 'b', 'ghost']);
     });
-    expect(screen.getByRole('alert').textContent).toContain(
-      '1 succeeded, 2 failed. name-a: not pausable | ghost: Action failed',
+    expect(screen.getByRole('alert').textContent).toBe(
+      '2 of 3 downloads could not be paused.\nname-a: not pausable\nA download that is no longer in the list: Try again.',
     );
     expect(screen.getByTestId('selected').textContent).toBe('a');
   });
 
   it.each([
-    { thrown: new Error('bulk broke'), msg: 'bulk broke' },
-    { thrown: 'nope', msg: 'Failed to retry selected jobs' },
+    { thrown: new Error('bulk broke'), msg: 'The download could not be started again. name-a: bulk broke' },
+    { thrown: 'nope', msg: 'name-a: GoDownloader did not answer. Try again.' },
   ])('surfaces a thrown bulk error ($msg)', async ({ thrown, msg }) => {
     m.bulkAction.mockRejectedValue(thrown);
     await renderApp();
@@ -610,28 +639,25 @@ describe('App queue view and settings', () => {
       await props.QueueSection.onReorder('high', ['b', 'a']);
     });
     expect(m.reorderQueue).toHaveBeenCalledWith('high', ['b', 'a']);
+    // At once, without the pause that merges events: the next click on an arrow starts from the new order.
     expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
 
-    // Errors are stored and become visible once back in the downloads view.
     m.setJobPriority.mockRejectedValueOnce(new Error('priority locked'));
     await act(async () => {
       await props.QueueSection.onSetPriority('a', 'low');
     });
-    act(() => props.AppShell.onViewModeChange('downloads'));
+    expect(screen.getByTestId('queue-section')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('priority locked');
 
-    act(() => props.AppShell.onViewModeChange('queue'));
     for (const [call, msg] of [
-      [() => { m.setJobPriority.mockRejectedValueOnce(1); return props.QueueSection.onSetPriority('a', 'low'); }, 'Failed to change priority'],
+      [() => { m.setJobPriority.mockRejectedValueOnce(1); return props.QueueSection.onSetPriority('a', 'low'); }, 'The priority could not be changed. Try again.'],
       [() => { m.reorderQueue.mockRejectedValueOnce(new Error('reorder broke')); return props.QueueSection.onReorder('low', []); }, 'reorder broke'],
-      [() => { m.reorderQueue.mockRejectedValueOnce(1); return props.QueueSection.onReorder('low', []); }, 'Failed to reorder queue'],
+      [() => { m.reorderQueue.mockRejectedValueOnce(1); return props.QueueSection.onReorder('low', []); }, 'The order could not be changed. Try again.'],
     ] as const) {
       await act(async () => {
         await call();
       });
-      act(() => props.AppShell.onViewModeChange('downloads'));
       expect(screen.getByRole('alert')).toHaveTextContent(msg);
-      act(() => props.AppShell.onViewModeChange('queue'));
     }
   });
 
@@ -667,5 +693,255 @@ describe('App queue view and settings', () => {
     const sub = latestSub();
     unmount();
     expect(sub.close).toHaveBeenCalled();
+  });
+});
+
+function withData(id: string, status: string, completedBytes: number, type = 'direct'): Job {
+  return { ...job(id, status), type, completedBytes } as Job;
+}
+
+function results(ids: string[], failing: string[] = []) {
+  return {
+    results: ids.map((id) =>
+      failing.includes(id)
+        ? { jobId: id, success: false, error: { code: 'BUSY', message: 'The file is in use.' } }
+        : { jobId: id, success: true },
+    ),
+  } as never;
+}
+
+describe('App: many links at once', () => {
+  const links = Array.from({ length: 250 }, (_, i) => `https://e/${i}`);
+
+  it('sends groups of 100, goes on after a failed group and returns the place of every failed link', async () => {
+    m.createBatchJobs
+      .mockResolvedValueOnce({ items: [{ index: 3, error: { code: 'X', message: 'Not a link.' } }, { index: 4, job: job('n4') }] } as never)
+      .mockRejectedValueOnce(new Error('No answer.'))
+      .mockResolvedValueOnce({ items: [{ index: 49, error: { code: 'X', message: 'Not a link.' } }] } as never);
+    await renderApp();
+    let result!: { failures: { index: number; source: string; message: string }[] };
+    await act(async () => {
+      result = await props.DownloadForm.onSubmit(links, 'normal');
+    });
+    expect(m.createBatchJobs.mock.calls.map(([inputs]) => inputs.length)).toEqual([100, 100, 50]);
+    expect(result.failures).toHaveLength(102);
+    expect(result.failures[0]).toEqual({ index: 3, source: links[3], message: 'Not a link.' });
+    expect(result.failures[1]).toEqual({ index: 100, source: links[100], message: 'No answer.' });
+    expect(result.failures[101]).toEqual({ index: 249, source: links[249], message: 'Not a link.' });
+    expect(result.failures.every((failure) => failure.source === links[failure.index])).toBe(true);
+    expect(screen.getByTestId('job-n4')).toBeInTheDocument();
+  });
+
+  it('fails as a whole only when nothing could be sent', async () => {
+    m.createBatchJobs.mockRejectedValue(new Error('No answer.'));
+    await renderApp();
+    let caught: unknown;
+    await act(async () => {
+      await props.DownloadForm.onSubmit(links, 'normal').catch((err: unknown) => { caught = err; });
+    });
+    expect(m.createBatchJobs).toHaveBeenCalledTimes(3);
+    expect((caught as Error).message).toBe('No answer.');
+  });
+});
+
+describe('App: clearing finished downloads', () => {
+  const finished = Array.from({ length: 250 }, (_, i) => job(`f${i}`, i % 5 === 0 ? 'cancelled' : 'completed'));
+
+  beforeEach(() => {
+    m.getSyncSnapshot.mockResolvedValue(snapshot([job('run', 'downloading'), job('bad', 'failed'), ...finished], 5));
+  });
+
+  it('asks first, removes in groups of 100 and lists what could not be removed', async () => {
+    const stuck = ['f7', ...finished.slice(200, 211).map((entry) => entry.id)];
+    m.bulkAction.mockImplementation(async (_action, ids) => results(ids, stuck));
+    await renderApp();
+    act(() => props.DownloadsPanel.onClearFinished());
+    const dialog = screen.getByRole('alertdialog', { name: 'Remove 250 finished and cancelled downloads from the list?' });
+    expect(dialog).toHaveTextContent('The downloaded files stay on your disk.');
+    expect(m.bulkAction).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove from list' }));
+    });
+    expect(m.bulkAction.mock.calls.map(([action, ids]) => [action, ids.length])).toEqual([['delete', 100], ['delete', 100], ['delete', 50]]);
+    expect(m.bulkAction.mock.calls.flatMap(([, ids]) => ids)).toEqual(finished.map((entry) => entry.id));
+    // The running and the failed download stay, and so do those that could not be removed.
+    expect(screen.getByTestId('count').textContent).toBe('14');
+    expect(screen.getByTestId('job-run')).toBeInTheDocument();
+    expect(screen.getByTestId('job-bad')).toBeInTheDocument();
+
+    const lines = screen.getByRole('alert').textContent!.split('\n');
+    expect(lines[0]).toBe('12 of 250 downloads could not be removed from the list.');
+    expect(lines[1]).toBe('name-f7: The file is in use.');
+    expect(lines).toHaveLength(12);
+    expect(lines[11]).toBe('and 2 more');
+  });
+
+  it('goes on with the next group when one is not answered, and events for removed downloads change nothing', async () => {
+    m.bulkAction
+      .mockRejectedValueOnce(new Error('No answer.'))
+      .mockImplementation(async (_action, ids) => results(ids));
+    await renderApp();
+    await waitFor(() => expect(latestSub().options.getCursor!()).toBe(5));
+    act(() => props.DownloadsPanel.onClearFinished());
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Remove from list' }));
+    });
+    expect(m.bulkAction).toHaveBeenCalledTimes(3);
+    expect(screen.getByTestId('count').textContent).toBe('102');
+    expect(screen.getByRole('alert')).toHaveTextContent('100 of 250 downloads could not be removed from the list.');
+    act(() => latestSub().options.onEvent('job.deleted', job('f249'), 6));
+    expect(screen.getByTestId('count').textContent).toBe('102');
+  });
+
+  it('asks before selected downloads leave the list, and does nothing when the user keeps them', async () => {
+    await renderApp();
+    await act(async () => {
+      await props.DownloadsPanel.onBulkAction('delete', ['bad']);
+    });
+    expect(screen.getByRole('alertdialog', { name: 'Remove 1 download from the list?' })).toHaveTextContent(
+      'What this download has already loaded will be deleted.',
+    );
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(m.bulkAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('App: what a removal says about the files', () => {
+  it.each([
+    [['done', 'stopped', 'badTorrent'], 'The downloaded files stay on your disk.'],
+    [['done', 'bad'], 'Finished files stay on your disk. What failed downloads have already loaded will be deleted.'],
+    [['badTorrent', 'bad'], 'Finished files and files of torrents stay on your disk. What failed downloads have already loaded will be deleted.'],
+  ])('for %s', async (ids, text) => {
+    m.getSyncSnapshot.mockResolvedValue(
+      snapshot([job('done', 'completed'), job('stopped', 'cancelled'), job('bad', 'failed'), withData('badTorrent', 'failed', 1024, 'torrent')], 5),
+    );
+    await renderApp();
+    await act(async () => { await props.DownloadsPanel.onBulkAction('delete', ids); });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(text);
+  });
+});
+
+describe('App: cancelling', () => {
+  const open = async (jobs: Job[]) => {
+    m.getSyncSnapshot.mockResolvedValue(snapshot(jobs, 5));
+    await renderApp();
+    await waitFor(() => expect(latestSub().options.getCursor!()).toBe(5));
+  };
+  const cancel = (id: string) => act(async () => { await props.DownloadsPanel.onCancel(id); });
+  const press = (name: string) => act(async () => { fireEvent.click(screen.getByRole('button', { name })); });
+
+  it('does not ask when nothing was downloaded yet', async () => {
+    m.cancelJob.mockResolvedValue(job('a', 'cancelled'));
+    await open([withData('a', 'queued', 0)]);
+    await cancel('a');
+    expect(m.cancelJob).toHaveBeenCalledWith('a');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('says how much is lost and offers to pause instead', async () => {
+    m.pauseJob.mockResolvedValue(job('a', 'paused'));
+    await open([withData('a', 'downloading', 3 * 1024 ** 2)]);
+    await cancel('a');
+    expect(screen.getByRole('alertdialog', { name: 'Cancel this download?' })).toHaveTextContent(
+      '3.0 MiB already downloaded will be deleted. To keep it, choose Pause instead.',
+    );
+    expect(screen.getByRole('button', { name: 'Keep downloading' })).toHaveFocus();
+    await press('Pause');
+    expect(m.pauseJob).toHaveBeenCalledWith('a');
+    expect(m.cancelJob).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('offers no pause for a video that is being downloaded', async () => {
+    m.cancelJob.mockResolvedValue(job('v', 'cancelled'));
+    await open([withData('v', 'downloading', 1024, 'media')]);
+    await cancel('v');
+    expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent('Pause');
+    await press('Cancel download');
+    expect(m.cancelJob).toHaveBeenCalledWith('v');
+  });
+
+  it('says that the files of a torrent stay', async () => {
+    await open([withData('t', 'downloading', 3 * 1024 ** 3, 'torrent')]);
+    await cancel('t');
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(
+      'The torrent is removed from qBittorrent. The 3.0 GiB already downloaded stay on your disk. To continue later, choose Pause instead.',
+    );
+    expect(screen.getByRole('alertdialog')).not.toHaveTextContent('deleted');
+  });
+
+  it.each([
+    [['t', 'u'], 'The torrents are removed from qBittorrent. What they have already downloaded stays on your disk.'],
+    [['t', 'a'], 'What they have already downloaded will be deleted. Files of torrents stay on your disk.'],
+  ])('says for several downloads which files stay (%s)', async (ids, text) => {
+    await open([withData('t', 'downloading', 1024, 'torrent'), withData('u', 'paused', 1024, 'torrent'), withData('a', 'downloading', 1024)]);
+    await act(async () => { await props.DownloadsPanel.onBulkAction('cancel', ids); });
+    expect(screen.getByRole('alertdialog')).toHaveTextContent(text);
+  });
+
+  it('asks in the queue view too', async () => {
+    await open([withData('a', 'queued', 1024)]);
+    act(() => props.AppShell.onViewModeChange('queue'));
+    await act(async () => { await props.QueueSection.onCancel('a'); });
+    await press('Keep downloading');
+    expect(m.cancelJob).not.toHaveBeenCalled();
+  });
+
+  it('closes the question when the download finishes meanwhile', async () => {
+    await open([withData('a', 'downloading', 1024)]);
+    await cancel('a');
+    act(() => latestSub().options.onEvent('job.completed', job('a', 'completed'), 6));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    act(() => latestSub().options.onEvent('job.updated', withData('a', 'downloading', 1024), 7));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('asks once for several downloads', async () => {
+    m.bulkAction.mockImplementation(async (_action, ids) => results(ids));
+    await open([withData('a', 'downloading', 1024), withData('b', 'queued', 0)]);
+    await act(async () => { await props.DownloadsPanel.onBulkAction('cancel', ['a', 'b']); });
+    expect(screen.getByRole('alertdialog', { name: 'Cancel 2 downloads?' })).toHaveTextContent(
+      'What they have already downloaded will be deleted.',
+    );
+    await press('Cancel 2 downloads');
+    expect(m.bulkAction).toHaveBeenCalledWith('cancel', ['a', 'b']);
+  });
+});
+
+describe('App: browser and desktop', () => {
+  it('offers folder and file buttons only where they work', async () => {
+    await renderApp();
+    expect(props.DownloadsPanel.onShowFile).toBeUndefined();
+    expect(props.DownloadForm.onPickFolder).toBeUndefined();
+    cleanup();
+
+    m.hasDesktopFiles.mockReturnValue(true);
+    m.showJobFile.mockRejectedValue(new Error('The file was moved.'));
+    await renderApp();
+    expect(props.DownloadForm.onPickFolder).toBe(m.pickFolder);
+    await act(async () => { await props.DownloadsPanel.onShowFile('a'); });
+    expect(m.showJobFile).toHaveBeenCalledWith('a');
+    expect(screen.getByRole('alert')).toHaveTextContent('The file was moved.');
+  });
+
+  it('opens the settings where another part of the page needs them, and passes on changed categories', async () => {
+    m.getCategories.mockResolvedValueOnce([{ id: 'c1', name: 'Films' }] as never);
+    m.getSettings.mockRejectedValueOnce(new Error('busy'));
+    await renderApp();
+    expect(props.DownloadsPanel.categoryNames.get('c1')).toBe('Films');
+    const loads = m.getSettings.mock.calls.length;
+    act(() => props.DownloadsPanel.onOpenSettings('media-auth'));
+    expect(props.SettingsPanel.initialSection).toBe('media-auth');
+    // The first attempt to load the settings failed, so opening them tries again.
+    await waitFor(() => expect(m.getSettings).toHaveBeenCalledTimes(loads + 1));
+
+    const version = props.DownloadForm.categoriesVersion;
+    m.getCategories.mockResolvedValueOnce([{ id: 'c1', name: 'Movies' }] as never);
+    act(() => props.SettingsPanel.onCategoriesChanged());
+    expect(props.DownloadForm.categoriesVersion).toBe(version + 1);
+    await waitFor(() => expect(props.DownloadsPanel.categoryNames.get('c1')).toBe('Movies'));
   });
 });

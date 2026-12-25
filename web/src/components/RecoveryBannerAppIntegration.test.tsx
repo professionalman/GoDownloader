@@ -89,7 +89,7 @@ describe('RecoveryBanner App Integration', () => {
 
     await waitFor(() => {
       expect(
-        screen.getByText('Completed remaining finalization work for 1 download after restart.')
+        screen.getByText('1 download was finished after the restart.')
       ).toBeInTheDocument();
     });
 
@@ -99,7 +99,7 @@ describe('RecoveryBanner App Integration', () => {
 
     await waitFor(() => {
       expect(
-        screen.queryByText('Completed remaining finalization work for 1 download after restart.')
+        screen.queryByText('1 download was finished after the restart.')
       ).not.toBeInTheDocument();
     });
   });

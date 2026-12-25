@@ -11,7 +11,7 @@ export function AboutPanel() {
       </p>
       <p className="text-sm text-muted-foreground">
         GoDownloader includes open-source software from other projects. Their licences and notices are listed below.
-        yt-dlp, aria2, qBittorrent and FFmpeg are separate programs that GoDownloader does not ship; the notices
+        yt-dlp, Deno, aria2, qBittorrent and FFmpeg are separate programs that GoDownloader does not ship; the notices
         explain how they are used and where their source code is available.
       </p>
       <pre

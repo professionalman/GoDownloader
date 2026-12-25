@@ -2,6 +2,7 @@ import type {
   Job,
   JobPriority,
   CreateBatchResponse,
+  BulkAction,
   BulkActionResponse,
   QueueSnapshot,
   AppSettings,
@@ -85,7 +86,7 @@ export interface JobsOperations {
   cancelJob(id: string): Promise<Job>;
   deleteJob(id: string, deleteFiles: boolean): Promise<void>;
   bulkAction(
-    action: 'pause' | 'resume' | 'cancel' | 'retry',
+    action: BulkAction,
     jobIds: string[]
   ): Promise<BulkActionResponse>;
   setJobPriority(jobId: string, priority: JobPriority): Promise<Job>;
@@ -186,6 +187,14 @@ export interface SyncOperations {
   subscribeEvents(options: EventSubscribeOptions): EventSubscription;
 }
 
+/** Domain: folders and files on this PC (desktop only) */
+export interface DesktopFileOperations {
+  /** Shows the Windows folder dialog. Resolves to null when the user cancels. */
+  pickFolder(current: string): Promise<string | null>;
+  /** Opens the folder of a download with the finished file selected. */
+  showJobFile(jobId: string): Promise<void>;
+}
+
 /** User-configurable desktop lifecycle preferences */
 export interface DesktopPreferences {
   closeToTray: boolean;
@@ -226,6 +235,7 @@ export interface BackendClient {
   readonly mediaAuth: MediaAuthOperations;
   readonly sync: SyncOperations;
   readonly tools?: ToolsOperations;
+  readonly desktopFiles?: DesktopFileOperations;
   readonly desktopPreferences?: DesktopPreferencesOperations;
   readonly supportBundle?: SupportBundleOperations;
   readonly appInfo?: AppInfoOperations;
@@ -247,6 +257,7 @@ export interface AppUpdateStatus {
   currentVersion: string;
   availableVersion?: string;
   notes?: string;
+  /** In the states available and ready: the last attempt to download or install failed. */
   error?: string;
   downloaded?: number;
   total?: number;

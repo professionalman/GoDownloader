@@ -34,7 +34,7 @@ describe('RecoveryBanner', () => {
       <RecoveryBanner summary={singleSummary} onDismiss={onDismiss} />
     );
     expect(
-      screen.getByText('Completed remaining finalization work for 1 download after restart.')
+      screen.getByText('1 download was finished after the restart.')
     ).toBeInTheDocument();
     unmount();
 
@@ -46,7 +46,7 @@ describe('RecoveryBanner', () => {
     };
     render(<RecoveryBanner summary={pluralSummary} onDismiss={onDismiss} />);
     expect(
-      screen.getByText('Completed remaining finalization work for 3 downloads after restart.')
+      screen.getByText('3 downloads were finished after the restart.')
     ).toBeInTheDocument();
   });
 
@@ -59,7 +59,7 @@ describe('RecoveryBanner', () => {
     };
     render(<RecoveryBanner summary={summary} onDismiss={vi.fn()} />);
     expect(
-      screen.getByText('Reattached to 2 active background transfers.')
+      screen.getByText('2 downloads continued in the background.')
     ).toBeInTheDocument();
   });
 
@@ -72,8 +72,28 @@ describe('RecoveryBanner', () => {
     };
     render(<RecoveryBanner summary={summary} onDismiss={vi.fn()} />);
     expect(
-      screen.getByText('Restarted metadata acquisition for 1 torrent.')
+      screen.getByText('Loading the file list again for 1 torrent.')
     ).toBeInTheDocument();
+  });
+
+  it.each([
+    [1, 1, '1 video download was interrupted and starts again by itself.', 'Loading the details again for 1 video.'],
+    [2, 3, '2 video downloads were interrupted and start again by themselves.', 'Loading the details again for 3 videos.'],
+  ])('says that %i interrupted videos start again, without asking the user to do anything', (requeued, analyses, first, second) => {
+    const summary: RecoverySummary = {
+      reconciledFinalizations: 0,
+      reattachedTransfers: 0,
+      restartedMetadataAcquisitions: 0,
+      restartedMediaAnalyses: analyses,
+      requeuedMediaJobs: requeued,
+      interruptedMediaJobs: 0,
+    };
+    render(<RecoveryBanner summary={summary} onDismiss={vi.fn()} />);
+    expect(screen.getByText(first)).toBeInTheDocument();
+    expect(screen.getByText(second)).toBeInTheDocument();
+    expect(screen.queryByText(/torrent/)).toBeNull();
+    expect(screen.queryByText(/Retry/)).toBeNull();
+    expect(screen.getByText('Your downloads after the restart')).toBeInTheDocument();
   });
 
   it('renders truthful copy for interrupted media jobs', () => {
@@ -85,7 +105,7 @@ describe('RecoveryBanner', () => {
     };
     render(<RecoveryBanner summary={summary} onDismiss={vi.fn()} />);
     expect(
-      screen.getByText('1 media download was interrupted by application shutdown and needs retry.')
+      screen.getByText('1 video download was interrupted. Choose Retry on it.')
     ).toBeInTheDocument();
   });
 
@@ -104,10 +124,10 @@ describe('RecoveryBanner', () => {
     };
     render(<RecoveryBanner summary={summary} onDismiss={vi.fn()} />);
 
-    expect(screen.getByText('Download finalization could not be completed after restart.')).toBeInTheDocument();
-    expect(screen.getByText('Download engine was not registered or available during startup recovery.')).toBeInTheDocument();
-    expect(screen.getByText('Download engine state could not be recovered after restart.')).toBeInTheDocument();
-    expect(screen.getByText('Torrent metadata state could not be recovered after restart.')).toBeInTheDocument();
+    expect(screen.getByText('A finished download could not be saved in its folder. Choose Retry on it.')).toBeInTheDocument();
+    expect(screen.getByText('A download could not continue because the program that loads it is not available.')).toBeInTheDocument();
+    expect(screen.getByText('A download could not continue where it stopped. Choose Retry on it.')).toBeInTheDocument();
+    expect(screen.getByText('The file list of a torrent could not be loaded again. Choose Retry on it.')).toBeInTheDocument();
   });
 
   it('deduplicates issue display when aggregate counter already describes the intervention', () => {
@@ -124,7 +144,7 @@ describe('RecoveryBanner', () => {
 
     // Aggregate text is present
     expect(
-      screen.getByText('1 media download was interrupted by application shutdown and needs retry.')
+      screen.getByText('1 video download was interrupted. Choose Retry on it.')
     ).toBeInTheDocument();
 
     // No redundant bullet point for interrupted_media is rendered
@@ -140,8 +160,8 @@ describe('RecoveryBanner', () => {
     };
     const { unmount } = render(<RecoveryBanner summary={successOnlySummary} onDismiss={vi.fn()} />);
     const infoBanner = screen.getByRole('status');
-    expect(infoBanner).toHaveClass('border-blue-500/40');
-    expect(screen.getByText('Startup Recovery Notice')).toBeInTheDocument();
+    expect(infoBanner).toHaveClass('border-info/40');
+    expect(screen.getByText('Your downloads after the restart')).toBeInTheDocument();
     unmount();
 
     const warningSummary: RecoverySummary = {
@@ -153,8 +173,8 @@ describe('RecoveryBanner', () => {
     };
     render(<RecoveryBanner summary={warningSummary} onDismiss={vi.fn()} />);
     const warnBanner = screen.getByRole('status');
-    expect(warnBanner).toHaveClass('border-amber-500/40');
-    expect(screen.getByText('Startup Recovery Attention Needed')).toBeInTheDocument();
+    expect(warnBanner).toHaveClass('border-warning/40');
+    expect(screen.getByText('Some downloads need your attention')).toBeInTheDocument();
   });
 
   it('provides accessibility semantics role=status and aria-live=polite', () => {

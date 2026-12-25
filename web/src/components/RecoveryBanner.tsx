@@ -7,62 +7,54 @@ export interface RecoveryBannerProps {
 }
 
 const ISSUE_MESSAGES: Record<RecoveryIssueKind, string> = {
-  interrupted_media: 'Media download was interrupted by application shutdown and needs retry.',
-  finalization_failed: 'Download finalization could not be completed after restart.',
-  engine_unavailable: 'Download engine was not registered or available during startup recovery.',
-  external_state_unrecoverable: 'Download engine state could not be recovered after restart.',
-  torrent_metadata_unrecoverable: 'Torrent metadata state could not be recovered after restart.',
+  interrupted_media: 'A video download was interrupted. Choose Retry on it.',
+  finalization_failed: 'A finished download could not be saved in its folder. Choose Retry on it.',
+  engine_unavailable: 'A download could not continue because the program that loads it is not available.',
+  external_state_unrecoverable: 'A download could not continue where it stopped. Choose Retry on it.',
+  torrent_metadata_unrecoverable: 'The file list of a torrent could not be loaded again. Choose Retry on it.',
 };
 
 export function hasRecoveryInterventions(summary?: RecoverySummary | null): boolean {
   if (!summary) return false;
-  return (
-    summary.reconciledFinalizations > 0 ||
-    summary.reattachedTransfers > 0 ||
-    summary.restartedMetadataAcquisitions > 0 ||
-    summary.interruptedMediaJobs > 0 ||
-    (Array.isArray(summary.issues) && summary.issues.length > 0)
-  );
+  return formatInterventionMessages(summary).length > 0 || (summary.issues?.length ?? 0) > 0;
 }
 
 export function formatInterventionMessages(summary: RecoverySummary): string[] {
   const messages: string[] = [];
+  const add = (count: number | undefined, one: string, many: (n: number) => string) => {
+    if (count && count > 0) messages.push(count === 1 ? one : many(count));
+  };
 
-  if (summary.reconciledFinalizations > 0) {
-    const n = summary.reconciledFinalizations;
-    messages.push(
-      n === 1
-        ? 'Completed remaining finalization work for 1 download after restart.'
-        : `Completed remaining finalization work for ${n} downloads after restart.`
-    );
-  }
-
-  if (summary.reattachedTransfers > 0) {
-    const n = summary.reattachedTransfers;
-    messages.push(
-      n === 1
-        ? 'Reattached to 1 active background transfer.'
-        : `Reattached to ${n} active background transfers.`
-    );
-  }
-
-  if (summary.restartedMetadataAcquisitions > 0) {
-    const n = summary.restartedMetadataAcquisitions;
-    messages.push(
-      n === 1
-        ? 'Restarted metadata acquisition for 1 torrent.'
-        : `Restarted metadata acquisition for ${n} torrents.`
-    );
-  }
-
-  if (summary.interruptedMediaJobs > 0) {
-    const n = summary.interruptedMediaJobs;
-    messages.push(
-      n === 1
-        ? '1 media download was interrupted by application shutdown and needs retry.'
-        : `${n} media downloads were interrupted by application shutdown and need retry.`
-    );
-  }
+  add(
+    summary.requeuedMediaJobs,
+    '1 video download was interrupted and starts again by itself.',
+    (n) => `${n} video downloads were interrupted and start again by themselves.`,
+  );
+  add(
+    summary.restartedMediaAnalyses,
+    'Loading the details again for 1 video.',
+    (n) => `Loading the details again for ${n} videos.`,
+  );
+  add(
+    summary.restartedMetadataAcquisitions,
+    'Loading the file list again for 1 torrent.',
+    (n) => `Loading the file lists again for ${n} torrents.`,
+  );
+  add(
+    summary.reattachedTransfers,
+    '1 download continued in the background.',
+    (n) => `${n} downloads continued in the background.`,
+  );
+  add(
+    summary.reconciledFinalizations,
+    '1 download was finished after the restart.',
+    (n) => `${n} downloads were finished after the restart.`,
+  );
+  add(
+    summary.interruptedMediaJobs,
+    '1 video download was interrupted. Choose Retry on it.',
+    (n) => `${n} video downloads were interrupted. Choose Retry on them.`,
+  );
 
   return messages;
 }
@@ -96,13 +88,13 @@ export const RecoveryBanner: React.FC<RecoveryBannerProps> = ({ summary, onDismi
       aria-live="polite"
       className={`my-2 flex items-start justify-between gap-3 rounded-md border p-3 text-xs ${
         hasWarning
-          ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200'
-          : 'border-blue-500/40 bg-blue-500/10 text-blue-900 dark:text-blue-200'
+          ? 'border-warning/40 bg-warning/10 text-warning'
+          : 'border-info/40 bg-info/10 text-info'
       }`}
     >
       <div className="flex-1 space-y-1">
         <div className="font-semibold">
-          {hasWarning ? 'Startup Recovery Attention Needed' : 'Startup Recovery Notice'}
+          {hasWarning ? 'Some downloads need your attention' : 'Your downloads after the restart'}
         </div>
         {messages.map((msg, idx) => (
           <div key={idx}>{msg}</div>
@@ -110,7 +102,7 @@ export const RecoveryBanner: React.FC<RecoveryBannerProps> = ({ summary, onDismi
         {displayedIssueKinds.length > 0 && (
           <ul className="list-disc pl-4 space-y-0.5 mt-1">
             {displayedIssueKinds.map((kind) => {
-              const text = ISSUE_MESSAGES[kind] || 'Recovery issue encountered.';
+              const text = ISSUE_MESSAGES[kind] || 'A download could not continue after the restart.';
               return <li key={kind}>{text}</li>;
             })}
           </ul>

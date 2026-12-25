@@ -26,6 +26,8 @@ export function UpdatePanel() {
       setStatus(await op());
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
+      // The buttons must fit what is possible now, not what was tried.
+      await getAppUpdateStatus().then(setStatus).catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -46,17 +48,16 @@ export function UpdatePanel() {
 
   if (!supported) return null;
 
-  const install = async () => {
-    setBusy(true);
-    setError('');
-    try {
-      await installAppUpdate();
-      setStatus((s) => (s ? { ...s, state: 'installing' } : s));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
-    }
+  const download = () => {
+    setStatus((s) => (s ? { ...s, state: 'downloading', downloaded: 0, total: 0, error: undefined } : s));
+    void run(downloadAppUpdate);
   };
+
+  const install = () =>
+    run(async () => {
+      await installAppUpdate();
+      return { ...status!, state: 'installing', error: undefined };
+    });
 
   const s = status;
   const last = s?.lastResult;
@@ -78,7 +79,7 @@ export function UpdatePanel() {
             <button type="button" className="btn btn-secondary" disabled={busy} onClick={() => void run(checkAppUpdate)}>Check for updates</button>
           )}
           {s?.state === 'available' && (
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(downloadAppUpdate)}>Download update</button>
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={download}>Download update</button>
           )}
           {s?.state === 'ready' && (
             <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void install()}>Install and restart</button>
@@ -87,16 +88,19 @@ export function UpdatePanel() {
       </div>
       {s?.state === 'unsupported' && <p className="text-xs text-muted-foreground">{s.reason}</p>}
       {s?.state === 'downloading' && (
-        <p className="text-xs text-muted-foreground" role="status">Downloading {mib(s.downloaded)} of {mib(s.total)}…</p>
+        <p className="text-xs text-muted-foreground">
+          <span role="status">Downloading…</span>
+          {(s.total ?? 0) > 0 && <span className="num"> {mib(s.downloaded)} of {mib(s.total)}</span>}
+        </p>
       )}
       {s?.state === 'ready' && (
         <p className="text-xs text-muted-foreground">
-          The update is downloaded and verified. GoDownloader closes, installs it and starts again; running downloads continue afterwards.
+          The update is downloaded and verified. GoDownloader closes and starts again. File downloads continue where they stopped; video downloads start again from the beginning.
         </p>
       )}
       {s?.notes && (s.state === 'available' || s.state === 'ready') && <p className="whitespace-pre-wrap text-xs">{s.notes}</p>}
-      {(error || (s?.state === 'error' && s.error)) && (
-        <p className="text-xs text-destructive" role="alert">Update problem: {error || s?.error}</p>
+      {(error || s?.error) && (
+        <p className="text-xs text-destructive" role="alert">{error || s?.error}</p>
       )}
       {last && (
         <p className="text-xs text-muted-foreground" data-testid="update-last-result">
