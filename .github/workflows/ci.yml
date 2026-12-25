@@ -16,7 +16,7 @@ on:
       - feat/v0.7.1-authenticated-media
       - feat/v0.7.2-subtitles
 
-# Verification only: read-only token, no packaging, signing, or publication.
+# Verification only: read-only token, no signing, no upload, no publication.
 permissions:
   contents: read
 
@@ -207,3 +207,75 @@ jobs:
 
       - name: Run production build
         run: npm run build
+
+  # The jobs above test the source code. This one builds what users install: bindings, embedded pages, production build,
+  # installer. Nothing is signed or uploaded.
+  product:
+    name: Windows Product Build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The generated bindings are compared byte by byte.
+      - name: Keep repository line endings (LF)
+        run: git config --global core.autocrlf false
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      # This test skips in the other jobs, because it reads web/node_modules.
+      - name: Check the licence notices
+        run: go test -count=1 ./internal/notices
+
+      - name: Install the Wails CLI in the version of go.mod
+        run: go install "github.com/wailsapp/wails/v3/cmd/wails3@$(go list -m -f '{{.Version}}' github.com/wailsapp/wails/v3)"
+
+      - name: Check that the committed bindings match the Go code
+        run: |
+          wails3 generate bindings -d web/src/bindings -ts -i ./cmd/desktop
+          if [ -n "$(git status --porcelain -- web/src/bindings)" ]; then
+            git status --short -- web/src/bindings
+            git --no-pager diff -- web/src/bindings
+            echo "The bindings are out of date. Run: wails3 generate bindings -d web/src/bindings -ts -i ./cmd/desktop"
+            exit 1
+          fi
+
+      - name: Install NSIS (pinned)
+        shell: pwsh
+        run: |
+          choco install nsis --version=3.12.0 --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "NSIS installation failed (choco exit $LASTEXITCODE)" }
+
+      # The build manifest refuses a program with paths of the build machine, a console program and an old installer.
+      - name: Build the program and its installer
+        run: wails3 task windows:package
+
+      - name: Require a build that could be released
+        shell: pwsh
+        run: |
+          $manifests = @(Get-ChildItem bin -Filter '*-build-manifest.json')
+          if ($manifests.Count -ne 1) { throw "expected one build manifest, found $($manifests.Count)" }
+          Get-Content -Raw $manifests[0].FullName
+          if (-not (Get-Content -Raw $manifests[0].FullName | ConvertFrom-Json).releaseCandidate) {
+            git status --short
+            throw 'The build changed tracked files or left new ones, so it could not be released.'
+          }
