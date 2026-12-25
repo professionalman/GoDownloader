@@ -16,6 +16,7 @@ import (
 	"downloader/internal/engine/aria2"
 	"downloader/internal/engine/nativehttp"
 	"downloader/internal/engine/qbittorrent"
+	"downloader/internal/engine/torrent"
 	"downloader/internal/engine/ytdlp"
 	"downloader/internal/events"
 	"downloader/internal/job"
@@ -218,6 +219,11 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 
 	qbitEng := qbittorrent.NewEngine(effectiveQBitURL, effectiveQBitUser, effectiveQBitPass, cfg.QBitTimeout)
 	registry.Register("qbittorrent", qbitEng)
+	if torrentEng, err := torrent.New(filepath.Join(cfg.DataDir, "torrents", "engine")); err != nil {
+		log.Printf("Built-in torrent engine: not available: %v", err)
+	} else {
+		registry.Register(torrent.EngineName, torrentEng)
+	}
 	// New torrents use the built-in engine. Not for people who already have qBittorrent set up: a VPN or proxy in
 	// qBittorrent would silently no longer be used. The Settings choice overrides either. Existing Jobs keep their engine.
 	if effectiveQBitURL != settings.DefaultQBitURL || settingsService.UsesQBittorrent(ctx) || hasQBittorrentJobs(ctx, db) {

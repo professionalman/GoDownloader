@@ -37,6 +37,9 @@ func (m *Monitor) recordEngineOutage(ctx context.Context, j *Job, cause error) {
 		since = now
 	}
 	m.mu.Unlock()
+	if !ongoing {
+		m.manager.forgetGlobalLimit(j.Engine)
+	}
 
 	if now.Sub(since) >= maxActiveEngineOutage {
 		log.Printf("monitor: %s unreachable for job %s since %s; failing it", engineDisplayName(j.Engine), j.ID, since.Format(time.RFC3339))

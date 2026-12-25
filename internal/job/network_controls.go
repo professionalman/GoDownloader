@@ -134,6 +134,7 @@ func (m *Manager) prepareNetworkDispatch(ctx context.Context, j *Job, engine IEn
 		}
 	}
 
+	m.forgetGlobalLimit(j.Engine) // the program could have been restarted since
 	if err := m.applyGlobalLimit(ctx, j.Engine, engine); err != nil {
 		if IsEngineUnavailable(err) {
 			// OBS-1: keep the error chain so the scheduler holds the engine instead of failing the job.
@@ -159,6 +160,13 @@ func (m *Manager) applyGlobalLimit(ctx context.Context, name string, engine IEng
 	return m.applyCachedLimit("global:"+name, limit, func() error {
 		return controller.SetGlobalDownloadLimit(ctx, limit)
 	})
+}
+
+// forgetGlobalLimit has the limit for all downloads sent to the engine again. A restarted aria2 does not have it.
+func (m *Manager) forgetGlobalLimit(engine string) {
+	m.mu.Lock()
+	delete(m.appliedLimits, "global:"+engine)
+	m.mu.Unlock()
 }
 
 func (m *Manager) applyCachedLimit(key string, value int64, apply func() error) error {
@@ -252,7 +260,8 @@ func (m *Manager) UpdateNetworkLimits(ctx context.Context, id string, update Net
 	old := *j
 	if active {
 		setLimits(j)
-		if err := m.applyJobLimits(ctx, j, engine, true); err != nil {
+		// A paused download gets its limits when it continues, also when its engine is closed or has forgotten it.
+		if err := m.applyJobLimits(ctx, j, engine, true); err != nil && j.Status != StatusPaused {
 			return nil, &AppError{Code: ErrNetworkSettingApplicationFailed, Message: "failed to apply network limit"}
 		}
 	}

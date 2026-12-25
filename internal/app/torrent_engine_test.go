@@ -70,9 +70,6 @@ func TestAutomaticTorrentEngine(t *testing.T) {
 			}
 			a := start()
 			defer a.Shutdown(ctx)
-			if _, ok := a.registry.Get("torrent"); !ok {
-				a.registry.Register("torrent", nil)
-			}
 			want := "torrent"
 			if c.qbittorrent {
 				want = "qbittorrent"

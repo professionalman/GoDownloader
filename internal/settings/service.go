@@ -129,8 +129,9 @@ func (s *SettingsService) UsesQBittorrent(ctx context.Context) bool {
 			return true
 		}
 	}
-	for _, key := range []string{KeyQBitURL, KeyQBitUsername} {
-		if value, err := s.repo.Get(ctx, key); err != nil || value != "" {
+	// The defaults say nothing: up to version 0.9.7 they were stored with every change of the settings.
+	for key, standard := range map[string]string{KeyQBitURL: DefaultQBitURL, KeyQBitUsername: DefaultQBitUsername} {
+		if value, err := s.repo.Get(ctx, key); err != nil || (value != "" && value != standard) {
 			return true
 		}
 	}

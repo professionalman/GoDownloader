@@ -2586,7 +2586,10 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 		if !ok {
 			return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine %q not available for cancellation", j.Engine)}
 		}
-		if err := eng.Cancel(ctx, j); err != nil {
+		if err := eng.Cancel(ctx, j); IsEngineUnavailable(err) && isDirectHTTPEngine(j.Engine) && (observed == StatusPaused || observed == StatusQueued) {
+			// aria2 is closed and did not work on the download anyway.
+			log.Printf("job %s is cancelled without its engine: %v", id, err)
+		} else if err != nil {
 			log.Printf("engine cancel failed for job %s: %v", id, err)
 			return nil, &AppError{Code: ErrEngineError, Message: fmt.Sprintf("engine cancel failed: %v", err)}
 		}

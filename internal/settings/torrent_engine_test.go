@@ -71,10 +71,11 @@ func TestUsesQBittorrent(t *testing.T) {
 	for body, want := range map[string]bool{
 		`{}`:                             false,
 		`{"network":{"userAgent":"UA"}}`: false,
-		`{"qbittorrent":{"url":"http://127.0.0.1:8081"}}`:      true,
-		`{"qbittorrent":{"username":"admin"}}`:                 true,
-		`{"qbittorrent":{"password":"secret"}}`:                true,
-		`{"network":{"torrentEngine":"torrent"},"queue":null}`: false,
+		`{"qbittorrent":{"url":"http://127.0.0.1:8081","username":"admin"}}`: false, // stored by older versions
+		`{"qbittorrent":{"url":"http://127.0.0.1:8080"}}`:                    true,
+		`{"qbittorrent":{"username":"me"}}`:                                  true,
+		`{"qbittorrent":{"password":"secret"}}`:                              true,
+		`{"network":{"torrentEngine":"torrent"},"queue":null}`:               false,
 	} {
 		e := newCovEnv(t, true)
 		if err := updateSettings(t, e, body); err != nil {

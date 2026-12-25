@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"maps"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -266,6 +267,7 @@ func (m *Monitor) continueSaving(ctx context.Context, unfinished map[string]inte
 }
 
 func (m *Monitor) recordFailure(ctx context.Context, j *Job, errMsg string) {
+	m.manager.forgetGlobalLimit(j.Engine)
 	m.mu.Lock()
 	m.consecutiveFailures[j.ID]++
 	count := m.consecutiveFailures[j.ID]
@@ -288,6 +290,9 @@ func (m *Monitor) recordFailure(ctx context.Context, j *Job, errMsg string) {
 		observed := j.Status
 		j.Status = StatusFailed
 		j.Error = "Engine lost connection or task disappeared after repeated status check failures."
+		if j.Engine == string(EngineFamilyAria2) && strings.Contains(errMsg, "not found") {
+			j.Error = "aria2 no longer knows this download, probably because it was restarted. Retry starts it again."
+		}
 		j.SpeedBytesPerSecond = 0
 		j.ETASeconds = 0
 		j.UpdatedAt = time.Now()

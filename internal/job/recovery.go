@@ -329,6 +329,20 @@ func (m *Manager) recoverJob(ctx context.Context, j *Job, summary *RecoverySumma
 		return
 	}
 	status, err := eng.Status(ctx, j)
+	if IsEngineUnavailable(err) {
+		// The other program may only start later. The monitor waits for it, as for one that was closed.
+		log.Printf("recovery: job %s waits for %s: %v", j.ID, engineDisplayName(j.Engine), err)
+		j.Error = activeEngineWaitingMessage(j.Engine, err)
+		j.SpeedBytesPerSecond = 0
+		j.ETASeconds = 0
+		j.UpdatedAt = time.Now()
+		if updateErr := m.repo.Update(ctx, j); updateErr != nil {
+			log.Printf("recovery error: failed to persist the waiting job %s: %v", j.ID, updateErr)
+		}
+		m.addActive(j)
+		m.publish(EventJobUpdated, j)
+		return
+	}
 	if err != nil {
 		log.Printf("recovery: engine status failed for job %s: %v", j.ID, err)
 		j.Status = StatusFailed
