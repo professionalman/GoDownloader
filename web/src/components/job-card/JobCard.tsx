@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { Job, QueuedJob } from '../../types';
 import type { SettingsSection } from '../../settingsSections';
 import { useJobCapabilities } from '../../hooks/useJobCapabilities';
-import { cx } from '../../downloadUi';
+import { cx, errorText } from '../../downloadUi';
 import { JobCardHeader, JobCardMeta } from './JobCardHeader';
 import { JobPrimaryAction } from './JobPrimaryAction';
 import { JobActionsMenu } from './JobActionsMenu';
@@ -27,13 +27,17 @@ export interface JobCardProps {
   onSelectTorrentFiles?: (id: string) => void;
   onStopSeeding?: (id: string) => void;
   onJobUpdated?: (job: Job) => void;
-  /** Desktop only: opens the folder with the finished file selected. */
+  /** Desktop only: opens the folder with the finished file selected. Rejects when the file is gone. */
   onShowFile?: (id: string) => void;
   onOpenSettings?: (section: SettingsSection) => void;
   categoryName?: string;
 }
 
-export function JobCard({
+/** States in which the engine decides what the card offers. Finished cards ask only when their details are open. */
+const needsCapabilities = (job: Job) =>
+  job.status !== 'completed' && job.status !== 'failed' && job.status !== 'cancelled';
+
+function JobCardView({
   job,
   queueEntry,
   selected,
@@ -48,17 +52,25 @@ export function JobCard({
   onSelectTorrentFiles,
   onStopSeeding,
   onJobUpdated,
+  onShowFile,
+  onOpenSettings,
+  categoryName,
 }: JobCardProps) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [pendingAction, setPendingAction] = useState(false);
+  const [actionError, setActionError] = useState<{ text: string; status: Job['status'] } | null>(null);
 
-  const { capabilities } = useJobCapabilities(job);
+  const { capabilities } = useJobCapabilities(detailsOpen || needsCapabilities(job) ? job : null);
 
   const handleAction = async (actionFn?: (id: string) => void) => {
     if (!actionFn || pendingAction) return;
     setPendingAction(true);
+    setActionError(null);
     try {
       await actionFn(job.id);
+    } catch (err: unknown) {
+      const text = err instanceof Error ? errorText(err.message) : 'That did not work. Try again.';
+      setActionError({ text, status: job.status });
     } finally {
       setPendingAction(false);
     }
@@ -91,6 +103,7 @@ export function JobCard({
                 onResume={onResume}
                 onRetry={onRetry}
                 onOpenFolder={onOpenFolder}
+                onShowFile={onShowFile}
                 onSelectFormat={onSelectFormat}
                 onSelectTorrentFiles={onSelectTorrentFiles}
                 onStopSeeding={onStopSeeding}
@@ -105,19 +118,27 @@ export function JobCard({
                 onRetry={onRetry}
                 onDelete={onDelete}
                 onOpenFolder={onOpenFolder}
+                onShowFile={onShowFile}
                 onAction={handleAction}
               />
             </div>
           </div>
 
-          <JobProgress job={job} />
-          <JobQueueStatus job={job} queueEntry={queueEntry} />
+          <JobProgress job={job} onOpenSettings={onOpenSettings} />
+          <JobQueueStatus job={job} queueEntry={queueEntry} onOpenSettings={onOpenSettings} />
           <JobSeedingStatus job={job} />
+
+          {actionError && actionError.status === job.status && (
+            <p className="mt-1 text-xs font-medium text-destructive" role="alert">
+              {actionError.text}
+            </p>
+          )}
 
           {detailsOpen && (
             <JobDetails
               job={job}
               capabilities={capabilities}
+              categoryName={categoryName}
               onJobUpdated={onJobUpdated}
             />
           )}
@@ -142,3 +163,18 @@ export function JobCard({
     </li>
   );
 }
+
+/** The queue snapshot is a new object after every reload; the card uses only these two values of it. */
+function sameCard(
+  { queueEntry: entryBefore, ...before }: Readonly<JobCardProps>,
+  { queueEntry: entryAfter, ...after }: Readonly<JobCardProps>,
+): boolean {
+  const names = new Set([...Object.keys(before), ...Object.keys(after)]) as Set<keyof typeof before>;
+  return (
+    entryBefore?.position === entryAfter?.position &&
+    entryBefore?.waitingReason === entryAfter?.waitingReason &&
+    [...names].every((name) => Object.is(before[name], after[name]))
+  );
+}
+
+export const JobCard = memo(JobCardView, sameCard);

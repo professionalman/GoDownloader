@@ -1,15 +1,16 @@
 import { Volume2 } from 'lucide-react';
 import type { Job, JobCapabilities } from '../../types';
-import { formatBytes, getMediaSizeEstimate } from '../../downloadUi';
+import { CONFLICT_POLICY_LABELS, formatBytes, getMediaSizeEstimate, hideCredentials } from '../../downloadUi';
 import { JobPowerControls } from '../JobPowerControls';
 
 interface JobDetailsProps {
   job: Job;
   capabilities: JobCapabilities | null;
+  categoryName?: string;
   onJobUpdated?: (job: Job) => void;
 }
 
-export function JobDetails({ job, capabilities, onJobUpdated }: JobDetailsProps) {
+export function JobDetails({ job, capabilities, categoryName, onJobUpdated }: JobDetailsProps) {
   const isMediaJob = job.type === 'media';
   const isTorrentJob = job.type === 'torrent';
   const mediaInfo = job.mediaInfo;
@@ -26,7 +27,7 @@ export function JobDetails({ job, capabilities, onJobUpdated }: JobDetailsProps)
       <div className="grid gap-2 text-xs sm:grid-cols-2">
         <div className="space-y-1">
           <span className="font-medium text-muted-foreground">Source URL:</span>
-          <p className="break-all font-mono text-foreground/90">{job.source}</p>
+          <p className="break-all font-mono text-foreground/90">{hideCredentials(job.source)}</p>
         </div>
 
         {job.destinationDir && (
@@ -48,17 +49,17 @@ export function JobDetails({ job, capabilities, onJobUpdated }: JobDetailsProps)
           <p className="text-foreground/90">{new Date(job.createdAt).toLocaleString()}</p>
         </div>
 
-        {job.categoryId && (
+        {categoryName && (
           <div className="space-y-1">
             <span className="font-medium text-muted-foreground">Category:</span>
-            <p className="text-foreground/90">{job.categoryId}</p>
+            <p className="text-foreground/90">{categoryName}</p>
           </div>
         )}
 
         {job.conflictPolicy && (
           <div className="space-y-1">
-            <span className="font-medium text-muted-foreground">Conflict policy:</span>
-            <p className="text-foreground/90">{job.conflictPolicy}</p>
+            <span className="font-medium text-muted-foreground">If the file exists:</span>
+            <p className="text-foreground/90">{CONFLICT_POLICY_LABELS[job.conflictPolicy]}</p>
           </div>
         )}
 

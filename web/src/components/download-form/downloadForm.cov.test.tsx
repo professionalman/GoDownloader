@@ -292,7 +292,8 @@ describe('downloadPolicy edge cases', () => {
     expect(buildNetworkPolicy({ proxyMode: 'custom' })).toEqual({
       proxy: { mode: 'custom', protocol: 'http', host: '', port: undefined, username: undefined },
     });
-    expect(buildNetworkPolicy({ proxyMode: 'disabled' })).toBeUndefined();
+    expect(buildNetworkPolicy({ proxyMode: 'disabled' })).toEqual({ proxy: { mode: 'disabled' } });
+    expect(buildNetworkPolicy({ proxyMode: '', proxyHost: 'left over', proxyPassword: 'x' })).toBeUndefined();
   });
 
   it('fills defaults for partial retry, timeout and connection inputs', () => {
@@ -367,22 +368,23 @@ describe('DownloadForm options panel', () => {
     expect(screen.queryByText(/Enter a valid URL or magnet link/)).not.toBeInTheDocument();
   });
 
-  it('switches between single and batch mode and flags more than 100 sources', () => {
+  it('switches between single and batch mode without a limit for the number of links', () => {
     render(<DownloadForm onSubmit={vi.fn()} />);
     fireEvent.click(screen.getByTitle('Toggle download options'));
     fireEvent.click(screen.getByTitle('Switch to batch mode'));
     const textarea = screen.getByPlaceholderText(/one per line/);
     const many = Array.from({ length: 101 }, (_, i) => `https://e.com/${i}`).join('\n');
     fireEvent.change(textarea, { target: { value: many } });
-    expect(screen.getByText('101 of 100 sources')).toBeInTheDocument();
-    expect(screen.getByText('(Max 100)')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Start/ })).toBeDisabled();
+    expect(screen.getByText('101 links')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Start/ })).not.toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: /Single URL/ }));
-    expect(screen.queryByText(/of 100 sources/)).not.toBeInTheDocument();
-    // Single mode only uses the first line, so the 100-source limit no longer blocks Start.
-    expect(screen.getByPlaceholderText(/Paste a URL or magnet link/)).toBeInTheDocument();
+    expect(screen.queryByText('101 links')).not.toBeInTheDocument();
+    // The box for one link shows only the first one, and the others are not lost.
+    expect(screen.getByPlaceholderText(/Paste a URL or magnet link/)).toHaveValue('https://e.com/0');
     expect(screen.getByRole('button', { name: /Start/ })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all links' }));
+    expect(screen.getByPlaceholderText(/one per line/)).toHaveValue(many);
   });
 
   it('submits advanced settings, filtered by resolved capabilities, plus trackers', async () => {
@@ -410,7 +412,7 @@ describe('DownloadForm options panel', () => {
     expect(priority).toBe('high');
     expect(categoryId).toBeUndefined();
     expect(destinationDir).toBeUndefined();
-    expect(conflict).toBe('rename');
+    expect(conflict).toBeUndefined();
     expect(net).toEqual({ downloadLimitBytesPerSecond: 2 * 1024 * 1024, userAgent: 'Agent/2' });
     expect(seeding).toBeUndefined();
     expect(trackers).toEqual(['udp://a/announce', 'udp://b/announce']);

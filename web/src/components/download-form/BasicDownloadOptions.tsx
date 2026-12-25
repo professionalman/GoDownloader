@@ -1,4 +1,5 @@
 import type { JobPriority, Category, FilenameConflictPolicy } from '../../types';
+import { CONFLICT_POLICY_LABELS } from '../../downloadUi';
 import { DestinationSelector } from './DestinationSelector';
 import type { DestinationMode } from './downloadPolicy';
 
@@ -12,8 +13,12 @@ interface BasicDownloadOptionsProps {
   onCategoryChange: (id: string) => void;
   customDestDir: string;
   onCustomDestDirChange: (path: string) => void;
-  conflictPolicy: FilenameConflictPolicy;
-  onConflictPolicyChange: (cp: FilenameConflictPolicy) => void;
+  onBrowse?: () => void;
+  /** '' = the settings decide. */
+  conflictPolicy: '' | FilenameConflictPolicy;
+  onConflictPolicyChange: (cp: '' | FilenameConflictPolicy) => void;
+  /** The choice in the settings, when it is known. */
+  defaultConflictPolicy?: FilenameConflictPolicy;
   disabled?: boolean;
 }
 
@@ -27,8 +32,10 @@ export function BasicDownloadOptions({
   onCategoryChange,
   customDestDir,
   onCustomDestDirChange,
+  onBrowse,
   conflictPolicy,
   onConflictPolicyChange,
+  defaultConflictPolicy,
   disabled,
 }: BasicDownloadOptionsProps) {
   return (
@@ -59,6 +66,7 @@ export function BasicDownloadOptions({
           onCategoryChange={onCategoryChange}
           customDestDir={customDestDir}
           onCustomDestDirChange={onCustomDestDirChange}
+          onBrowse={onBrowse}
           disabled={disabled}
         />
 
@@ -69,13 +77,16 @@ export function BasicDownloadOptions({
           <select
             id="conflict-policy-select"
             value={conflictPolicy}
-            onChange={(e) => onConflictPolicyChange(e.target.value as FilenameConflictPolicy)}
+            onChange={(e) => onConflictPolicyChange(e.target.value as '' | FilenameConflictPolicy)}
             disabled={disabled}
             className="h-8 w-full rounded-md border border-border bg-surface-2 px-3 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50"
           >
-            <option value="rename">Rename automatically</option>
-            <option value="overwrite">Overwrite existing</option>
-            <option value="fail">Fail if file exists</option>
+            <option value="">
+              Use default from Settings{defaultConflictPolicy ? ` (${CONFLICT_POLICY_LABELS[defaultConflictPolicy]})` : ''}
+            </option>
+            <option value="rename">{CONFLICT_POLICY_LABELS.rename}</option>
+            <option value="overwrite">{CONFLICT_POLICY_LABELS.overwrite}</option>
+            <option value="fail">{CONFLICT_POLICY_LABELS.fail}</option>
           </select>
         </div>
       </div>

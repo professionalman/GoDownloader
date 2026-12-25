@@ -9,6 +9,7 @@ interface JobPrimaryActionProps {
   onResume?: (id: string) => void;
   onRetry?: (id: string) => void;
   onOpenFolder?: () => void;
+  onShowFile?: (id: string) => void;
   onSelectFormat?: (id: string) => void;
   onSelectTorrentFiles?: (id: string) => void;
   onStopSeeding?: (id: string) => void;
@@ -23,6 +24,7 @@ export function JobPrimaryAction({
   onResume,
   onRetry,
   onOpenFolder,
+  onShowFile,
   onSelectFormat,
   onSelectTorrentFiles,
   onStopSeeding,
@@ -32,7 +34,6 @@ export function JobPrimaryAction({
   const isPaused = job.status === 'paused';
   const isCompleted = job.status === 'completed';
   const isFailed = job.status === 'failed';
-  const isCancelled = job.status === 'cancelled';
   const isAnalyzing = job.status === 'analyzing';
   const isAwaitingSelection = job.status === 'awaiting_selection';
   const isSeeding = job.status === 'seeding';
@@ -106,7 +107,7 @@ export function JobPrimaryAction({
     );
   }
 
-  if ((isFailed || isCancelled) && onRetry) {
+  if (isFailed && onRetry) {
     const canRetry = capabilities?.retry.mutableNow ?? true;
     if (canRetry) {
       return (
@@ -123,19 +124,38 @@ export function JobPrimaryAction({
     }
   }
 
+  const showFileButton = (isCompleted || isSeeding) && onShowFile && (
+    <button
+      type="button"
+      className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-2 disabled:opacity-50"
+      disabled={pendingAction}
+      aria-label="Show in folder"
+      title="Show in folder"
+      onClick={() => onAction(onShowFile)}
+    >
+      <FolderOpen className="size-3.5" aria-hidden="true" />
+      <span className="hidden sm:inline">Show in folder</span>
+    </button>
+  );
+
   if (isSeeding && onStopSeeding) {
     return (
-      <button
-        type="button"
-        className="flex h-8 items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
-        disabled={pendingAction}
-        onClick={() => onAction(onStopSeeding)}
-      >
-        <Square className="size-3.5" aria-hidden="true" />
-        Stop seeding
-      </button>
+      <>
+        {showFileButton}
+        <button
+          type="button"
+          className="flex h-8 items-center gap-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 text-xs font-medium text-destructive hover:bg-destructive/20 disabled:opacity-50"
+          disabled={pendingAction}
+          onClick={() => onAction(onStopSeeding)}
+        >
+          <Square className="size-3.5" aria-hidden="true" />
+          Stop seeding
+        </button>
+      </>
     );
   }
+
+  if (showFileButton) return showFileButton;
 
   if (isCompleted && onOpenFolder) {
     return (
@@ -144,7 +164,7 @@ export function JobPrimaryAction({
         className="grid size-9 place-items-center rounded-lg border border-border bg-surface-2 text-muted-foreground transition hover:border-border-strong hover:text-foreground"
         aria-label="Open downloads folder"
         title="Open downloads folder"
-        onClick={onOpenFolder}
+        onClick={() => onAction(onOpenFolder)}
       >
         <FolderOpen className="size-4" aria-hidden="true" />
       </button>

@@ -4,16 +4,52 @@ import type { Job, JobCapabilities } from '../types';
 
 const cache = new Map<string, JobCapabilities>();
 
+/** A card renders with every progress event. After a failed request it waits this long before it asks again. */
+const FAILURE_HOLD_MS = 30_000;
+const failedAt = new Map<string, number>();
+const pending = new Map<string, Promise<JobCapabilities>>();
+
+function forget<T>(map: Map<string, T>, jobId: string) {
+  for (const key of map.keys()) {
+    if (key.startsWith(jobId + ':')) map.delete(key);
+  }
+}
+
 export function clearJobCapabilitiesCache(jobId?: string) {
   if (jobId) {
-    for (const key of cache.keys()) {
-      if (key.startsWith(jobId + ':') || key === jobId) {
-        cache.delete(key);
-      }
-    }
+    forget(cache, jobId);
+    forget(failedAt, jobId);
+    forget(pending, jobId);
   } else {
     cache.clear();
+    failedAt.clear();
+    pending.clear();
   }
+}
+
+/** Asks the backend once, however many renders want the answer. */
+function request(jobId: string, key: string): Promise<JobCapabilities> {
+  const running = pending.get(key);
+  if (running) return running;
+  const asked = getJobCapabilities(jobId).then(
+    (result) => {
+      if (pending.get(key) === asked) {
+        pending.delete(key);
+        failedAt.delete(key);
+        cache.set(key, result);
+      }
+      return result;
+    },
+    (error: unknown) => {
+      if (pending.get(key) === asked) {
+        pending.delete(key);
+        failedAt.set(key, Date.now());
+      }
+      throw error;
+    },
+  );
+  pending.set(key, asked);
+  return asked;
 }
 
 export function invalidateJobCapabilities(jobId?: string) {
@@ -49,13 +85,17 @@ export function useJobCapabilities(job: Job | string | null | undefined): {
       setLoading(false);
       return;
     }
+    if (Date.now() - (failedAt.get(key) ?? -Infinity) < FAILURE_HOLD_MS) {
+      setCapabilities(null);
+      setLoading(false);
+      return;
+    }
 
     let cancelled = false;
     setLoading(true);
 
-    getJobCapabilities(jobId)
+    request(jobId, key)
       .then((result) => {
-        cache.set(key, result);
         if (!cancelled) setCapabilities(result);
       })
       .catch(() => {
@@ -74,12 +114,8 @@ export function useJobCapabilities(job: Job | string | null | undefined): {
     if (jobId) {
       clearJobCapabilitiesCache(jobId);
       setLoading(true);
-      getJobCapabilities(jobId)
-        .then((result) => {
-          const key = `${jobId}:${jobStatus}`;
-          cache.set(key, result);
-          setCapabilities(result);
-        })
+      request(jobId, `${jobId}:${jobStatus}`)
+        .then(setCapabilities)
         .catch(() => setCapabilities(null))
         .finally(() => setLoading(false));
     }

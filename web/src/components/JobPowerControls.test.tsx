@@ -59,20 +59,30 @@ describe('JobPowerControls capability-driven mutations', () => {
       downloadLimit: unsupported(), uploadLimit: supported(false), trackers: unsupported(), seedingPolicy: unsupported(),
     }));
     render(<JobPowerControls job={torrentJob()} />);
-    expect(await screen.findByLabelText('Upload bytes/s')).toBeDisabled();
-    expect(screen.queryByLabelText('Download bytes/s')).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Upload limit (MiB/s)')).toBeDisabled();
+    expect(screen.queryByLabelText('Download limit (MiB/s)')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Apply limits' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Add trackers')).not.toBeInTheDocument();
   });
 
   it('mutates capability-supported download and upload limits', async () => {
     render(<JobPowerControls job={torrentJob()} />);
-    fireEvent.change(await screen.findByLabelText('Download bytes/s'), { target: { value: '200' } });
-    fireEvent.change(screen.getByLabelText('Upload bytes/s'), { target: { value: '75' } });
+    fireEvent.change(await screen.findByLabelText('Download limit (MiB/s)'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('Upload limit (MiB/s)'), { target: { value: '0.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply limits' }));
     await waitFor(() => expect(api.updateJobNetwork).toHaveBeenCalledWith('job-1', {
-      downloadLimitBytesPerSecond: 200, uploadLimitBytesPerSecond: 75,
+      downloadLimitBytesPerSecond: 2 * 1024 * 1024, uploadLimitBytesPerSecond: 512 * 1024,
     }));
+  });
+
+  it('sends only the limit that was changed, and an empty field as no limit', async () => {
+    render(<JobPowerControls job={torrentJob()} />);
+    const upload = await screen.findByLabelText('Upload limit (MiB/s)');
+    expect(screen.getByRole('button', { name: 'Apply limits' })).toBeDisabled();
+    fireEvent.change(upload, { target: { value: '1' } });
+    fireEvent.change(upload, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply limits' }));
+    await waitFor(() => expect(api.updateJobNetwork).toHaveBeenCalledWith('job-1', { uploadLimitBytesPerSecond: 0 }));
   });
 
   it('updates the normalized seeding policy', async () => {

@@ -1,4 +1,5 @@
 import type {
+  FilenameConflictPolicy,
   Job,
   JobPriority,
   JobStatus,
@@ -159,13 +160,64 @@ export function priorityToneClass(priority?: JobPriority): string {
 }
 
 export function engineLabel(job: Job): string {
-  switch (job.type) {
-    case 'media':
-      return 'Media · yt-dlp';
-    case 'torrent':
-      return 'Torrent · qBittorrent';
-    default:
+  if (job.type === 'media') return 'Media · yt-dlp';
+  if (job.type === 'torrent') return 'Torrent · qBittorrent';
+  switch (job.engine) {
+    case 'native_http':
+      return 'Direct · built-in engine';
+    case 'aria2':
       return 'Direct · aria2';
+    default:
+      return 'Direct';
+  }
+}
+
+export const CONFLICT_POLICY_LABELS: Record<FilenameConflictPolicy, string> = {
+  rename: 'Rename automatically',
+  overwrite: 'Overwrite existing',
+  fail: 'Fail if file exists',
+  engine_managed: 'Handled by qBittorrent',
+};
+
+/** Removes "name:password@" from every link in text. */
+export function hideCredentials(text: string): string {
+  return text.replace(/([a-z][a-z0-9+.-]*:\/\/)[^/\s?#]*@/gi, '$1');
+}
+
+const OLD_SPACE_ERROR =
+  /insufficient free space in (?:workdir )?(.+?) \(free: (\d+), required: \d+, reserve: (\d+), remaining: (\d+)\)/;
+const STORAGE_CODE =
+  /\b(?:INVALID_STORAGE_SELECTION|INVALID_DESTINATION|CATEGORY_NOT_FOUND|CATEGORY_NAME_CONFLICT|INSUFFICIENT_DISK_SPACE|FILE_CONFLICT|STORAGE_ERROR|FILE_IN_USE): /g;
+
+/** The text of an error of the backend as it is shown to the user: without codes, raw byte numbers and passwords. */
+export function errorText(raw: string): string {
+  // Downloads that failed in 0.9.2 still have the old text. The new one is the sentence of storage.SpaceError.UserText.
+  const space = OLD_SPACE_ERROR.exec(raw);
+  if (space) {
+    const [, dir, free, reserve, needed] = space;
+    const drive = /^(?:[a-z]:|\\\\[^\\]+\\[^\\]+)/i.exec(dir)?.[0] ?? dir;
+    return [
+      `Not enough free space on ${drive}. `,
+      Number(needed) > 0 ? `${formatBytes(Number(needed))} needed, ` : '',
+      `${formatBytes(Number(free))} free.`,
+      Number(reserve) > 0 ? ` GoDownloader keeps ${formatBytes(Number(reserve))} free (Settings > Storage).` : '',
+    ].join('');
+  }
+  return hideCredentials(raw.replace(/^\[[A-Z0-9_]+\]\s*/, '').replace(STORAGE_CODE, ''));
+}
+
+function hasPageExtension(path?: string): boolean {
+  return /\.html?$/i.test(path ?? '');
+}
+
+/** Whether a finished download is a web page although its link did not name one, as with the page of a video. */
+export function isUnexpectedWebPage(job: Job): boolean {
+  if (job.status !== 'completed' || job.type === 'media' || job.type === 'torrent') return false;
+  if (!hasPageExtension(job.finalPath || job.name)) return false;
+  try {
+    return !hasPageExtension(new URL(job.source).pathname);
+  } catch {
+    return false;
   }
 }
 
@@ -175,9 +227,9 @@ export function sourceDomain(source: string): string {
   if (value.toLowerCase().endsWith('.torrent')) return 'torrent file';
 
   try {
-    return new URL(value).hostname || value;
+    return new URL(value).hostname || hideCredentials(value);
   } catch {
-    return value || 'unknown source';
+    return hideCredentials(value) || 'unknown source';
   }
 }
 

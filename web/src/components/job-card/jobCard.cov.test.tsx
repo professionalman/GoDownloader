@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, JobCapabilities } from '../../types';
 import * as api from '../../api';
@@ -126,11 +126,14 @@ describe('JobPrimaryAction', () => {
     expect(onSelectTorrentFiles).toHaveBeenCalledWith('t1');
   });
 
-  it.each(['failed', 'cancelled'] as const)('retries %s jobs', (status) => {
+  it('retries failed jobs, but not cancelled ones, which the backend refuses', () => {
     const onRetry = vi.fn();
-    const onAction = renderAction(makeJob({ status }), { onRetry });
+    const onAction = renderAction(makeJob({ status: 'failed' }), { onRetry });
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(onAction).toHaveBeenCalledWith(onRetry);
+    cleanup();
+    renderAction(makeJob({ status: 'cancelled' }), { onRetry });
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   });
 
   it('hides retry when retry is not mutable now', () => {
@@ -209,12 +212,10 @@ describe('JobActionsMenu', () => {
 
   it.each(['completed', 'seeding'] as const)('opens the folder for %s jobs', (status) => {
     const onOpenFolder = vi.fn();
-    renderMenu(makeJob({ status }), { onOpenFolder, onCancel: vi.fn() });
-    if (status === 'completed') {
-      expect(screen.queryByRole('menuitem', { name: 'Cancel' })).not.toBeInTheDocument();
-    }
+    const props = renderMenu(makeJob({ status }), { onOpenFolder, onCancel: vi.fn() });
+    expect(screen.queryByRole('menuitem', { name: 'Cancel' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Open downloads folder' }));
-    expect(onOpenFolder).toHaveBeenCalledTimes(1);
+    expect(props.onAction).toHaveBeenCalledWith(onOpenFolder);
   });
 
   it('toggles details and labels the item by current state', () => {

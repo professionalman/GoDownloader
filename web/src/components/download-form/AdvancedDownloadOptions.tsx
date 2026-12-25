@@ -1,18 +1,25 @@
 import { Loader2 } from 'lucide-react';
-import type { JobCapabilities } from '../../types';
-import { DEFAULT_CONNECTIONS } from './downloadPolicy';
+import type { AppSettings, JobCapabilities, ProxyMode, ProxyProtocol } from '../../types';
+import { connectionDefaults, usableProxyProtocols, type ProxyChoice } from './downloadPolicy';
+
+const PROXY_MODE_LABELS: Record<ProxyMode, string> = {
+  disabled: 'No proxy',
+  system: 'System proxy',
+  custom: 'Custom proxy',
+};
 
 interface AdvancedDownloadOptionsProps {
   capabilities: JobCapabilities | null;
+  settings?: AppSettings | null;
   loading: boolean;
   downloadLimitMiB: string;
   onDownloadLimitChange: (val: string) => void;
   uploadLimitMiB: string;
   onUploadLimitChange: (val: string) => void;
-  proxyMode: 'disabled' | 'system' | 'custom';
-  onProxyModeChange: (val: 'disabled' | 'system' | 'custom') => void;
-  proxyProtocol: 'http' | 'https' | 'socks5';
-  onProxyProtocolChange: (val: 'http' | 'https' | 'socks5') => void;
+  proxyMode: ProxyChoice;
+  onProxyModeChange: (val: ProxyChoice) => void;
+  proxyProtocol: ProxyProtocol;
+  onProxyProtocolChange: (val: ProxyProtocol) => void;
   proxyHost: string;
   onProxyHostChange: (val: string) => void;
   proxyPort: string;
@@ -63,6 +70,12 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
   }
 
   const { capabilities } = props;
+  const network = props.settings?.network;
+  const connections = connectionDefaults(network);
+  const proxyProtocols = usableProxyProtocols(capabilities);
+  // Only torrents have trackers and their own limits in the settings.
+  const limits = capabilities.trackers.supported ? props.settings?.torrent : undefined;
+  const limitPlaceholder = (bytes?: number) => (bytes ? `${Number((bytes / (1024 * 1024)).toFixed(2))} (Settings)` : 'Unlimited');
   const controlClass =
     'h-8 w-full rounded-md border border-border bg-surface-2 px-3 text-xs text-foreground outline-none focus:border-primary disabled:opacity-50';
 
@@ -82,10 +95,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                   id="download-limit-input"
                   type="number"
                   min="0"
-                  step="0.1"
+                  step="any"
                   value={props.downloadLimitMiB}
                   onChange={(e) => props.onDownloadLimitChange(e.target.value)}
-                  placeholder="Unlimited"
+                  placeholder={limitPlaceholder(limits?.downloadLimitBytesPerSecond)}
                   disabled={props.disabled}
                   className={controlClass}
                 />
@@ -101,10 +114,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                   id="upload-limit-input"
                   type="number"
                   min="0"
-                  step="0.1"
+                  step="any"
                   value={props.uploadLimitMiB}
                   onChange={(e) => props.onUploadLimitChange(e.target.value)}
-                  placeholder="Unlimited"
+                  placeholder={limitPlaceholder(limits?.uploadLimitBytesPerSecond)}
                   disabled={props.disabled}
                   className={controlClass}
                 />
@@ -128,13 +141,16 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                   <select
                     id="proxy-mode-select"
                     value={props.proxyMode}
-                    onChange={(e) => props.onProxyModeChange(e.target.value as 'disabled' | 'system' | 'custom')}
+                    onChange={(e) => props.onProxyModeChange(e.target.value as ProxyChoice)}
                     disabled={props.disabled}
                     className={controlClass}
                   >
-                    <option value="disabled">Disabled</option>
-                    <option value="system">System proxy</option>
-                    <option value="custom">Custom proxy</option>
+                    <option value="">
+                      Use default from Settings{network ? ` (${PROXY_MODE_LABELS[network.proxy.mode]})` : ''}
+                    </option>
+                    <option value="disabled">{PROXY_MODE_LABELS.disabled}</option>
+                    <option value="system">{PROXY_MODE_LABELS.system}</option>
+                    <option value="custom">{PROXY_MODE_LABELS.custom}</option>
                   </select>
                 </div>
 
@@ -146,14 +162,21 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                       </label>
                       <select
                         id="proxy-protocol-select"
-                        value={props.proxyProtocol}
-                        onChange={(e) => props.onProxyProtocolChange(e.target.value as 'http' | 'https' | 'socks5')}
+                        value={proxyProtocols.includes(props.proxyProtocol) ? props.proxyProtocol : ''}
+                        onChange={(e) => props.onProxyProtocolChange(e.target.value as ProxyProtocol)}
                         disabled={props.disabled}
                         className={controlClass}
                       >
-                        <option value="http">HTTP</option>
-                        <option value="https">HTTPS</option>
-                        <option value="socks5">SOCKS5</option>
+                        {!proxyProtocols.includes(props.proxyProtocol) && (
+                          <option value="" disabled>
+                            Choose a protocol…
+                          </option>
+                        )}
+                        {proxyProtocols.map((protocol) => (
+                          <option key={protocol} value={protocol}>
+                            {protocol.toUpperCase()}
+                          </option>
+                        ))}
                       </select>
                     </div>
 
@@ -179,6 +202,8 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                       <input
                         id="proxy-port-input"
                         type="number"
+                        min="1"
+                        max="65535"
                         value={props.proxyPort}
                         onChange={(e) => props.onProxyPortChange(e.target.value)}
                         placeholder="8080"
@@ -209,6 +234,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                       <input
                         id="proxy-password-input"
                         type="password"
+                        autoComplete="off"
                         value={props.proxyPassword}
                         onChange={(e) => props.onProxyPasswordChange(e.target.value)}
                         placeholder="Optional"
@@ -231,7 +257,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                   type="text"
                   value={props.userAgent}
                   onChange={(e) => props.onUserAgentChange(e.target.value)}
-                  placeholder="Mozilla/5.0..."
+                  placeholder={network?.userAgent || 'Mozilla/5.0...'}
                   disabled={props.disabled}
                   className={controlClass}
                 />
@@ -273,9 +299,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                     id="max-attempts-input"
                     type="number"
                     min="1"
+                    max="100"
                     value={props.maxAttempts}
                     onChange={(e) => props.onMaxAttemptsChange(e.target.value)}
-                    placeholder="3"
+                    placeholder={String(network?.retryPolicy.maxAttempts || 'Default')}
                     disabled={props.disabled}
                     className={controlClass}
                   />
@@ -289,9 +316,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                     id="retry-wait-input"
                     type="number"
                     min="0"
+                    max="3600"
                     value={props.retryWaitSeconds}
                     onChange={(e) => props.onRetryWaitSecondsChange(e.target.value)}
-                    placeholder="5"
+                    placeholder={String(network?.retryPolicy.retryWaitSeconds || 'Default')}
                     disabled={props.disabled}
                     className={controlClass}
                   />
@@ -309,9 +337,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                     id="connect-timeout-input"
                     type="number"
                     min="1"
+                    max="86400"
                     value={props.connectTimeoutSeconds}
                     onChange={(e) => props.onConnectTimeoutSecondsChange(e.target.value)}
-                    placeholder="30"
+                    placeholder={String(network?.timeoutPolicy.connectTimeoutSeconds || 'Default')}
                     disabled={props.disabled}
                     className={controlClass}
                   />
@@ -325,9 +354,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                     id="request-timeout-input"
                     type="number"
                     min="1"
+                    max="86400"
                     value={props.requestTimeoutSeconds}
                     onChange={(e) => props.onRequestTimeoutSecondsChange(e.target.value)}
-                    placeholder="60"
+                    placeholder={String(network?.timeoutPolicy.requestTimeoutSeconds || 'Default')}
                     disabled={props.disabled}
                     className={controlClass}
                   />
@@ -354,7 +384,7 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 max="16"
                 value={props.split}
                 onChange={(e) => props.onSplitChange(e.target.value)}
-                placeholder={String(DEFAULT_CONNECTIONS.split)}
+                placeholder={String(connections.split)}
                 disabled={props.disabled}
                 className={controlClass}
               />
@@ -368,9 +398,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 id="max-per-server-input"
                 type="number"
                 min="1"
-                value={props.maxConnectionsPerServer}
+                max="16"
+                    value={props.maxConnectionsPerServer}
                 onChange={(e) => props.onMaxConnectionsPerServerChange(e.target.value)}
-                placeholder={String(DEFAULT_CONNECTIONS.maxConnectionsPerServer)}
+                placeholder={String(connections.maxConnectionsPerServer)}
                 disabled={props.disabled}
                 className={controlClass}
               />
@@ -384,9 +415,10 @@ export function AdvancedDownloadOptions(props: AdvancedDownloadOptionsProps) {
                 id="min-split-input"
                 type="number"
                 min="1"
-                value={props.minSplitMiB}
+                max="1024"
+                    value={props.minSplitMiB}
                 onChange={(e) => props.onMinSplitMiBChange(e.target.value)}
-                placeholder={String(DEFAULT_CONNECTIONS.minSplitMiB)}
+                placeholder={String(Number((connections.minSplitSizeBytes / (1024 * 1024)).toFixed(2)))}
                 disabled={props.disabled}
                 className={controlClass}
               />
