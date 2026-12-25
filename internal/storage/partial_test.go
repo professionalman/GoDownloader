@@ -51,7 +51,7 @@ func TestUnfinishedFilesAreUsedOnlyWhenSealed(t *testing.T) {
 	if continues, err := OpenWorkDir(dir, "job"); err != nil || !continues || !slices.Equal(filesIn(t, dir), []string{"a.mp4.part"}) {
 		t.Fatalf("continues %v, %v with %q", continues, err, filesIn(t, dir))
 	}
-	// The program was writing, and GoDownloader crashed.
+	// The program was writing, and nothing says who it was.
 	if continues, err := OpenWorkDir(dir, "job"); err != nil || continues || len(filesIn(t, dir)) != 0 {
 		t.Fatalf("continues %v, %v with %q", continues, err, filesIn(t, dir))
 	}

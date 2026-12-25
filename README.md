@@ -104,9 +104,10 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 
 - The installer and the program are not signed yet, so Windows can warn about them.
 - FTP links are not supported by the built-in engine.
-- A video starts again from the beginning after a crash of GoDownloader. After an error, for example without a network, it is
-  paused, and **Resume** continues it; if less than 1 MB was there, it starts again. Live streams cannot be paused. While it
-  loads, a video can take up twice its size on the drive.
+- A video starts again from the beginning after a power cut or a crash of Windows. When only GoDownloader crashed, the video
+  continues at the next start, as long as Windows was not restarted. After an error, for example without a network, it is
+  paused, and **Resume** continues it; if less than 1 MB was there, it starts again. Live streams cannot be paused or
+  continued. While it loads, a video can take up twice its size on the drive.
 - From Google Drive, only files and folders can be loaded that are shared with "Anyone with the link", and no Google documents
   (Docs, Sheets, Slides). Google offers no official list of a folder without an account, so this can stop working when Google
   changes its pages. The list shows no file sizes.

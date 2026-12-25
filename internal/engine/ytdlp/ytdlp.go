@@ -186,6 +186,7 @@ func (e *Engine) Start(ctx context.Context, j *job.Job, downloadDir string) (str
 		if err := e.waitUntilEnded(j.ID); err != nil {
 			return "", err
 		}
+		sealAfterCrash(j)
 		var err error
 		if continues, err = storage.OpenWorkDir(j.WorkDir, j.ID); err != nil {
 			return "", fmt.Errorf("the folder for the unfinished video cannot be used: %w", err)
@@ -257,6 +258,9 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 	}
 	if j.WorkDir != "" && downloadDir == j.WorkDir && !isLive(j) {
 		args = append(args, "--keep-fragments") // see fragmentRe
+		if err := storage.NoteWorkDirUse(j.WorkDir, j.ID); err != nil {
+			log.Printf("ytdlp: job %s would start over after a crash of GoDownloader: %v", j.ID, err)
+		}
 	}
 	if continues {
 		// yt-dlp takes a file that was already complete as it is. It may have been stopped before it corrected the file.
@@ -288,6 +292,13 @@ func (e *Engine) start(ctx context.Context, j *job.Job, downloadDir string, cont
 	go func() {
 		defer close(state.finished)
 		e.runDownload(dlCtx, j.ID, state, downloadDir, args, cleanup, usageRelease)
+		if state.workDir == "" {
+			return
+		}
+		// This was no crash: files that were not sealed must not be used.
+		if err := storage.EndWorkDirUse(state.workDir); err != nil {
+			log.Printf("ytdlp: job %s: %v", j.ID, err)
+		}
 	}()
 
 	return j.ID, nil
@@ -367,7 +378,7 @@ func (e *Engine) Pause(_ context.Context, j *job.Job) error {
 	return e.waitUntilEnded(j.ID)
 }
 
-// Resume starts yt-dlp again. It continues with the unfinished files when Pause or Shutdown left usable ones.
+// Resume starts yt-dlp again. It continues with the unfinished files when Pause, Shutdown or a crash left usable ones.
 func (e *Engine) Resume(ctx context.Context, j *job.Job) error {
 	dir := j.WorkDir
 	if dir == "" {
@@ -883,7 +894,7 @@ func (e *Engine) Shutdown() {
 		select {
 		case <-state.finished:
 		case <-deadline:
-			log.Printf("ytdlp: job %s did not end in time and will start over", id)
+			log.Printf("ytdlp: job %s did not end in time; its files are not secured", id)
 			return
 		}
 	}

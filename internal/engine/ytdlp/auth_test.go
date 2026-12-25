@@ -66,6 +66,7 @@ func buildFakeYtDlp(t *testing.T) string {
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -73,6 +74,11 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 3 && os.Args[1] == "--join" {
+		file, _ := os.Create(os.Args[2])
+		_, _ = file.WriteString("half")
+		time.Sleep(time.Minute)
+	}
 	if recordPath := os.Getenv("FAKE_YTDLP_RECORD_ARGS"); recordPath != "" {
 		_ = os.WriteFile(recordPath, []byte(strings.Join(os.Args, "\n")), 0600)
 	}
@@ -192,6 +198,15 @@ func main() {
 		_ = os.Rename(outPath+".part", outPath)
 	} else {
 		_ = os.WriteFile(outPath, []byte("dummy video content"), 0600)
+	}
+	if join := os.Getenv("FAKE_YTDLP_JOIN"); join != "" {
+		// Two complete streams are being joined by another process, which writes a temporary file.
+		stream := strings.TrimSuffix(outPath, ".mp4")
+		_ = os.Rename(outPath, stream+".f137.mp4")
+		_ = os.WriteFile(stream+".f140.m4a", []byte("sound"), 0600)
+		if err := exec.Command(os.Args[0], "--join", stream+".temp.mp4").Run(); err != nil {
+			os.Exit(1)
+		}
 	}
 	if os.Getenv("FAKE_YTDLP_GARBLED") != "" {
 		fmt.Println("__GODOWNLOADER_FINAL_PATH__:" + strings.Replace(outPath, "video", "v?deo", 1))

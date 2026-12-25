@@ -93,9 +93,10 @@ func TestVideoIsPausedAndContinued(t *testing.T) {
 	}
 }
 
-// Closing GoDownloader keeps the files, a crash does not: nobody knows whether they are complete then.
+// Closing GoDownloader keeps the files. A download that was cancelled starts over, although GoDownloader did not crash and
+// Windows is still running. See TestVideoAfterACrash for a crash.
 func TestVideoAfterARestart(t *testing.T) {
-	for name, crashed := range map[string]bool{"closed": false, "crashed": true} {
+	for name, cancelled := range map[string]bool{"closed": false, "cancelled": true} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			bin, j, starts := pauseSetup(t)
@@ -104,24 +105,24 @@ func TestVideoAfterARestart(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitFor(t, e, j, "progress", loading)
-			if crashed {
-				if err := e.Cancel(ctx, j); err != nil { // ends the process without securing anything
-					t.Fatal(err)
-				}
-				if err := e.waitUntilEnded(j.ID); err != nil {
+			if cancelled {
+				if err := e.Cancel(ctx, j); err != nil {
 					t.Fatal(err)
 				}
 			}
 			e.Shutdown()
-			if sealed := storage.WorkDirSealed(j.WorkDir, j.ID); sealed == crashed {
+			if sealed := storage.WorkDirSealed(j.WorkDir, j.ID); sealed == cancelled {
 				t.Fatalf("sealed: %v", sealed)
+			}
+			if storage.WorkDirInterrupted(j.WorkDir, j.ID) {
+				t.Error("counts as a crash")
 			}
 			e = NewEngine(bin, "")
 			if err := e.Resume(ctx, j); err != nil {
 				t.Fatal(err)
 			}
 			checkVideo(t, waitFor(t, e, j, "end", completed))
-			if s := starts(); len(s) != 2 || (s[1] == "0") != crashed {
+			if s := starts(); len(s) != 2 || (s[1] == "0") != cancelled {
 				t.Errorf("starts with %q chunks", s)
 			}
 		})

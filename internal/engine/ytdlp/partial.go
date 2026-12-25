@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
+	"downloader/internal/job"
 	"downloader/internal/storage"
 )
 
@@ -70,6 +73,59 @@ func seal(workDir, jobID string) {
 	if err != nil {
 		log.Printf("ytdlp: job %s will start over, because its unfinished files could not be secured: %v", jobID, err)
 	}
+}
+
+// crashWait is how long the programs of a crashed GoDownloader may take to end.
+const crashWait = 10 * time.Second
+
+// sealAfterCrash makes the files usable that yt-dlp was writing when GoDownloader crashed, if they are intact. Otherwise it
+// leaves the folder as it is, and the download starts over.
+func sealAfterCrash(j *job.Job) {
+	if !storage.WorkDirInterrupted(j.WorkDir, j.ID) {
+		return
+	}
+	err := storage.WaitForWorkDir(j.WorkDir, j.ID, crashWait)
+	if err == nil {
+		err = dropConverted(j)
+	}
+	if err != nil {
+		log.Printf("ytdlp: job %s starts over after a crash of GoDownloader: %v", j.ID, err)
+		return
+	}
+	log.Printf("ytdlp: job %s was interrupted by a crash of GoDownloader; its files are used again", j.ID)
+	seal(j.WorkDir, j.ID)
+}
+
+// dropConverted removes every file that FFmpeg may have written. When GoDownloader crashes, Windows ends FFmpeg with the exit
+// code 0, which means success: yt-dlp could have taken an unfinished file for the joined video. The picture and the sound are
+// joined again. When they are gone already, or the video is in one file, it is loaded again.
+func dropConverted(j *job.Job) error {
+	entries, err := os.ReadDir(j.WorkDir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".godownloader-") || fragmentRe.MatchString(name) ||
+			strings.HasSuffix(name, ".part") || strings.HasSuffix(name, ".ytdl") || isStream(j, name) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(j.WorkDir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// isStream reports whether name is a complete file of only the picture or the sound: yt-dlp calls it name.f<format>.ext.
+func isStream(j *job.Job, name string) bool {
+	if j.MediaInfo == nil {
+		return false
+	}
+	stem := strings.TrimSuffix(name, filepath.Ext(name))
+	return slices.ContainsFunc(j.MediaInfo.Formats, func(f job.MediaFormat) bool {
+		return f.FormatID != "" && strings.HasSuffix(stem, ".f"+f.FormatID)
+	})
 }
 
 // keepWholeFragments removes what must not be continued: files that were being put together, and unfinished fragments. A
