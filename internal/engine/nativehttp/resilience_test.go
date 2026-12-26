@@ -215,6 +215,9 @@ func TestSmallFileUsesMoreConnectionsOnlyWhenItHelps(t *testing.T) {
 				if c.perSecond == 0 && c.limit == 0 && time.Since(began) > time.Second {
 					t.Skip("this PC is too busy to be a fast server")
 				}
+				if c.limit > 0 && time.Since(began) > 5*time.Second { // with the limit alone it takes 3.4 s
+					t.Skip("this PC is too busy to reach the speed limit")
+				}
 				t.Fatalf("%d requests", requests.Load())
 			}
 		})
