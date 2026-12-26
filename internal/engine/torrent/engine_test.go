@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"math/rand"
 	"net"
@@ -11,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,6 +126,7 @@ func newSwarm(t *testing.T, kind string, sizes map[string]int) *swarm {
 	cfg := lib.NewDefaultClientConfig()
 	local(cfg)
 	cfg.ListenPort, cfg.Seed, cfg.NoDefaultPortForwarding, cfg.DisableTrackers = 0, true, true, true
+	cfg.DisablePEX = true // it does not look for others by itself
 	cfg.DefaultStorage = nothing{}
 	if s.seeder, err = lib.NewClient(cfg); err != nil {
 		t.Fatal(err)
@@ -853,17 +856,48 @@ func TestFastDownloadIsSavedMoreOften(t *testing.T) {
 
 // Only one other person has the files, and the connection breaks. The next question to a tracker can be half an hour away.
 func TestLostConnectionIsMadeAgain(t *testing.T) {
+	t.Run("nobody is left", func(t *testing.T) { lostConnection(t, false) })
+	t.Run("somebody without the data is left", func(t *testing.T) { lostConnection(t, true) })
+}
+
+// connectOther adds somebody to the swarm who has only what this PC gives them.
+func (s *swarm) connectOther(t *testing.T) *lib.Torrent {
+	t.Helper()
+	cfg := lib.NewDefaultClientConfig()
+	local(cfg)
+	cfg.ListenPort, cfg.Seed, cfg.NoDefaultPortForwarding, cfg.DisableTrackers, cfg.DisablePEX = 0, true, true, true, true
+	cfg.DefaultStorage = storage.NewFileWithCompletion(t.TempDir(), storage.NewMapPieceCompletion())
+	client, err := lib.NewClient(cfg)
+	must(t, err)
+	t.Cleanup(func() { client.Close() })
+	mi, err := metainfo.LoadFromFile(s.file)
+	must(t, err)
+	added, err := client.AddTorrent(mi)
+	must(t, err)
+	added.DownloadAll()
+	s.announce("127.0.0.1:" + strconv.Itoa(client.LocalPort()))
+	return added
+}
+
+func lostConnection(t *testing.T, idle bool) {
 	s := newSwarm(t, "", map[string]int{"big.bin": 3 << 20})
 	relay, err := net.Listen("tcp", "127.0.0.1:0")
 	must(t, err)
 	defer relay.Close()
 	seeder := s.peers[0]
 	var broken atomic.Int32
+	var other atomic.Pointer[lib.Torrent]
+	start := time.Now()
 	go func() {
 		for {
 			conn, err := relay.Accept()
 			if err != nil {
 				return
+			}
+			for end := time.Now().Add(10 * time.Second); idle && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				if o := other.Load(); o != nil && o.Stats().ActivePeers > 0 {
+					break // the seeder is lost while somebody else is connected
+				}
 			}
 			target, err := net.Dial("tcp", seeder)
 			if err != nil {
@@ -874,8 +908,8 @@ func TestLostConnectionIsMadeAgain(t *testing.T) {
 			go func() {
 				defer conn.Close()
 				defer target.Close()
-				if broken.Load() < 2 {
-					_, _ = io.CopyN(conn, target, 300<<10)
+				if broken.Load() < 2 || time.Since(start) < time.Second { // longer than the library tries by itself
+					_, _ = io.CopyN(conn, target, 100<<10)
 					broken.Add(1)
 					return
 				}
@@ -886,12 +920,104 @@ func TestLostConnectionIsMadeAgain(t *testing.T) {
 	s.mu.Lock()
 	s.peers = []string{relay.Addr().String()}
 	s.mu.Unlock()
+	if idle {
+		other.Store(s.connectOther(t))
+	}
 	e, dir := newEngine(t, t.TempDir()), t.TempDir()
 	j := s.addFile(t, e, "job_1", dir)
 	must(t, e.Resume(ctx, j))
 	inState(t, e, j, stateSeeding)
 	s.check(t, filepath.Join(dir, "Pictures"), "big.bin")
-	if broken.Load() != 2 {
+	if broken.Load() < 2 { // two connections can break at the same time
 		t.Errorf("the connection broke %d times", broken.Load())
+	}
+}
+
+// Whoever sees that a torrent stopped by itself can start it again at once. Its connection must count as ended by then, or
+// the start does nothing and the torrent stands still.
+func TestStartRightAfterAnError(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"a.bin": 100 << 10})
+	e := newEngine(t, t.TempDir())
+	j := s.addFile(t, e, "job_1", t.TempDir())
+	it, _ := e.find(j.EngineID)
+	for range 20 {
+		must(t, e.Resume(ctx, j))
+		it.mu.Lock()
+		r := it.run
+		it.mu.Unlock()
+		if r == nil {
+			t.Fatal("the torrent is not connected after the start")
+		}
+		go it.fail(r, os.ErrPermission)
+		for seen := false; !seen; {
+			it.mu.Lock()
+			if seen = it.rec.Failure != ""; seen && !r.over.Load() {
+				it.mu.Unlock()
+				t.Fatal("the error is visible before the connection has ended")
+			}
+			it.mu.Unlock()
+		}
+	}
+	must(t, e.Resume(ctx, j))
+	inState(t, e, j, stateSeeding)
+}
+
+// Many addresses that never answer do not push out the one that did.
+func TestAddressThatWorkedIsRemembered(t *testing.T) {
+	var m peerMemory
+	addresses := func(from int) (peers []lib.PeerInfo) {
+		for i := range 3 * manyPeers {
+			peers = append(peers, lib.PeerInfo{Addr: lib.StringAddr("192.0.2.1:" + strconv.Itoa(from+i))})
+		}
+		return peers
+	}
+	remember(&m.heard, addresses(1)...)
+	m.connecting(&lib.Peer{RemoteAddr: lib.StringAddr("192.0.2.2:1")})
+	remember(&m.heard, addresses(10000)...)
+	if len(m.worked) != 1 || len(m.heard) != manyPeers {
+		t.Fatalf("%d worked, %d heard", len(m.worked), len(m.heard))
+	}
+}
+
+// Data that arrives while the user pauses is not an error of the torrent.
+func TestDataAfterTheEndIsNoError(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"a.bin": 100 << 10})
+	e := newEngine(t, t.TempDir())
+	j := s.addFile(t, e, "job_1", t.TempDir())
+	must(t, e.Resume(ctx, j))
+	it, _ := e.find(j.EngineID)
+	it.mu.Lock()
+	r := it.run
+	it.mu.Unlock()
+	it.fail(r, fmt.Errorf("writing chunk: %w", errStoreClosed))
+	must(t, e.Pause(ctx, j))
+	if got := status(t, e, j); got.RawState == stateError {
+		t.Fatalf("the pause became an error: %s", got.Error)
+	}
+}
+
+func TestChangesWhileConnecting(t *testing.T) {
+	s := newSwarm(t, "", map[string]int{"a.bin": 100 << 10})
+	e := newEngine(t, t.TempDir())
+	j := s.addFile(t, e, "job_1", t.TempDir())
+	e.adjust = func(cfg *lib.ClientConfig) {
+		local(cfg)
+		must(t, e.SetDownloadLimit(ctx, j, 1000))
+		must(t, e.SetUploadLimit(ctx, j, 2000))
+		must(t, e.AddTrackers(ctx, j, []string{"http://192.168.7.7:99/announce"}))
+	}
+	must(t, e.Resume(ctx, j))
+	it, _ := e.find(j.EngineID)
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	r := it.run
+	if r == nil || r.down.Limit() != 1000 || r.up.Limit() != 2000 {
+		t.Fatal("the limits are not used")
+	}
+	mi := r.torrent.Metainfo()
+	if !r.gate.in(r.gate.user, "192.168.7.7:99") || !slices.ContainsFunc(mi.AnnounceList, func(tier []string) bool {
+		return slices.Contains(tier, "http://192.168.7.7:99/announce")
+	}) {
+		t.Fatalf("the tracker is not used: %v", mi.AnnounceList)
 	}
 }

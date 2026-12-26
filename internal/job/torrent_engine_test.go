@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"downloader/internal/networkpolicy"
 	"downloader/internal/settings"
@@ -490,5 +491,77 @@ func TestQBittorrentMattersOnlyToSomeoneWhoUsesIt(t *testing.T) {
 	}
 	if got := targets(); !m.UsesQBittorrent(ctx) || !slices.Equal(got, []string{"qbittorrent unavailable"}) {
 		t.Fatalf("the saved choice counts at once: %v", got)
+	}
+}
+
+// A torrent can finish at the moment the user pauses or cancels it. The engine has stopped or removed it by then.
+func TestTorrentFinishesWhileTheUserStopsIt(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T, status JobStatus) (*Manager, *ownTorrentEngine, *Job) {
+		m, own, _, _ := setupTwoTorrentEngines(t)
+		j := &Job{ID: "a", Type: TypeTorrent, Engine: "torrent", EngineID: "hash", Status: status, SeedAfterComplete: true, Source: testMagnet,
+			SeedingPolicy: networkpolicy.SeedingPolicy{Mode: networkpolicy.SeedingModeUnlimited}}
+		_ = m.repo.Create(ctx, j)
+		_ = m.torrentRepo.CreateTorrentJob(ctx, &TorrentJobRecord{JobID: "a", InfoHash: "hash", SeedAfterComplete: true, SeedingPolicy: j.SeedingPolicy})
+		m.addActive(j)
+		return m, own, j
+	}
+	stopped := &EngineStatus{Status: StatusCompleted, Progress: 100}
+	resumes := func(own *ownTorrentEngine) (n int) {
+		for _, call := range own.noted() {
+			if call == "resume hash" {
+				n++
+			}
+		}
+		return n
+	}
+
+	// Paused, or the limit was raised just after it was reached: the job says Seeding, so the torrent has to go on.
+	for _, status := range []JobStatus{StatusDownloading, StatusSeeding} {
+		m, own, j := setup(t, status)
+		snapshot := *j
+		m.UpdateJobFromEngine(ctx, &snapshot, stopped, false)
+		for deadline := time.Now().Add(10 * time.Second); resumes(own) == 0; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: the torrent stays stopped", status)
+			}
+		}
+		again, _ := m.repo.GetByID(ctx, "a")
+		m.UpdateJobFromEngine(ctx, again, stopped, false)
+		time.Sleep(50 * time.Millisecond)
+		if got, _ := m.repo.GetByID(ctx, "a"); got.Status != StatusSeeding || resumes(own) != 1 {
+			t.Fatalf("%s: got %s, started %d times", status, got.Status, resumes(own))
+		}
+	}
+
+	// The user ended the seeding before the engine was asked.
+	m, own, j := setup(t, StatusSeeding)
+	lock := m.terminalLock("a")
+	lock.Lock()
+	snapshot := *j
+	m.UpdateJobFromEngine(ctx, &snapshot, stopped, false)
+	ended := *j
+	ended.Status = StatusCompleted
+	_ = m.repo.Update(ctx, &ended)
+	lock.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	if n := resumes(own); n != 0 {
+		t.Fatalf("a torrent that ended was started %d times", n)
+	}
+
+	m, _, _ = setup(t, StatusDownloading)
+	m.repo.(*fakeJobRepository).beforeUpdateIfStatus = func(j *Job, _ JobStatus) {
+		if j.Status == StatusCancelled { // the monitor was quicker
+			seeding := *j
+			seeding.Status = StatusSeeding
+			_ = m.repo.Update(ctx, &seeding)
+		}
+	}
+	got, err := m.Cancel(ctx, "a")
+	if err != nil || got.Status != StatusCompleted {
+		t.Fatalf("got %+v (%v)", got, err)
+	}
+	if stored, _ := m.repo.GetByID(ctx, "a"); stored.Status != StatusCompleted || stored.EngineCleanupPending {
+		t.Fatalf("stored %+v", stored)
 	}
 }

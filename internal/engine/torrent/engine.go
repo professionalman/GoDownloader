@@ -152,6 +152,9 @@ func (it *item) reconnect(jobID string, conn connection, broken bool) error {
 	running := it.run != nil && !it.run.over.Load()
 	it.mu.Unlock()
 	it.shut()
+	it.mu.Lock()
+	running = running && !it.rec.Stopped // it can have stopped by itself meanwhile
+	it.mu.Unlock()
 	if !running || broken {
 		return nil
 	}
@@ -548,9 +551,8 @@ func (e *Engine) AddTrackers(_ context.Context, j *job.Job, trackers []string) e
 			}
 		}
 		it.rec.Trackers = append(it.rec.Trackers, added...)
-		if r := it.run; r != nil && len(added) > 0 {
-			r.gate.allow(added...)
-			r.torrent.AddTrackers(r.conn.trackers([][]string{added}, true))
+		if it.run != nil {
+			it.run.addTrackers(added)
 		}
 	})
 }

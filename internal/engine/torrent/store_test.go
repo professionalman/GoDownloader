@@ -212,6 +212,34 @@ func TestCrashWhileAFileGetsItsName(t *testing.T) {
 	_, _ = s.close()
 }
 
+// The same for a file without content.
+func TestCrashWhileAnEmptyFileGetsItsName(t *testing.T) {
+	info := multi("t", file(0, "empty.txt"), file(16, "a.bin"))
+	info.PieceLength, info.Pieces = 16, make([]byte, 20)
+	files, dir := layout(info, free), t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "t"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"empty.txt", "empty.txt" + partSuffix} {
+		if err := os.WriteFile(filepath.Join(dir, "t", name), nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := newStore(dir, filepath.Join(t.TempDir(), "h"), info, files, []bool{true, true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePieces(t, s, bytes.Repeat([]byte("x"), 16))
+	finishAll(t, s)
+	if !s.finished() {
+		t.Error("not finished")
+	}
+	_, _ = s.close()
+	if _, err := os.Stat(filepath.Join(dir, "t", "empty.txt"+partSuffix)); err == nil {
+		t.Error("the unfinished name is still there")
+	}
+}
+
 // A file somebody put there meanwhile is not overwritten.
 func TestForeignFileIsKept(t *testing.T) {
 	data := bytes.Repeat([]byte("x"), 16)

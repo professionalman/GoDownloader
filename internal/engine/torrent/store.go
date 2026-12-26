@@ -428,9 +428,7 @@ func (s *store) finish(f *storedFile) error {
 	}
 	// The empty file reserves the name, so that a file somebody else puts there at this moment is not overwritten. One
 	// can be left from a crash at this point.
-	switch size, _ := sizeOf(f.path); {
-	case size == 0 && f.length > 0:
-	default:
+	if size, _ := sizeOf(f.path); size != 0 {
 		reserved, err := os.OpenFile(f.path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
 			return err

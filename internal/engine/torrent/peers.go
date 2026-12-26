@@ -12,6 +12,7 @@ import (
 
 const (
 	fewPeers     = 5 // with more connections nobody has to be remembered
+	manyPeers    = 200
 	maxRedialGap = 2 * time.Minute
 )
 
@@ -19,23 +20,31 @@ const (
 // again only when the tracker allows it, often after half an hour. A torrent that few people have would wait that long after
 // every broken connection.
 type peerMemory struct {
-	mu    sync.Mutex
-	known map[string]lib.PeerInfo
+	mu     sync.Mutex
+	worked map[string]lib.PeerInfo // this PC was connected to them
+	heard  map[string]lib.PeerInfo // nobody knows whether they answer
 
-	lonely time.Time // since when nobody is connected; these two are used by the loop only
-	gap    time.Duration
+	received int64     // these are used by the loop only
+	idle     time.Time // since when nothing arrives
+	gap      time.Duration
 }
 
-func (m *peerMemory) add(peers ...lib.PeerInfo) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.known == nil {
-		m.known = map[string]lib.PeerInfo{}
+func remember(m *map[string]lib.PeerInfo, peers ...lib.PeerInfo) {
+	if *m == nil {
+		*m = map[string]lib.PeerInfo{}
 	}
 	for _, p := range peers {
-		if p.Addr != nil && p.Source != lib.PeerSourceIncoming && len(m.known) < 200 {
-			m.known[p.Addr.String()] = p
+		if p.Addr == nil || p.Source == lib.PeerSourceIncoming {
+			continue
 		}
+		key := p.Addr.String()
+		if _, known := (*m)[key]; !known && len(*m) >= manyPeers {
+			for old := range *m { // any one
+				delete(*m, old)
+				break
+			}
+		}
+		(*m)[key] = p
 	}
 }
 
@@ -44,18 +53,28 @@ func (m *peerMemory) connecting(p *lib.Peer) {
 	switch p.RemoteAddr.(type) {
 	case *net.TCPAddr, *net.UDPAddr: // from outside: nobody listens at this address
 	default:
-		m.add(lib.PeerInfo{Addr: p.RemoteAddr})
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		remember(&m.worked, lib.PeerInfo{Addr: p.RemoteAddr})
 	}
 }
 
-// reconnect tries the known addresses again when a torrent that needs data has lost everybody.
+// reconnect tries the known addresses again when a torrent that needs data gets none, because it lost everybody or because
+// the few who are left do not have it.
 func (m *peerMemory) reconnect(t *lib.Torrent, interval time.Duration) {
 	stats := t.Stats()
-	if stats.ActivePeers < fewPeers {
-		m.add(t.KnownSwarm()...)
+	if stats.ActivePeers >= fewPeers {
+		m.idle = time.Time{}
+		return
 	}
-	if stats.ActivePeers > 0 {
-		m.lonely = time.Time{}
+	swarm := t.KnownSwarm()
+	m.mu.Lock()
+	remember(&m.heard, swarm...)
+	m.mu.Unlock()
+
+	received := stats.BytesReadUsefulData.Int64()
+	if stats.ConnectedSeeders > 0 || received != m.received {
+		m.received, m.idle = received, time.Time{}
 		if stats.ConnectedSeeders > 0 {
 			m.gap = 0
 		}
@@ -65,15 +84,15 @@ func (m *peerMemory) reconnect(t *lib.Torrent, interval time.Duration) {
 		return
 	}
 	now := time.Now()
-	if m.lonely.IsZero() {
-		m.lonely = now
+	if m.idle.IsZero() {
+		m.idle = now
 	}
-	if m.gap = max(m.gap, 5*interval); now.Sub(m.lonely) < m.gap {
+	if m.gap = max(m.gap, 5*interval); now.Sub(m.idle) < m.gap {
 		return
 	}
-	m.lonely, m.gap = now, min(2*m.gap, maxRedialGap)
+	m.idle, m.gap = now, min(2*m.gap, maxRedialGap)
 	m.mu.Lock()
-	peers := slices.Collect(maps.Values(m.known))
+	peers := slices.AppendSeq(slices.Collect(maps.Values(m.worked)), maps.Values(m.heard)) // the library dials in this order
 	m.mu.Unlock()
 	t.AddPeers(peers)
 }

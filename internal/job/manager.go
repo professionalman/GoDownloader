@@ -58,6 +58,7 @@ type Manager struct {
 	pendingMediaAnalysisResumptions []string
 	appliedLimits                   map[string]int64
 	terminalLocks                   map[string]*sync.Mutex
+	seedingContinued                map[string]time.Time // see continueSeeding
 	reconcileCancel                 context.CancelFunc
 	reconcilerRunning               atomic.Bool
 	stopping                        atomic.Bool // set by SignalStop: work that ends now was not cancelled by the user
@@ -2637,6 +2638,9 @@ func (m *Manager) cancel(ctx context.Context, id string, attempt int) (*Job, err
 	}
 	if !won {
 		stateLock.Unlock()
+		if finished, err := m.finishedInsteadOfCancelled(ctx, id); finished != nil || err != nil {
+			return finished, err
+		}
 		if attempt >= maxCancelAttempts {
 			return nil, &AppError{Code: ErrInvalidJobState, Message: "job state changed during cancellation; retry the cancel"}
 		}
@@ -3541,6 +3545,7 @@ func (m *Manager) applyEngineStatus(ctx context.Context, j *Job, status *EngineS
 					m.scheduler.Kick()
 				}
 			}
+			m.continueSeeding(ctx, j)
 			return
 		}
 		m.forgetEarlierFile(ctx, j, status)

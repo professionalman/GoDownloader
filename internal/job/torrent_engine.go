@@ -229,3 +229,54 @@ func (m *Manager) continueTorrentAfterRestart(ctx context.Context, j *Job, engin
 	}
 	return true
 }
+
+// continueSeeding starts a finished torrent of the built-in engine again when its job goes on seeding. It is stopped when the
+// user paused the download at the moment it finished, or raised the limit just after the engine had reached the old one.
+// The engine needs a moment to connect, so the caller does not wait.
+func (m *Manager) continueSeeding(ctx context.Context, j *Job) {
+	engine, _ := m.engines.Get(j.Engine)
+	if _, ok := engine.(ITorrentPolicyReceiver); !ok {
+		return
+	}
+	m.mu.Lock()
+	last, again := m.seedingContinued[j.ID]
+	if again && time.Since(last) < 30*time.Second { // still connecting, or it did not work
+		m.mu.Unlock()
+		return
+	}
+	if m.seedingContinued == nil {
+		m.seedingContinued = map[string]time.Time{}
+	}
+	m.seedingContinued[j.ID] = time.Now()
+	m.mu.Unlock()
+
+	id, ctx := j.ID, context.WithoutCancel(ctx)
+	go func() {
+		lock := m.terminalLock(id) // the user can end the seeding meanwhile
+		lock.Lock()
+		defer lock.Unlock()
+		current, err := m.repo.GetByID(ctx, id)
+		if err != nil || current == nil || current.Status != StatusSeeding {
+			return
+		}
+		if err := engine.Resume(ctx, current); err != nil {
+			log.Printf("torrent of job %s could not go on seeding: %v", id, err)
+		}
+	}()
+}
+
+// finishedInsteadOfCancelled completes a torrent that finished while it was cancelled. The engine has already removed it, so it
+// cannot be seeded, and its files are complete. It returns nil when that is not what happened.
+func (m *Manager) finishedInsteadOfCancelled(ctx context.Context, id string) (*Job, error) {
+	j, err := m.getJobOrError(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if !isTorrentJob(j) || j.Status != StatusSeeding {
+		return nil, nil
+	}
+	if err := m.finalizeCompletedTorrentWithReason(ctx, j, "policy_none"); err != nil {
+		return nil, asAppError(err, "the download has finished, but this could not be saved")
+	}
+	return j, nil
+}

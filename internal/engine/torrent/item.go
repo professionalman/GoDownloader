@@ -69,7 +69,7 @@ type run struct {
 
 	quit    chan struct{}
 	stopped chan struct{}
-	over    atomic.Bool // ended by itself; only the client has to be closed
+	over    atomic.Bool // ended by itself; only the client has to be closed. Set together with the state, under item.mu
 
 	// Guarded by item.mu:
 	last              time.Time
@@ -173,16 +173,15 @@ func (it *item) start() error {
 	it.rec.Stopped, it.rec.Failure = false, ""
 	err := it.save()
 	r := it.run
+	ended := r != nil && r.over.Load()
 	it.mu.Unlock()
 	if err != nil {
 		return fmt.Errorf("the torrent cannot be started: %w", err)
 	}
-	if r != nil {
-		if !r.over.Load() {
-			return nil
-		}
-		it.shut()
+	if r != nil && !ended {
+		return nil
 	}
+	it.shut()
 	return it.open()
 }
 
@@ -292,10 +291,22 @@ func (it *item) connect() error {
 	connected = true
 	it.mu.Lock()
 	it.run = r
+	// What the user changed while the torrent was connecting:
+	setLimit(r.down, it.rec.DownloadLimit)
+	setLimit(r.up, it.rec.UploadLimit)
+	r.addTrackers(it.rec.Trackers[len(rec.Trackers):])
 	it.complete = it.complete && r.store != nil && r.store.finished() // files can be gone since the last look
 	it.mu.Unlock()
 	go it.loop(r)
 	return nil
+}
+
+// addTrackers adds trackers the user entered; nothing is ever taken away from their list.
+func (r *run) addTrackers(added []string) {
+	if len(added) > 0 {
+		r.gate.allow(added...)
+		r.torrent.AddTrackers(r.conn.trackers([][]string{added}, true))
+	}
 }
 
 func priorityOf(p job.TorrentFilePriority) lib.PiecePriority {
@@ -434,7 +445,6 @@ func (it *item) shut() {
 
 // end disconnects a run that is over, unless the user was quicker.
 func (it *item) end(r *run) {
-	r.over.Store(true)
 	go func() {
 		it.op.Lock()
 		defer it.op.Unlock()
@@ -448,6 +458,9 @@ func (it *item) end(r *run) {
 }
 
 func (it *item) fail(r *run, err error) {
+	if errors.Is(err, errStoreClosed) {
+		return // data that arrives while the torrent is disconnected; it is loaded again later
+	}
 	message := err.Error()
 	if osfile.IsDiskFull(err) {
 		message = "There is not enough space on the drive."
@@ -458,6 +471,7 @@ func (it *item) fail(r *run, err error) {
 		return
 	}
 	it.rec.Failure, it.rec.Stopped = message, true
+	r.over.Store(true)
 	it.mu.Unlock()
 	log.Printf("torrent %s stopped: %v", it.rec.Hash, err)
 	it.end(r)
@@ -508,7 +522,9 @@ func (it *item) contentKnown(r *run) {
 	}
 	if err == nil {
 		it.rec.Stopped = true
-		err = it.save()
+		if err = it.save(); err == nil {
+			r.over.Store(true)
+		}
 	}
 	it.mu.Unlock()
 	if err != nil {
@@ -588,6 +604,9 @@ func (it *item) advance(r *run) {
 	if finished || enough || time.Since(r.saved) >= 2*checkpointInterval {
 		r.saved = time.Now()
 		err = it.save()
+	}
+	if enough && err == nil {
+		r.over.Store(true)
 	}
 	it.mu.Unlock()
 	if err != nil {
@@ -679,6 +698,7 @@ func (it *item) choose(selections []job.TorrentFileSelection) error {
 	it.rec.Priorities, it.rec.Done = priorities, false
 	it.recount()
 	err := it.save()
+	running = running && !it.rec.Stopped // it can have stopped by itself meanwhile
 	it.mu.Unlock()
 	if err != nil || !running {
 		return err
