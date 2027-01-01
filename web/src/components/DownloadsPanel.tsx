@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useCallback, useState, useMemo } from 'react';
 import { ListX, Search, X } from 'lucide-react';
 import type { Job, JobStatus, QueueSnapshot, BulkAction } from '../types';
 import type { DownloadFilter } from '../downloadUi';
@@ -22,6 +22,8 @@ const CARDS_PER_STEP = 100;
 const UNFINISHED: readonly JobStatus[] = ['queued', 'analyzing', 'downloading', 'processing'];
 
 interface DownloadsPanelProps {
+  /** Another view is shown. Only cards with open details stay, so that a running comparison goes on. */
+  hidden?: boolean;
   jobs: Job[];
   initialLoading: boolean;
   selectedIds: Set<string>;
@@ -74,6 +76,16 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
   const [filter, setFilter] = useState<DownloadFilter>('All');
   const [query, setQuery] = useState('');
   const [cardLimit, setCardLimit] = useState(CARDS_PER_STEP);
+  const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
+
+  const handleDetailsOpen = useCallback((id: string, open: boolean) => {
+    setOpenIds((current) => {
+      const next = new Set(current);
+      if (open) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }, []);
 
   const changeFilter = (next: DownloadFilter) => {
     setFilter(next);
@@ -119,7 +131,14 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
       ),
     [props.jobs, filter, query]
   );
-  const visibleJobs = useMemo(() => matchingJobs.slice(0, cardLimit), [matchingJobs, cardLimit]);
+  const visibleJobs = useMemo(
+    () => (props.hidden ? [] : matchingJobs.slice(0, cardLimit)),
+    [props.hidden, matchingJobs, cardLimit]
+  );
+  const hiddenJobs = useMemo(() => {
+    const visibleIds = new Set(visibleJobs.map((job) => job.id));
+    return props.jobs.filter((job) => openIds.has(job.id) && !visibleIds.has(job.id));
+  }, [props.jobs, visibleJobs, openIds]);
   const hiddenCount = matchingJobs.length - visibleJobs.length;
   const finishedCount = counts.Completed + counts.Cancelled;
 
@@ -165,7 +184,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
   };
 
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-2.5" hidden={props.hidden}>
       {/* Transfer summary card */}
       <div
         className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-1.5 rounded-lg border border-border bg-surface px-3 py-2"
@@ -311,10 +330,12 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
             />
           ))}
         </div>
-      ) : visibleJobs.length > 0 ? (
+      ) : (
         <>
           <JobList
             jobs={visibleJobs}
+            hiddenJobs={hiddenJobs}
+            onDetailsOpen={handleDetailsOpen}
             selectedIds={props.selectedIds}
             queueByJobId={queueByJobId}
             hoursBeginAt={props.queueSnapshot?.hoursBeginAt}
@@ -344,22 +365,23 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
               Show {Math.min(hiddenCount, CARDS_PER_STEP)} more
             </button>
           )}
-        </>
-      ) : (
-        <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-surface/50 py-12 text-center">
-          <p className="text-sm font-medium text-muted-foreground">
-            {getEmptyStateMessage()}
-          </p>
-          {query.trim() && (
-            <button
-              type="button"
-              className="mt-2 text-xs text-primary hover:underline"
-              onClick={() => changeQuery('')}
-            >
-              Clear search filter
-            </button>
+          {visibleJobs.length === 0 && (
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-surface/50 py-12 text-center">
+              <p className="text-sm font-medium text-muted-foreground">
+                {getEmptyStateMessage()}
+              </p>
+              {query.trim() && (
+                <button
+                  type="button"
+                  className="mt-2 text-xs text-primary hover:underline"
+                  onClick={() => changeQuery('')}
+                >
+                  Clear search filter
+                </button>
+              )}
+            </div>
           )}
-        </div>
+        </>
       )}
 
       {/* Bulk Action Floating Bar */}

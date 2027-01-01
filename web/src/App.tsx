@@ -572,43 +572,42 @@ function App() {
           />
         </div>
 
-        {viewMode === 'downloads' ? (
-          <>
-            {!recoveryDismissed && recoverySummary && (
-              <RecoveryBanner summary={recoverySummary} onDismiss={() => setRecoveryDismissed(true)} />
-            )}
+        {viewMode === 'downloads' && !recoveryDismissed && recoverySummary && (
+          <RecoveryBanner summary={recoverySummary} onDismiss={() => setRecoveryDismissed(true)} />
+        )}
 
-            <DownloadsPanel
-              jobs={jobs}
-              initialLoading={initialLoading || (loadFailed && jobs.length === 0)}
-              selectedIds={selectedIds}
-              queueSnapshot={queueSnapshot}
-              categoryNames={categoryNames}
-              onToggleSelect={handleToggleSelect}
-              onSelectVisible={handleSelectVisible}
-              onDeselectVisible={handleDeselectVisible}
-              onBulkAction={handleBulkAction}
-              onClearSelection={handleClearSelection}
-              onClearFinished={handleClearFinished}
-              shutdownPlanned={shutdownPlan?.enabled}
-              onPlanShutdown={hasShutdown() ? handlePlanShutdown : undefined}
-              onRunNow={handleRunNow}
-              onCancel={handleCancel}
-              onPause={handlePause}
-              onResume={handleResume}
-              onRetry={handleRetry}
-              onNewLink={setNewLinkJobId}
-              onDelete={setDeleteJobId}
-              onOpenFolder={handleOpenFolder}
-              onShowFile={hasDesktopFiles() ? handleShowFile : undefined}
-              onSelectFormat={setFormatJobId}
-              onSelectTorrentFiles={setTorrentJobId}
-              onStopSeeding={handleStopSeeding}
-              onJobUpdated={handleJobUpdated}
-              onOpenSettings={openSettings}
-            />
-          </>
-        ) : (
+        <DownloadsPanel
+          hidden={viewMode !== 'downloads'}
+          jobs={jobs}
+          initialLoading={initialLoading || (loadFailed && jobs.length === 0)}
+          selectedIds={selectedIds}
+          queueSnapshot={queueSnapshot}
+          categoryNames={categoryNames}
+          onToggleSelect={handleToggleSelect}
+          onSelectVisible={handleSelectVisible}
+          onDeselectVisible={handleDeselectVisible}
+          onBulkAction={handleBulkAction}
+          onClearSelection={handleClearSelection}
+          onClearFinished={handleClearFinished}
+          shutdownPlanned={shutdownPlan?.enabled}
+          onPlanShutdown={hasShutdown() ? handlePlanShutdown : undefined}
+          onRunNow={handleRunNow}
+          onCancel={handleCancel}
+          onPause={handlePause}
+          onResume={handleResume}
+          onRetry={handleRetry}
+          onNewLink={setNewLinkJobId}
+          onDelete={setDeleteJobId}
+          onOpenFolder={handleOpenFolder}
+          onShowFile={hasDesktopFiles() ? handleShowFile : undefined}
+          onSelectFormat={setFormatJobId}
+          onSelectTorrentFiles={setTorrentJobId}
+          onStopSeeding={handleStopSeeding}
+          onJobUpdated={handleJobUpdated}
+          onOpenSettings={openSettings}
+        />
+
+        {viewMode === 'queue' && (
           <QueueSection
             snapshot={queueSnapshot}
             onSetPriority={handleSetPriority}
