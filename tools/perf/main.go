@@ -3,12 +3,13 @@
 //
 //	go run ./tools/perf -out perf.json            measure and save
 //	go run ./tools/perf -compare perf.json        measure and compare with saved values of the SAME PC
+//	go run ./tools/perf -aria2 aria2c.exe         compare with aria2, also with files from the internet: -link <address>
+//	go run ./tools/perf -link <address>           only load this file, as often as -runs says
 //
 // Exit code 1 means that a value is clearly worse than the saved one. Close other programs before measuring.
 package main
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -17,15 +18,10 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/rand/v2"
-	"net/http"
-	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -70,9 +66,37 @@ func main() {
 	compare := flag.String("compare", "", "file with earlier results of the same PC")
 	runs := flag.Int("runs", 3, "repetitions of each download; the middle one counts")
 	serve := flag.Bool("serve", false, "internal: be the file server")
+	aria2c := flag.String("aria2", "", "the program aria2c, to compare with")
+	allocation := flag.String("allocation", "none", "with -aria2: its setting --file-allocation. Its own default, prealloc, writes the whole file twice")
+	only := flag.String("only", "", "with -aria2: only the comparisons whose name contains this")
+	connections := flag.Int("connections", 4, "with -link: connections of each download")
+	local := flag.Bool("local", true, "with -aria2: load from a server on this PC, too")
+	var links []string
+	flag.Func("link", "load this file from the internet (can be used several times)", func(link string) error {
+		links = append(links, link)
+		return nil
+	})
 	flag.Parse()
-	if *serve {
-		serveFiles()
+	if *serve || *aria2c != "" || links != nil {
+		err := error(nil)
+		if *serve {
+			err = serveFiles()
+		} else {
+			fights := make([]duel, 0, len(duels)+len(links))
+			for _, d := range duels {
+				if *local && *aria2c != "" && strings.Contains(d.name, *only) {
+					fights = append(fights, d)
+				}
+			}
+			for _, link := range links {
+				fights = append(fights, duel{name: link, connections: *connections, files: 1, size: -1})
+			}
+			err = compareWithAria2(*aria2c, *allocation, fights, max(*runs, 1))
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "perf:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	ok, err := run(*out, *compare, max(*runs, 1))
@@ -165,7 +189,7 @@ func measure(runs int) (*report, error) {
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(os.Stderr)
 
-	url, stopServer, err := startServer()
+	url, _, stopServer, err := startServer()
 	if err != nil {
 		return nil, err
 	}
@@ -233,11 +257,11 @@ func measure(runs int) (*report, error) {
 	for _, connections := range []int{1, 4} {
 		var speeds, costs, peaks []float64
 		for i := range runs {
-			peak := watchMemory()
+			peak := watchMemory(privateMemory)
 			cpu, begin := cpuTime(), time.Now()
 			ids, err := c.add(ctx, connections, fmt.Sprintf("%s/%d/large-%d-%d.bin", url, largeSize, connections, i))
 			if err == nil {
-				err = c.finish(ctx, ids, largeSize)
+				err = c.finish(ctx, ids, largeSize, giveUp)
 			}
 			peaks = append(peaks, peak()/(1<<20))
 			if err != nil {
@@ -270,7 +294,7 @@ func measure(runs int) (*report, error) {
 			return nil, err
 		}
 		adds = append(adds, ms(time.Since(begin))/smallFiles)
-		if err := c.finish(ctx, ids, smallSize); err != nil {
+		if err := c.finish(ctx, ids, smallSize, giveUp); err != nil {
 			return nil, err
 		}
 		times = append(times, time.Since(begin).Seconds())
@@ -316,7 +340,7 @@ func (c *running) close() error {
 
 func (c *running) add(ctx context.Context, connections int, urls ...string) ([]string, error) {
 	policy := &networkpolicy.JobNetworkPolicyOverride{DirectConnections: &networkpolicy.DirectConnectionPolicy{
-		Split: connections, MaxConnectionsPerServer: connections, MinSplitSizeBytes: 20 << 20}}
+		Split: connections, MaxConnectionsPerServer: connections, MinSplitSizeBytes: minSplit}}
 	ids := make([]string, 0, len(urls))
 	for _, url := range urls {
 		j, err := c.core.Manager().CreateWithOptions(ctx, url, job.CreateOptions{NetworkPolicy: policy})
@@ -328,9 +352,10 @@ func (c *running) add(ctx context.Context, connections int, urls ...string) ([]s
 	return ids, nil
 }
 
-// finish waits for the downloads and checks the size of the files. Their content is the subject of tools/soak.
-func (c *running) finish(ctx context.Context, ids []string, size int64) error {
-	deadline := time.Now().Add(giveUp)
+// finish waits for the downloads and checks the size of the files, unless it is negative. Their content is the subject of
+// tools/soak.
+func (c *running) finish(ctx context.Context, ids []string, size int64, limit time.Duration) error {
+	deadline := time.Now().Add(limit)
 	for _, id := range ids {
 		for {
 			j, err := c.core.Manager().Get(ctx, id)
@@ -338,7 +363,7 @@ func (c *running) finish(ctx context.Context, ids []string, size int64) error {
 				return err
 			}
 			if j.Status == job.StatusCompleted {
-				if info, err := os.Stat(j.FinalPath); err != nil || info.Size() != size {
+				if info, err := os.Stat(j.FinalPath); err != nil || (size >= 0 && info.Size() != size) {
 					return fmt.Errorf("%s is wrong: %v", j.FinalPath, err)
 				}
 				break
@@ -425,16 +450,16 @@ func fillHistory(ctx context.Context, root, dir string) error {
 }
 
 // watchMemory notes the highest use of memory until the returned function is called.
-func watchMemory() func() float64 {
+func watchMemory(memory func() float64) func() float64 {
 	stop, result := make(chan struct{}), make(chan float64)
 	go func() {
 		tick := time.NewTicker(50 * time.Millisecond)
 		defer tick.Stop()
-		highest := privateMemory()
+		highest := memory()
 		for {
 			select {
 			case <-tick.C:
-				highest = max(highest, privateMemory())
+				highest = max(highest, memory())
 			case <-stop:
 				result <- highest
 				return
@@ -449,60 +474,4 @@ func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond)
 func middle(values []float64) float64 {
 	slices.Sort(values)
 	return values[len(values)/2]
-}
-
-// startServer runs this program a second time as the file server, so that its work is not counted.
-func startServer() (string, func(), error) {
-	self, err := os.Executable()
-	if err != nil {
-		return "", nil, err
-	}
-	cmd := exec.Command(self, "-serve")
-	in, err := cmd.StdinPipe() // it ends when this pipe closes, also when this process is killed
-	if err != nil {
-		return "", nil, err
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return "", nil, err
-	}
-	stop := func() { _ = in.Close(); _ = cmd.Wait() }
-	line, err := bufio.NewReader(stdout).ReadString('\n')
-	if err != nil {
-		stop()
-		return "", nil, fmt.Errorf("the file server does not start: %w", err)
-	}
-	return strings.TrimSpace(line), stop, nil
-}
-
-// serveFiles answers /<size>/<name> with that many bytes, until the standard input ends.
-func serveFiles() {
-	block := make([]byte, 1<<20)
-	_, _ = rand.NewChaCha8([32]byte{1}).Read(block)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		size, err := strconv.ParseInt(strings.Split(r.URL.Path, "/")[1], 10, 64)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("ETag", strconv.Quote(r.URL.Path))
-		http.ServeContent(w, r, "", time.Time{}, io.NewSectionReader(repeated(block), 0, size))
-	}))
-	defer server.Close()
-	fmt.Println(server.URL)
-	_, _ = io.Copy(io.Discard, os.Stdin)
-}
-
-// repeated is a file without an end that consists of the same block again and again.
-type repeated []byte
-
-func (b repeated) ReadAt(p []byte, at int64) (int, error) {
-	for n := 0; n < len(p); {
-		n += copy(p[n:], b[(at+int64(n))%int64(len(b)):])
-	}
-	return len(p), nil
 }

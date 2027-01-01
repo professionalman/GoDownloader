@@ -18,10 +18,21 @@ type memoryCounters struct {
 }
 
 // privateMemory returns the memory in bytes that belongs to this process alone.
-func privateMemory() float64 {
+func privateMemory() float64 { return memoryOf(windows.CurrentProcess()) }
+
+// privateMemoryOf returns the same for another process, until done is called.
+func privateMemoryOf(pid int) (memory func() float64, done func()) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
+	if err != nil {
+		return func() float64 { return 0 }, func() {}
+	}
+	return func() float64 { return memoryOf(h) }, func() { _ = windows.CloseHandle(h) }
+}
+
+func memoryOf(process windows.Handle) float64 {
 	c := memoryCounters{}
 	c.size = uint32(unsafe.Sizeof(c))
-	if ok, _, _ := getProcessMemoryInfo.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&c)), uintptr(c.size)); ok == 0 {
+	if ok, _, _ := getProcessMemoryInfo.Call(uintptr(process), uintptr(unsafe.Pointer(&c)), uintptr(c.size)); ok == 0 {
 		return 0
 	}
 	return float64(c.private)
