@@ -201,6 +201,13 @@ func TestStartCore_LostPasswordKey(t *testing.T) {
 	}
 }
 
+// fatalError contains a fatal error of Wails. That one cannot be printed: it has no cause, which only Wails can set, and the
+// nil pointer fault ends the whole test program on some servers (golang/go#81238).
+type fatalError struct{}
+
+func (fatalError) Error() string { return "fatal" }
+func (fatalError) Unwrap() error { return &application.FatalError{} }
+
 func TestWailsErrors(t *testing.T) {
 	restoreStdLog(t)
 	t.Setenv(applog.DisableEnv, "off")
@@ -223,7 +230,7 @@ func TestWailsErrors(t *testing.T) {
 	}
 
 	// Two fatal errors at the same time: the downloads are saved, and the user sees one message.
-	fatal := fmt.Errorf("wrapped: %w", &application.FatalError{})
+	fatal := fmt.Errorf("wrapped: %w", fatalError{})
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() { w.fail(fatal) })

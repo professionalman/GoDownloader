@@ -259,7 +259,11 @@ func (m *Manager) continueSeeding(ctx context.Context, j *Job) {
 		if err != nil || current == nil || current.Status != StatusSeeding {
 			return
 		}
-		if err := engine.Resume(ctx, current); err != nil {
+		err = m.prepareTorrentConnections(ctx, current, engine) // the proxy can have changed since the torrent started
+		if err == nil {
+			err = engine.Resume(ctx, current)
+		}
+		if err != nil {
 			log.Printf("torrent of job %s could not go on seeding: %v", id, err)
 		}
 	}()

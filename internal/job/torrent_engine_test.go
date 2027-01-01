@@ -532,13 +532,27 @@ func TestTorrentFinishesWhileTheUserStopsIt(t *testing.T) {
 		if got, _ := m.repo.GetByID(ctx, "a"); got.Status != StatusSeeding || resumes(own) != 1 {
 			t.Fatalf("%s: got %s, started %d times", status, got.Status, resumes(own))
 		}
+		if calls := own.noted(); !slices.Equal(calls, []string{"policy a", "resume hash"}) {
+			t.Fatalf("the torrent must get the present network settings before it connects: %v", calls)
+		}
+	}
+	m, own, j := setup(t, StatusSeeding)
+	own.policyErr = errors.New("no proxy")
+	snapshot := *j
+	m.UpdateJobFromEngine(ctx, &snapshot, stopped, false)
+	for deadline := time.Now().Add(10 * time.Second); len(own.noted()) == 0 && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if calls := own.noted(); !slices.Equal(calls, []string{"policy a"}) {
+		t.Fatalf("without network settings the torrent must not connect: %v", calls)
 	}
 
 	// The user ended the seeding before the engine was asked.
-	m, own, j := setup(t, StatusSeeding)
+	m, own, j = setup(t, StatusSeeding)
 	lock := m.terminalLock("a")
 	lock.Lock()
-	snapshot := *j
+	snapshot = *j
 	m.UpdateJobFromEngine(ctx, &snapshot, stopped, false)
 	ended := *j
 	ended.Status = StatusCompleted
