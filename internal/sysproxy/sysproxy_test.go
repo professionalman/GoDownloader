@@ -16,6 +16,7 @@ func TestParseWinINetProxy(t *testing.T) {
 	per := parseWinINetProxy("http=h.corp:3128;https=s.corp:3129;socks=x:1", "")
 	httpOnly := parseWinINetProxy("http=h.corp:3128", "")
 	tunnel := parseWinINetProxy("http=h.corp:3128;socks=s.corp:1080", "")
+	ftp := parseWinINetProxy("ftp=f.corp:2121", "ftp://std.corp:21")
 	list := parseWinINetProxy("p1.corp:80;p2.corp:80", "<local>;server.corp:8443;*.wild.corp:9000;https://sec.corp;std.corp:443;[fd00::5]")
 	cases := []struct {
 		p    *systemProxy
@@ -35,6 +36,12 @@ func TestParseWinINetProxy(t *testing.T) {
 		{httpOnly, "https://a.example/x", ""}, // no https entry: direct
 		{tunnel, "http://a.example/x", "http://h.corp:3128"},
 		{tunnel, "https://a.example/x", "socks5://s.corp:1080"},
+		{one, "ftp://files.example.com/a", "http://proxy.corp:8080"},
+		{httpOnly, "ftp://a.example/x", ""},
+		{tunnel, "ftp://a.example/x", "socks5://s.corp:1080"},
+		{ftp, "ftps://a.example/x", "http://f.corp:2121"},
+		{ftp, "http://a.example/x", ""},
+		{ftp, "ftp://std.corp/x", ""},
 		{list, "https://a.example/x", "http://p1.corp:80"},
 		{list, "https://server.corp:8443/x", ""},
 		{list, "https://server.corp/x", "http://p1.corp:80"},

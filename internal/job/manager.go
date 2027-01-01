@@ -604,8 +604,14 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 		// The reason would repeat the link, which can contain a password.
 		return nil, &AppError{Code: ErrInvalidURL, Message: "The link is not valid. Check it and try again."}
 	}
-	if u.Scheme != "http" && u.Scheme != "https" {
-		return nil, &AppError{Code: ErrInvalidURL, Message: "only HTTP and HTTPS URLs are supported"}
+	switch u.Scheme {
+	case "http", "https":
+	case "ftp", "ftps":
+		if u.Path == "" || strings.HasSuffix(u.Path, "/") {
+			return nil, &AppError{Code: ErrInvalidURL, Message: "This link leads to a folder, not to a file."}
+		}
+	default:
+		return nil, &AppError{Code: ErrInvalidURL, Message: "GoDownloader can download only web addresses (http and https), FTP addresses (ftp and ftps) and magnet links."}
 	}
 	if isTorrentFileLink(source, u) {
 		return nil, &AppError{Code: ErrInvalidURL, Message: "This link points to a .torrent file. Download the file in your browser, then add it with the paperclip button next to the link box."}

@@ -34,7 +34,8 @@ func TestRegistry_Detect(t *testing.T) {
 		{"Extensionless file link", "https://files.example.com/get/ABC123", "aria2"},
 		{"URL with word magnet but HTTP scheme", "https://example.com/magnetic-file.zip", "aria2"},
 		{"URL with word magnet in path", "https://example.com/magnet/file.iso", "aria2"},
-		{"Unsupported scheme", "ftp://example.com/file.txt", "aria2"},
+		{"FTP", "ftp://example.com/file.txt", "native_http"},
+		{"FTP with encryption", "FTPS://youtube.com/file.iso", "native_http"},
 		// Anti-spoofing tests
 		{"Attacker spoofed suffix", "https://youtube.com.attacker.com/watch?v=123", "aria2"},
 		{"Attacker spoofed prefix", "https://fakeyoutube.com/watch?v=123", "aria2"},

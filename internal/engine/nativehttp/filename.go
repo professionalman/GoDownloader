@@ -59,7 +59,11 @@ func urlFileName(u *url.URL) string {
 	if u == nil {
 		return ""
 	}
-	return sanitizeFileName(validUTF8(path.Base(u.Path)))
+	name := u.Path
+	if isFTP(u) {
+		name = ftpTypeSuffix.ReplaceAllString(name, "")
+	}
+	return sanitizeFileName(validUTF8(path.Base(name)))
 }
 
 // validUTF8 returns name, read as Latin-1 when it is not UTF-8 (old servers).

@@ -26,7 +26,7 @@ func (e *Engine) ListFolder(ctx context.Context, runtime *networkpolicy.RuntimeP
 	if err != nil {
 		return nil, err
 	}
-	defer s.client.CloseIdleConnections()
+	defer s.close()
 	ctx, cancel := context.WithTimeout(ctx, folderTimeout)
 	defer cancel()
 	folder, err := sharelink.ReadFolder(ctx, source, func(ctx context.Context, address string) (string, error) {

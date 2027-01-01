@@ -45,6 +45,7 @@ func TestParseRequest(t *testing.T) {
 	for _, message := range []string{
 		`{"v":1,"type":"ping"}`,
 		add("link", "https://example.com/a.zip?x=1#part"),
+		add("link", "ftp://example.com/a.zip"),
 		add("link", "magnet:?xt=urn:btih:abc"),
 		add("link", "MAGNET:?xt=urn:btih:abc"),
 		add("media", "http://user:pass@example.com/film.mp4"),
@@ -67,6 +68,8 @@ func TestParseRequest(t *testing.T) {
 		add("link", "javascript:alert(1)"):                                      errAddressScheme,
 		add("media", "blob:https://example.com/"):                               errAddressScheme,
 		add("page", "magnet:?xt=urn:btih:abc"):                                  errAddressScheme,
+		add("media", "ftp://example.com/a.mp4"):                                 errAddressScheme,
+		add("link", "ftp:a.zip"):                                                errAddressInvalid,
 		add("link", "https:///a.zip"):                                           errAddressInvalid,
 		add("link", `https://example.com/\r\nX: y`):                             errAddressInvalid,
 		add("link", `https://example.com/\u0000`):                               errAddressInvalid,

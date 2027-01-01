@@ -38,7 +38,7 @@ it('a refused link and its reason are still there after a look at the queue, als
   m.createJob.mockReturnValue(new Promise((_, reject) => { refuse = reject; }));
   render(<App />);
   await act(async () => {});
-  fireEvent.change(screen.getByLabelText('Download source'), { target: { value: 'ftp://bad' } });
+  fireEvent.change(screen.getByLabelText('Download source'), { target: { value: 'sftp://bad' } });
   fireEvent.click(screen.getByRole('button', { name: 'Start' }));
 
   goTo(/Queue/);
@@ -48,7 +48,7 @@ it('a refused link and its reason are still there after a look at the queue, als
   for (let visit = 0; visit < 2; visit++) {
     goTo(/Downloads/);
     const form = within(screen.getByRole('form', { name: 'Add downloads' }));
-    expect(form.getByLabelText('Download source')).toHaveValue('ftp://bad');
+    expect(form.getByLabelText('Download source')).toHaveValue('sftp://bad');
     expect(form.getByRole('alert')).toHaveTextContent('Only web links work.');
     goTo(/Queue/);
   }

@@ -11,6 +11,9 @@ describe('browser extension: what a click sends', () => {
     expect(requestFor({ menuItemId: 'link', linkUrl: 'magnet:?xt=urn:btih:abc', pageUrl: 'file:///C:/private.html' })).toEqual({
       request: { v: 1, type: 'add', kind: 'link', url: 'magnet:?xt=urn:btih:abc' },
     });
+    expect(requestFor({ menuItemId: 'link', linkUrl: 'ftp://example.com/a.zip', pageUrl: 'file:///C:/private.html' })).toEqual({
+      request: { v: 1, type: 'add', kind: 'link', url: 'ftp://example.com/a.zip' },
+    });
     // In a frame, such as an embedded player, the browser would name the page of the frame.
     for (const [frameUrl, referrer] of [['https://player.example/1', 'https://player.example/1'], ['about:srcdoc', 'https://example.com/list?id=1']]) {
       expect(requestFor({ menuItemId: 'video', srcUrl: 'https://example.com/a.mp4', pageUrl: page, frameUrl }).request).toMatchObject({ referrer });
@@ -30,6 +33,7 @@ describe('browser extension: what a click sends', () => {
     ['image', undefined, /does not tell the address/],
     ['image', 'chrome://favicon/x', /only web addresses/],
     ['video', 'magnet:?xt=1', /only web addresses/],
+    ['video', 'ftp://example.com/a.mp4', /only web addresses/],
   ])('explains why a %s at %s cannot be downloaded', (menuItemId, srcUrl, text) => {
     const { request, error } = requestFor({ menuItemId, srcUrl, pageUrl: page });
     expect(request).toBeUndefined();

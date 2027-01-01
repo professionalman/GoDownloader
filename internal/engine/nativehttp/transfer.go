@@ -292,7 +292,7 @@ func (e *Engine) run(ctx context.Context, t *transfer) {
 	}
 	// Each transfer has its own client: release its kept-alive connections when the transfer ends (completed,
 	// failed, paused, cancelled) instead of leaving sockets open until the idle timeout.
-	defer settings.client.CloseIdleConnections()
+	defer settings.close()
 	maxAttempts, firstWait := e.attemptsAllowed(t), e.retryWait(t)
 	waitsForNetwork := t.runtime.Policy.RetryPolicy.MaxAttempts == 0
 

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"downloader/internal/osfile"
+	"downloader/internal/proxydial"
 	"downloader/internal/sharelink"
 )
 
@@ -76,9 +77,9 @@ func pageError(source string) error {
 
 var (
 	errTooManyRedirects  = errors.New("too many redirects")
-	errRedirectNotHTTP   = errors.New("redirect to an address that is not http or https")
-	errProxyNeedsSignIn  = errors.New("the proxy requires a user name and password")
-	errProxyRefusedRoute = errors.New("the proxy refused the connection")
+	errRedirectScheme    = errors.New("redirect to an address that is not http, https, ftp or ftps")
+	errProxyNeedsSignIn  = proxydial.ErrNeedsSignIn
+	errProxyRefusedRoute = proxydial.ErrRefused
 )
 
 // httpStatusError classifies an unexpected HTTP status.
@@ -125,10 +126,14 @@ func waitUntil(at, now time.Time) string {
 
 // networkError classifies a transport error.
 func networkError(err error) error {
+	var known *transferError
+	if errors.As(err, &known) {
+		return known // from FTP
+	}
 	switch {
 	case errors.Is(err, errTooManyRedirects):
 		return permanent("Too many redirects.", nil)
-	case errors.Is(err, errRedirectNotHTTP):
+	case errors.Is(err, errRedirectScheme):
 		return permanent("The link leads to an address that is not a web address.", nil)
 	case errors.Is(err, errProxyNeedsSignIn):
 		return errProxySignIn

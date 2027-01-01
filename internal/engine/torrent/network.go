@@ -1,25 +1,21 @@
 package torrent
 
 import (
-	"bufio"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	lib "github.com/anacrolix/torrent"
-	"golang.org/x/net/proxy"
 	"golang.org/x/time/rate"
 
 	"downloader/internal/buildinfo"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/proxydial"
 )
 
 const burst = 256 << 10 // more than the library reads at once
@@ -187,62 +183,6 @@ func (unreachable) Addr() net.Addr            { return &net.TCPAddr{IP: net.IPv4
 // proxyDialer connects to other people's PCs through the proxy.
 type proxyDialer struct{ proxy *url.URL }
 
-func (d proxyDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	direct := &net.Dialer{Timeout: 20 * time.Second}
-	if d.proxy.Scheme == string(networkpolicy.ProxyProtocolSOCKS5) {
-		var auth *proxy.Auth
-		if d.proxy.User != nil {
-			password, _ := d.proxy.User.Password()
-			auth = &proxy.Auth{User: d.proxy.User.Username(), Password: password}
-		}
-		socks, err := proxy.SOCKS5("tcp", d.proxy.Host, auth, direct)
-		if err != nil {
-			return nil, err
-		}
-		return socks.(proxy.ContextDialer).DialContext(ctx, network, address)
-	}
-
-	conn, err := direct.DialContext(ctx, "tcp", d.proxy.Host)
-	if err != nil {
-		return nil, err
-	}
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetDeadline(time.Unix(1, 0)) })
-	reader, err := connect(conn, d.proxy.User, address)
-	if !stop() && err == nil {
-		err = ctx.Err()
-	}
-	if err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return bufferedConn{conn, reader}, nil
+func (d proxyDialer) DialContext(ctx context.Context, _, address string) (net.Conn, error) {
+	return proxydial.Dial(ctx, d.proxy, address, (&net.Dialer{Timeout: 20 * time.Second}).DialContext)
 }
-
-func connect(conn net.Conn, user *url.Userinfo, address string) (*bufio.Reader, error) {
-	request := "CONNECT " + address + " HTTP/1.1\r\nHost: " + address + "\r\n"
-	if user != nil {
-		password, _ := user.Password()
-		request += "Proxy-Authorization: Basic " +
-			base64.StdEncoding.EncodeToString([]byte(user.Username()+":"+password)) + "\r\n"
-	}
-	if _, err := io.WriteString(conn, request+"\r\n"); err != nil {
-		return nil, err
-	}
-	reader := bufio.NewReader(conn)
-	response, err := http.ReadResponse(reader, &http.Request{Method: http.MethodConnect})
-	if err != nil {
-		return nil, err
-	}
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the proxy refused the connection (%s)", response.Status)
-	}
-	return reader, nil
-}
-
-// bufferedConn returns first what arrived together with the answer of the proxy.
-type bufferedConn struct {
-	net.Conn
-	reader *bufio.Reader
-}
-
-func (c bufferedConn) Read(b []byte) (int, error) { return c.reader.Read(b) }

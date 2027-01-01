@@ -27,6 +27,7 @@ var systemProxy = sysproxy.Proxy
 // requestSettings is what one transfer needs from the Job's network policy.
 type requestSettings struct {
 	client       *http.Client
+	ftp          *ftpTransport
 	userAgent    string
 	headers      http.Header
 	sensitive    map[string]bool // canonical header names never forwarded to another host on redirect
@@ -83,8 +84,12 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 		return nil, err
 	}
 	transport.Proxy = proxy
+	ftp := &ftpTransport{dial: transport.DialContext, proxy: proxy, connectTime: connect, replyTime: stall}
+	transport.RegisterProtocol("ftp", ftp)
+	transport.RegisterProtocol("ftps", ftp)
 
 	s := &requestSettings{
+		ftp:          ftp,
 		userAgent:    p.UserAgent,
 		headers:      http.Header{},
 		sensitive:    map[string]bool{},
@@ -109,8 +114,8 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 			if len(via) >= maxRedirects {
 				return errTooManyRedirects
 			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return errRedirectNotHTTP
+			if req.URL.Scheme != "http" && req.URL.Scheme != "https" && !isFTP(req.URL) {
+				return errRedirectScheme
 			}
 			// Sensitive custom headers belong to the original host only (net/http already drops Authorization and
 			// Cookie on cross-host redirects, but not arbitrary headers).
@@ -141,6 +146,12 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 	return s, nil
 }
 
+// close ends the connections that are kept for further requests.
+func (s *requestSettings) close() {
+	s.client.CloseIdleConnections()
+	s.ftp.close()
+}
+
 // sameServer reports whether what the user entered for a may be sent to b: the same origin, or the same host with
 // encryption instead of without.
 func sameServer(a, b *url.URL) bool {
@@ -148,7 +159,7 @@ func sameServer(a, b *url.URL) bool {
 		if p := u.Port(); p != "" {
 			return p
 		}
-		return map[string]string{"http": "80", "https": "443"}[u.Scheme]
+		return map[string]string{"http": "80", "https": "443", "ftp": ftpPort, "ftps": ftpsPort}[u.Scheme]
 	}
 	if !strings.EqualFold(a.Hostname(), b.Hostname()) {
 		return false

@@ -28,6 +28,8 @@ func TestPACScriptEvaluatedByWinHTTP(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://files.corp.example/a.zip": "http://10.9.8.7:3128",
 		"http://multi.example/b":           "http://10.0.0.1:1",
+		"ftp://files.corp.example/a.zip":   "http://10.9.8.7:3128",
+		"ftps://public.example/a.zip":      "",
 		"https://public.example/c":         "",
 	} {
 		u, _ := url.Parse(in)

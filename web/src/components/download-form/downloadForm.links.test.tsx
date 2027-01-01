@@ -72,7 +72,7 @@ beforeEach(() => {
 describe('several links', () => {
   it('keeps the refused ones of 120 pasted links, each with its reason, also when a link is there twice', async () => {
     const links = Array.from({ length: 120 }, (_, i) => `https://e.com/${i}.zip`);
-    links[7] = 'ftp://e.com/7';
+    links[7] = 'sftp://e.com/7';
     links[60] = links[59]; // the second one is refused, the first one is not
     links[119] = 'https://me:s3cret@e.com/private';
     const onSubmit = vi.fn<DownloadFormProps['onSubmit']>().mockResolvedValue({
@@ -94,7 +94,7 @@ describe('several links', () => {
     expect(largeBox()).toHaveValue([links[7], links[60], links[119]].join('\n'));
     expect(alert).toHaveTextContent('117 added, 3 not added. The links below are still here.');
     const reason = (text: string) => within(alert).getByText(text).closest('li')!;
-    expect(reason('Only web links work.')).toHaveTextContent('ftp://e.com/7');
+    expect(reason('Only web links work.')).toHaveTextContent('sftp://e.com/7');
     expect(reason('Already in the list.')).toHaveTextContent('https://e.com/59.zip');
     expect(reason('The link contains a password.')).toHaveTextContent('https://e.com/private');
     // The password stands in the box only, where the user typed it.

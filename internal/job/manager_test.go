@@ -804,9 +804,13 @@ func TestManager_Create_InvalidURL(t *testing.T) {
 		t.Fatal("expected error for invalid URL")
 	}
 
-	_, err = m.Create(ctx, "ftp://example.com/file.zip")
-	if err == nil {
-		t.Fatal("expected error for FTP URL")
+	for _, link := range []string{"file:///C:/file.zip", "ftp://example.com", "ftps://example.com/pub/"} {
+		if _, err = m.Create(ctx, link); err == nil {
+			t.Fatalf("%s was accepted", link)
+		}
+	}
+	if j, err := m.Create(ctx, "ftp://example.com/pub/file.zip"); err != nil || j.Name != "file.zip" {
+		t.Fatalf("%+v, %v", j, err)
 	}
 }
 

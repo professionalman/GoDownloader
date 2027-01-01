@@ -17,7 +17,8 @@ updates. GoDownloader does not control that.
 
 ## Connections it makes when you ask for something
 
-- **Downloads** go to the servers of the links you add. They see your IP address, like in a browser.
+- **Downloads** go to the servers of the links you add. They see your IP address, like in a browser. A link that begins with
+  `ftp://` or `http://` is not encrypted: others on the way can see the file, and a user name and password if the link has one.
 - **Videos** are read and downloaded by yt-dlp from the site of the video. **The preview pictures are loaded by the window
   directly from the site, not through the proxy you may have set in GoDownloader.**
 - **Torrents** are downloaded by the built-in engine, or by qBittorrent if you choose it.

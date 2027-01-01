@@ -31,7 +31,7 @@ If setup says that the Microsoft Edge WebView2 Runtime is missing, install it fr
 
 | What | What you need |
 |---|---|
-| **Files** from `http://` and `https://` links | Nothing else. GoDownloader downloads them itself |
+| **Files** from `https://`, `http://`, `ftp://` and `ftps://` links | Nothing else. GoDownloader downloads them itself |
 | **Videos and music** from web pages | yt-dlp, and for many videos also FFmpeg and Deno. Install them with a click in **Settings → Dependencies** |
 | **Torrents**: magnet links and `.torrent` files | Nothing else. GoDownloader downloads them itself |
 
@@ -46,6 +46,12 @@ not from a web store, so you load it by hand and leave the developer mode of the
 connection, a restart of the PC or a pause it continues where it stopped, when the server supports that. When a sign-in page
 arrives instead of the file, it tells you instead of saving the page. If a link does not work with the built-in engine, you
 can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads**; you install and start aria2 yourself.
+
+**FTP.** Links that begin with `ftp://` or `ftps://` work like web links, with several connections, pause and continue. If the
+server wants a user name and password, write them into the link: `ftp://name:password@server/file.zip`. GoDownloader stores
+them encrypted. Only `ftps://` is encrypted on the way: with `ftp://`, others in the same network could read the password and
+the file. For a server that starts the encryption on port 21, write the port into the link: `ftps://server:21/file.zip`. The
+built-in engine always does this.
 
 **Google Drive.** Paste the share link of a file or a folder that is shared with "Anyone with the link". For a folder,
 GoDownloader lists the files in it and in all folders below it. You choose which ones to download, and they are saved in the
@@ -103,7 +109,7 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
 ## Known limits
 
 - The installer and the program are not signed yet, so Windows can warn about them.
-- FTP links are not supported by the built-in engine.
+- From an FTP server, only single files can be loaded, not whole folders.
 - A video starts again from the beginning after a power cut or a crash of Windows. When only GoDownloader crashed, the video
   continues at the next start, as long as Windows was not restarted. After an error, for example without a network, it is
   paused, and **Resume** continues it; if less than 1 MB was there, it starts again. Live streams cannot be paused or

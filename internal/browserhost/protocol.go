@@ -63,7 +63,7 @@ var (
 	errNotUnderstood  = errors.New("The browser extension and GoDownloader do not fit together. Update GoDownloader, then restart the browser.")
 	errAddressMissing = errors.New("The address to download is missing.")
 	errAddressTooLong = errors.New("This address is too long for GoDownloader.")
-	errAddressScheme  = errors.New("GoDownloader can download only web addresses (http and https) and magnet links.")
+	errAddressScheme  = errors.New("GoDownloader can download only web addresses (http and https), FTP addresses (ftp and ftps) and magnet links.")
 	errAddressInvalid = errors.New("This address is not valid.")
 )
 
@@ -98,13 +98,24 @@ func parseRequest(data []byte) (Request, error) {
 		}
 	} else if u, err := url.Parse(req.URL); err != nil {
 		return Request{}, errAddressInvalid
-	} else if u.Scheme != "http" && u.Scheme != "https" {
+	} else if !canDownload(u.Scheme, req.Kind) {
 		return Request{}, errAddressScheme
 	} else if u.Host == "" {
 		return Request{}, errAddressInvalid
 	}
 	req.Referrer = cleanReferrer(req.Referrer)
 	return req, nil
+}
+
+// canDownload reports whether an address that begins with scheme can be what was clicked. Pages and media come from the web.
+func canDownload(scheme, kind string) bool {
+	switch scheme {
+	case "http", "https":
+		return true
+	case "ftp", "ftps":
+		return kind == KindLink
+	}
+	return false
 }
 
 // cleanReferrer returns the address of a page as a browser would pass it on: without a fragment, a user name and a

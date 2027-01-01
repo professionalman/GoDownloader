@@ -154,6 +154,11 @@ func (r *Registry) Detect(rawURL string) string {
 		return "aria2"
 	}
 
+	// Only the built-in engine is used for FTP, also when another one is chosen for web links.
+	if u.Scheme == "ftp" || u.Scheme == "ftps" {
+		return string(job.EngineFamilyNativeHTTP)
+	}
+
 	host := strings.ToLower(u.Hostname())
 
 	// Check for known media hosts (semantic classification regardless of registration)

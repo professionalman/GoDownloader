@@ -275,7 +275,7 @@ func TestErrorClassification(t *testing.T) {
 		"proxy refused": {fmt.Errorf("%w (502)", errProxyRefusedRoute), "The proxy could not reach the server.", true},
 		"SOCKS sign-in": {&net.OpError{Op: "socks connect", Net: "tcp", Err: errors.New("username/password authentication failed")}, "The proxy did not accept the user name and password. Check Settings > Network.", false},
 		"SOCKS refused": {&net.OpError{Op: "socks connect", Net: "tcp", Err: errors.New("host unreachable")}, "The proxy could not reach the server.", true},
-		"not http":      {errRedirectNotHTTP, "The link leads to an address that is not a web address.", false},
+		"not http":      {errRedirectScheme, "The link leads to an address that is not a web address.", false},
 	} {
 		if err := networkError(fmt.Errorf("Get: %w", c.err)); !errors.As(err, &te) || te.Connectivity || te.Retryable != c.retryable || te.Msg != c.want {
 			t.Errorf("%s: %+v", name, te)

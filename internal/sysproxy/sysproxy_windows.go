@@ -124,7 +124,11 @@ func (r *pacResolver) close() {
 // proxyFor returns the proxy the script chooses for u: (nil, true) for DIRECT, (proxy, true) for a proxy, and
 // ok=false when the script could not be evaluated (the caller then falls back to the manual proxy).
 func (r *pacResolver) proxyFor(u *url.URL) (proxy *url.URL, ok bool) {
-	target, err := windows.UTF16PtrFromString(u.String())
+	address := *u
+	if address.Scheme == "ftps" {
+		address.Scheme = "ftp" // Windows does not know the other one
+	}
+	target, err := windows.UTF16PtrFromString(address.String())
 	if err != nil {
 		return nil, false
 	}

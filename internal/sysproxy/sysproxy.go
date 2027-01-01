@@ -19,6 +19,7 @@ import (
 // (sysproxy_windows.go).
 type systemProxy struct {
 	all, http, https string
+	ftp              string
 	socks            string // used for a scheme without its own entry
 	bypass           []bypassRule
 	local            bool // "<local>": bypass host names without a dot
@@ -42,7 +43,7 @@ func parseBypassRule(entry string) bypassRule {
 func (r bypassRule) matches(u *url.URL, host string) bool {
 	port := u.Port()
 	if port == "" {
-		port = map[string]string{"http": "80", "https": "443"}[strings.ToLower(u.Scheme)]
+		port = map[string]string{"http": "80", "https": "443", "ftp": "21", "ftps": "990"}[strings.ToLower(u.Scheme)]
 	}
 	if (r.scheme != "" && !strings.EqualFold(r.scheme, u.Scheme)) || (r.port != "" && r.port != port) {
 		return false
@@ -151,11 +152,13 @@ func parseWinINetProxy(server, override string) *systemProxy {
 				p.http = addr
 			case "https":
 				p.https = addr
+			case "ftp":
+				p.ftp = addr
 			case "socks":
 				p.socks = addr
 			}
 		}
-		if p.http == "" && p.https == "" && p.socks == "" {
+		if p.http == "" && p.https == "" && p.ftp == "" && p.socks == "" {
 			return nil
 		}
 	}
@@ -188,9 +191,12 @@ func (p *systemProxy) proxyFor(u *url.URL) (*url.URL, error) {
 	}
 	addr := p.all
 	if addr == "" {
-		if strings.EqualFold(u.Scheme, "https") {
+		switch strings.ToLower(u.Scheme) {
+		case "https":
 			addr = p.https
-		} else {
+		case "ftp", "ftps":
+			addr = p.ftp
+		default:
 			addr = p.http
 		}
 		if addr == "" && p.socks != "" {
