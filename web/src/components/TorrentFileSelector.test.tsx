@@ -215,3 +215,14 @@ describe('formatDiskSpaceError', () => {
     expect(result).toContain(message);
   });
 });
+
+describe('the question of the Windows firewall', () => {
+  it.each([
+    ['torrent', true],
+    ['qbittorrent', false],
+  ] as const)('is explained only when GoDownloader loads the torrent itself: %s', async (engine, explained) => {
+    render(<TorrentFileSelector job={{ ...jobWithPolicy({ mode: 'none' }), engine }} onStart={vi.fn()} onClose={vi.fn()} />);
+    await screen.findByText('a.bin');
+    expect(screen.queryByText(/^Windows may ask .* Torrents also work if you decline/) !== null).toBe(explained);
+  });
+});
