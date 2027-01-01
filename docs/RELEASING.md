@@ -99,6 +99,8 @@ Test builds can use their own key and release server, so that an update can be t
 
 `go run ./tools/perf -compare <file>` measures the start with a long list, downloads from a local server, memory and processor time in about a minute, and says which values are clearly worse than the saved ones. `-out <file>` saves new values. Values of different PCs cannot be compared, so keep a file for each PC, close other programs first, and measure the last release and the new version one after the other. It needs about 1 GB of free disk space.
 
+With `-aria2 <path of aria2c.exe>` it compares GoDownloader with aria2 instead, and `-link <address>` loads a file from the internet. Programs from the internet run only in Windows Sandbox.
+
 ## Checks on GitHub
 
 - **Windows Product Build** (`ci.yml`) builds the program and the installer of every change like step 4 and compares the generated bindings. It signs and uploads nothing.

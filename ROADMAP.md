@@ -10,7 +10,7 @@ Roadmap markers:
 - **CONDITIONAL** — applies only to a named platform or capability after its gate passes.
 - **DEFERRED** — deliberately outside the near-term roadmap.
 
-## Current Status (December 2026)
+## Current Status (January 2027)
 
 | Field | Current truth |
 |---|---|
@@ -19,6 +19,7 @@ Roadmap markers:
 | In V0.9.6 | Browser extension and open V1.0 requirements ([V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md)); pause and continue for videos ([V0.9.5](docs/implementation/V0.9.5_ACCEPTANCE.md)); share links of Google Drive ([V0.9.6](docs/implementation/V0.9.6_ACCEPTANCE.md)) |
 | In V0.9.7 | Shared folders of Google Drive, videos continue after an error ([V0.9.7](docs/implementation/V0.9.7_ACCEPTANCE.md)) |
 | In V0.9.8 (not published) | Built-in torrent engine; videos continue after a crash of GoDownloader; a second key for updates; aria2 can be closed or restarted ([V0.9.8](docs/implementation/V0.9.8_ACCEPTANCE.md)) |
+| In V0.9.9 (not published) | FTP links in the built-in engine; no more waiting when a server ends every connection after a while ([V0.9.9](docs/implementation/V0.9.9_ACCEPTANCE.md)) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
@@ -212,6 +213,8 @@ The initial `ResourceGovernor` covers global transfers, per-engine transfers, di
 ### aria2 Role
 
 aria2 remains an optional compatibility and transition engine. Investment is limited to secure loopback RPC, secret handling, session/correlation, health, graceful shutdown, and diagnostics. This roadmap does not create a universal aria2 bundling program or delete aria2 compatibility.
+
+Since V0.9.9 nothing is left that needs aria2: the built-in engine also loads FTP links, and it was measured against aria2 ([comparison](docs/implementation/V0.9.9_ARIA2_COMPARISON.md)). Whether aria2 compatibility is removed is a decision for the owner.
 
 ## Desktop Track
 
