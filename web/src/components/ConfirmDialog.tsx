@@ -6,6 +6,7 @@ export interface ConfirmAction {
   label: string;
   onClick: () => void;
   danger?: boolean;
+  disabled?: boolean;
 }
 
 interface ConfirmDialogProps {
@@ -61,11 +62,12 @@ export function ConfirmDialog({ title, message, closeLabel, actions, onClose }: 
               key={action.label}
               type="button"
               className={cx(
-                'rounded-md px-4 py-2 text-sm font-medium',
+                'rounded-md px-4 py-2 text-sm font-medium disabled:opacity-50',
                 action.danger
                   ? 'bg-destructive text-primary-foreground hover:bg-destructive/90'
                   : 'border border-border bg-surface-2 text-foreground hover:border-border-strong',
               )}
+              disabled={action.disabled}
               onClick={action.onClick}
             >
               {action.label}

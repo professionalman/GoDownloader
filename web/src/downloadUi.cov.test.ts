@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   cx,
   formatBytes,
@@ -8,6 +8,7 @@ import {
   jobStatusLabel,
   statusToneClass,
   queueWaitingText,
+  runNowLabel,
   priorityLabel,
   priorityToneClass,
   engineLabel,
@@ -21,7 +22,7 @@ import {
   queueEntryMap,
   DOWNLOAD_FILTERS,
 } from './downloadUi';
-import type { Job, JobStatus, MediaFormat, MediaInfo, QueuedJob } from './types';
+import type { Job, JobPriority, JobStatus, MediaFormat, MediaInfo, QueuedJob } from './types';
 
 const j = (over: Partial<Job>): Job => ({ id: 'j', name: 'n', source: 'https://ex.com/a', status: 'queued', type: 'direct', ...over }) as Job;
 
@@ -118,6 +119,34 @@ describe('downloadUi labels and tones', () => {
     ['custom_reason', undefined, 'custom_reason'],
   ])('queueWaitingText(%s, %s)', (reason, err, out) => {
     expect(queueWaitingText(reason, err)).toBe(out);
+  });
+
+  // The clock is written as the PC does it, with 24 or with 12 hours.
+  it.each([
+    ['today', new Date(2027, 0, 4, 23, 0), /^Waits until (23:00|11:00\s?PM)$/i],
+    ['tomorrow, within 24 hours', new Date(2027, 0, 5, 7, 30), /^Waits until 0?7:30(\s?AM)?$/i],
+    ['tomorrow, later', new Date(2027, 0, 5, 23, 0), /^Waits until Tuesday, (23:00|11:00\s?PM)$/i],
+    ['on another day', new Date(2027, 0, 10, 23, 0), /^Waits until Sunday, (23:00|11:00\s?PM)$/i],
+  ])('says when the download times begin: %s', (_when, begin, text) => {
+    vi.useFakeTimers({ now: new Date(2027, 0, 4, 12, 0) }); // a Monday
+    try {
+      expect(queueWaitingText('waiting_for_hours', undefined, begin.toISOString())).toMatch(text);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not name a time that is not known', () => {
+    expect(queueWaitingText('waiting_for_hours')).toBe('Waits for the download times');
+  });
+
+  it.each([
+    ['waiting_for_hours', 'Start now'],
+    ['waiting_for_slot', 'Start next'],
+    ['waiting_for_engine', 'Start next'],
+    [undefined, 'Start next'],
+  ])('runNowLabel(%s)', (reason, label) => {
+    expect(runNowLabel(reason)).toBe(label);
   });
 
   it.each([
@@ -252,7 +281,14 @@ describe('downloadUi media size estimates', () => {
     const items = [{ jobId: 'a', position: 1 }, { jobId: 'b', position: 2 }] as unknown as QueuedJob[];
     const map = queueEntryMap(items);
     expect(map.size).toBe(2);
-    expect(map.get('b')).toBe(items[1]);
+    expect(map.get('b')).toEqual(items[1]);
     expect(map.get('c')).toBeUndefined();
+  });
+
+  it('queueEntryMap counts the places of each priority, whatever numbers are stored', () => {
+    const entry = (jobId: string, position: number, priority?: JobPriority) => ({ jobId, position, job: j({ id: jobId, priority }) });
+    const items = [entry('h', 4, 'high'), entry('first', 0), entry('stopped', 1, 'normal'), entry('also stopped', 1)];
+    const places = [...queueEntryMap(items as unknown as QueuedJob[])].map(([id, { position }]) => [id, position]);
+    expect(places).toEqual([['h', 1], ['first', 1], ['stopped', 2], ['also stopped', 3]]);
   });
 });

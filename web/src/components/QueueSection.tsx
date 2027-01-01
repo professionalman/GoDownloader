@@ -9,12 +9,13 @@ import {
   X,
 } from 'lucide-react';
 import type { JobPriority, QueuedJob, QueueSnapshot } from '../types';
-import { cx, jobStatusLabel, priorityLabel, queueWaitingText, statusToneClass } from '../downloadUi';
+import { cx, jobStatusLabel, priorityLabel, queueWaitingText, runNowLabel, statusToneClass } from '../downloadUi';
 
 interface QueueSectionProps {
   snapshot: QueueSnapshot | null;
   onSetPriority: (jobId: string, priority: JobPriority) => void;
   onReorder: (priority: JobPriority, jobIds: string[]) => void;
+  onRunNow: (jobId: string) => void;
   onPause: (jobId: string) => void;
   onResume: (jobId: string) => void;
   onCancel: (jobId: string) => void;
@@ -52,6 +53,7 @@ export function QueueSection({
   snapshot,
   onSetPriority,
   onReorder,
+  onRunNow,
   onPause,
   onResume,
   onCancel,
@@ -126,7 +128,7 @@ export function QueueSection({
                       <li key={item.jobId} className="rounded-lg border border-border bg-surface-2/70 p-3">
                         <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-2.5">
                           <span className="num grid size-7 place-items-center rounded-md border border-border bg-surface text-xs text-muted-foreground">
-                            {item.position || index + 1}
+                            {index + 1}
                           </span>
                           <div className="min-w-0">
                             <p className="truncate text-sm font-medium" title={name}>{name}</p>
@@ -141,7 +143,7 @@ export function QueueSection({
                               </span>
                             </div>
                             <p className="mt-1 text-xs text-muted-foreground">
-                              {queueWaitingText(item.waitingReason, job?.error)}
+                              {queueWaitingText(item.waitingReason, job?.error, snapshot.hoursBeginAt)}
                             </p>
 
                             <div className="mt-3 flex flex-wrap gap-1.5">
@@ -173,6 +175,16 @@ export function QueueSection({
                               >
                                 <ArrowDown className="size-3.5" />
                               </button>
+                              {job?.status === 'queued' && (
+                                <button
+                                  type="button"
+                                  className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs hover:bg-surface-2"
+                                  onClick={() => onRunNow(item.jobId)}
+                                >
+                                  <Play className="size-3.5" />
+                                  {runNowLabel(item.waitingReason)}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs hover:bg-surface-2"

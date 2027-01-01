@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, within } from '@testing-library/react';
 import { QueueSection } from './QueueSection';
+import { formatClock } from '../downloadUi';
 import type { Job, QueuedJob, QueueSnapshot } from '../types';
 
 function makeJob(overrides: Partial<Job> = {}): Job {
@@ -55,6 +56,7 @@ function renderQueue(snap: QueueSnapshot | null) {
   const handlers = {
     onSetPriority: vi.fn(),
     onReorder: vi.fn(),
+    onRunNow: vi.fn(),
     onPause: vi.fn(),
     onResume: vi.fn(),
     onCancel: vi.fn(),
@@ -104,7 +106,7 @@ describe('QueueSection', () => {
     expect(within(high).getByText('Fresh start')).toBeInTheDocument();
 
     const normal = screen.getByRole('region', { name: 'Normal Priority' });
-    // Orphan item: name falls back to jobId, position falls back to index+1, action resume.
+    // Orphan item: name falls back to jobId, action resume.
     expect(within(normal).getByTitle('orphan')).toBeInTheDocument();
     const orphanRow = within(normal).getByTitle('orphan').closest('li')!;
     expect(within(orphanRow).getByText('1')).toBeInTheDocument();
@@ -114,7 +116,41 @@ describe('QueueSection', () => {
     const low = screen.getByRole('region', { name: 'Low Priority' });
     expect(within(low).getByText('Low A')).toBeInTheDocument();
     const lowRow = within(low).getByTitle('Low A').closest('li')!;
-    expect(within(lowRow).getByText('3')).toBeInTheDocument();
+    expect(within(lowRow).getByText('1')).toBeInTheDocument();
+  });
+
+  it('counts the places in a lane, whatever numbers are stored', () => {
+    // 0 after "Start next"; downloads that were stopped by the download times all have the same number.
+    renderQueue(snapshot([item('next', { position: 0 }), item('x', { position: 1 }), item('y', { position: 1 })]));
+    const lane = screen.getByRole('region', { name: 'Normal Priority' });
+    const places = within(lane).getAllByRole('listitem').map((row) => row.querySelector('.num')!.textContent);
+    expect(places).toEqual(['1', '2', '3']);
+  });
+
+  it('says until when downloads wait and lets each of them start before', () => {
+    const begin = new Date(Date.now() + 60 * 60 * 1000);
+    const h = renderQueue(
+      snapshot(
+        [
+          item('held', { waitingReason: 'waiting_for_hours', job: makeJob({ id: 'held', name: 'Held' }) }),
+          item('next', { waitingReason: 'waiting_for_slot', job: makeJob({ id: 'next', name: 'Next' }) }),
+          item('off', { waitingReason: 'paused_by_user', job: makeJob({ id: 'off', name: 'Off', status: 'paused' }) }),
+        ],
+        { hoursBeginAt: begin.toISOString() },
+      ),
+    );
+    const row = (name: string) => within(screen.getByTitle(name).closest('li')!);
+
+    expect(row('Held').getByText(`Waits until ${formatClock(begin)}`)).toBeInTheDocument();
+    fireEvent.click(row('Held').getByRole('button', { name: 'Start now' }));
+    expect(h.onRunNow).toHaveBeenLastCalledWith('held');
+
+    expect(row('Next').getByText('Waiting for an available download slot')).toBeInTheDocument();
+    fireEvent.click(row('Next').getByRole('button', { name: 'Start next' }));
+    expect(h.onRunNow).toHaveBeenLastCalledWith('next');
+
+    expect(row('Off').queryByRole('button', { name: /^Start/ })).toBeNull();
+    expect(h.onRunNow).toHaveBeenCalledTimes(2);
   });
 
   it('shows the engine error as the waiting text when waiting for the engine', () => {

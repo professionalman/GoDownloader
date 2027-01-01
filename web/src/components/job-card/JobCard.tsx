@@ -15,8 +15,11 @@ import { JobDetails } from './JobDetails';
 export interface JobCardProps {
   job: Job;
   queueEntry?: QueuedJob;
+  /** When the download times begin again. */
+  hoursBeginAt?: string;
   selected: boolean;
   onToggleSelect?: (id: string) => void;
+  onRunNow?: (id: string) => void;
   onCancel?: (id: string) => void;
   onPause?: (id: string) => void;
   onResume?: (id: string) => void;
@@ -40,8 +43,10 @@ const needsCapabilities = (job: Job) =>
 function JobCardView({
   job,
   queueEntry,
+  hoursBeginAt,
   selected,
   onToggleSelect,
+  onRunNow,
   onCancel,
   onPause,
   onResume,
@@ -99,6 +104,8 @@ function JobCardView({
                 job={job}
                 capabilities={capabilities}
                 pendingAction={pendingAction}
+                waitingReason={queueEntry?.waitingReason}
+                onRunNow={onRunNow}
                 onPause={onPause}
                 onResume={onResume}
                 onRetry={onRetry}
@@ -125,7 +132,12 @@ function JobCardView({
           </div>
 
           <JobProgress job={job} onOpenSettings={onOpenSettings} />
-          <JobQueueStatus job={job} queueEntry={queueEntry} onOpenSettings={onOpenSettings} />
+          <JobQueueStatus
+            job={job}
+            queueEntry={queueEntry}
+            hoursBeginAt={hoursBeginAt}
+            onOpenSettings={onOpenSettings}
+          />
           <JobSeedingStatus job={job} />
 
           {actionError && actionError.status === job.status && (

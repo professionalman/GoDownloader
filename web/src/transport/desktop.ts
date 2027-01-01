@@ -53,6 +53,8 @@ import {
   type DesktopFileOperations,
   type DesktopPreferences,
   type DesktopPreferencesOperations,
+  type ShutdownPlan,
+  type ShutdownOperations,
   type SupportBundleExportResult,
   type SupportBundleOperations,
   type AppInfoOperations,
@@ -596,6 +598,29 @@ class DesktopPreferencesOperationsImpl implements DesktopPreferencesOperations {
     const res = await DesktopService.SetAutostart(enabled).catch(wrapIpcError);
     return res as unknown as DesktopPreferences;
   }
+
+  async setKeepAwake(enabled: boolean): Promise<DesktopPreferences> {
+    const res = await DesktopService.SetKeepAwake(enabled).catch(wrapIpcError);
+    return res as unknown as DesktopPreferences;
+  }
+}
+
+class DesktopShutdownOperations implements ShutdownOperations {
+  async getPlan(): Promise<ShutdownPlan | null> {
+    return DesktopService.GetShutdownPlan().catch(wrapIpcError);
+  }
+
+  async setPlan(enabled: boolean): Promise<ShutdownPlan | null> {
+    return DesktopService.SetShutdownPlan(enabled).catch(wrapIpcError);
+  }
+
+  async shutDownNow(): Promise<void> {
+    await DesktopService.ShutDownNow().catch(wrapIpcError);
+  }
+
+  onPlanChanged(listener: () => void): () => void {
+    return Events.On('godownloader.shutdown', () => listener());
+  }
 }
 
 class DesktopBrowserOperations implements BrowserOperations {
@@ -674,6 +699,7 @@ export class DesktopBackendClient implements BackendClient {
   readonly tools: ToolsOperations = new DesktopToolsOperations();
   readonly desktopFiles: DesktopFileOperations = new DesktopFileOperationsImpl();
   readonly desktopPreferences: DesktopPreferencesOperations = new DesktopPreferencesOperationsImpl();
+  readonly shutdown: ShutdownOperations = new DesktopShutdownOperations();
   readonly appUpdates: AppUpdateOperations = new DesktopAppUpdateOperations();
   readonly supportBundle: SupportBundleOperations = new SupportBundleOperationsImpl();
   readonly browsers: BrowserOperations = new DesktopBrowserOperations();

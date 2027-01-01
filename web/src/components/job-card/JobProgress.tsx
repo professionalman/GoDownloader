@@ -4,6 +4,7 @@ import type { SettingsSection } from '../../settingsSections';
 import {
   cx,
   formatBytes,
+  formatClock,
   formatSpeed,
   formatEta,
   getMediaSizeEstimate,
@@ -20,6 +21,7 @@ interface JobProgressProps {
 export function JobProgress({ job, onOpenSettings }: JobProgressProps) {
   const isDownloading = job.status === 'downloading';
   const isPaused = job.status === 'paused';
+  const continuesLater = job.status === 'queued' && job.completedBytes > 0;
   const isCompleted = job.status === 'completed';
   const isAnalyzing = job.status === 'analyzing';
   const isProcessing = job.status === 'processing';
@@ -36,10 +38,7 @@ export function JobProgress({ job, onOpenSettings }: JobProgressProps) {
     ? `${formatBytes(job.totalBytes)}${isTorrentJob && job.status !== 'awaiting_selection' ? ' selected' : ''}`
     : 'Size unavailable';
 
-  const formattedTimestamp = new Date(job.updatedAt || job.createdAt).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const formattedTimestamp = formatClock(new Date(job.updatedAt || job.createdAt));
 
   const isIndeterminateDownloading = isDownloading && job.progress <= 0 && job.completedBytes <= 0;
 
@@ -79,13 +78,13 @@ export function JobProgress({ job, onOpenSettings }: JobProgressProps) {
         </div>
       )}
 
-      {((isDownloading && !isIndeterminateDownloading) || isPaused) && (
+      {((isDownloading && !isIndeterminateDownloading) || isPaused || continuesLater) && (
         <div className="space-y-1.5">
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
             <div
               className={cx(
                 'h-full transition-all duration-300',
-                isPaused ? 'bg-muted-foreground' : 'bg-primary'
+                isDownloading ? 'bg-primary' : 'bg-muted-foreground'
               )}
               style={{ width: `${Math.min(job.progress, 100)}%` }}
             />

@@ -7,6 +7,7 @@ import { FormatSelector } from './components/FormatSelector';
 import { TorrentFileSelector } from './components/TorrentFileSelector';
 import { DeleteConfirmDialog } from './components/DeleteConfirmDialog';
 import { ConfirmDialog, type ConfirmAction } from './components/ConfirmDialog';
+import { ShutdownDialog } from './components/ShutdownDialog';
 import { RecoveryBanner, hasRecoveryInterventions } from './components/RecoveryBanner';
 import { UpdateNotice } from './components/UpdateNotice';
 import { AppShell } from './components/AppShell';
@@ -31,6 +32,7 @@ import { canCancel, canPause, isEnded, removeJobs, upsertJob, upsertJobs } from 
 import { useJobSelection } from './hooks/useJobSelection';
 import { useJobSync } from './hooks/useJobSync';
 import { useQueueRefresh } from './hooks/useQueueRefresh';
+import { useShutdownPlan } from './hooks/useShutdownPlan';
 import {
   bulkAction,
   cancelJob,
@@ -42,6 +44,7 @@ import {
   getRecoverySummary,
   getSettings,
   hasDesktopFiles,
+  hasShutdown,
   onFolderLink,
   openFolder,
   pauseJob,
@@ -52,6 +55,7 @@ import {
   selectFormat,
   setJobPriority,
   showJobFile,
+  shutDownNow,
   startTorrent,
   stopSeeding,
   updateSettings,
@@ -71,6 +75,7 @@ const BULK_FAILURE_TEXT: Record<BulkAction, string> = {
   cancel: 'could not be cancelled',
   retry: 'could not be started again',
   delete: 'could not be removed from the list',
+  run_now: 'could not be started',
 };
 
 /** A question that is open in front of the page. The ids are fixed when the question is asked. */
@@ -121,6 +126,7 @@ function App() {
   const [deleteJobId, setDeleteJobId] = useState<string | null>(null);
   const [browserFolder, setBrowserFolder] = useState('');
   const settingsLoadedRef = useRef(false);
+  const { shutdownPlan, planShutdown } = useShutdownPlan(setError);
 
   useEffect(
     () =>
@@ -400,6 +406,15 @@ function App() {
     },
     [cancelNow, jobsRef],
   );
+  const handleRunNow = useCallback(
+    (id: string) =>
+      act(async () => {
+        const [result] = (await bulkAction('run_now', [id])).results;
+        if (!result?.success) throw new Error(result?.error?.message);
+        return result.job;
+      }, 'The download could not be started. Try again.'),
+    [act],
+  );
   const handlePause = useCallback(
     (id: string) => act(() => pauseJob(id), 'The download could not be paused. Try again.'),
     [act],
@@ -424,6 +439,13 @@ function App() {
     (id: string) => act(() => showJobFile(id), 'The folder of this download could not be opened.'),
     [act],
   );
+  const handlePlanShutdown = useCallback(
+    (planned: boolean) => act(() => planShutdown(planned), 'The shutdown could not be changed. Try again.'),
+    [act, planShutdown],
+  );
+  const handleShutDownNow = () => {
+    shutDownNow().catch((err: unknown) => setError(messageOf(err, 'The PC could not be shut down.')));
+  };
 
   const handleUpdateSettings = useCallback(
     async (payload: UpdateSettingsPayload) => {
@@ -499,7 +521,10 @@ function App() {
     ];
   };
 
-  const dialogOpen = Boolean(settingsSection || question || formatJobId || torrentJobId || deleteJobId);
+  const secondsToShutdown = shutdownPlan?.secondsLeft ?? 0;
+  const dialogOpen = Boolean(
+    settingsSection || question || formatJobId || torrentJobId || deleteJobId || secondsToShutdown > 0,
+  );
 
   return (
     <>
@@ -549,6 +574,9 @@ function App() {
               onBulkAction={handleBulkAction}
               onClearSelection={handleClearSelection}
               onClearFinished={handleClearFinished}
+              shutdownPlanned={shutdownPlan?.enabled}
+              onPlanShutdown={hasShutdown() ? handlePlanShutdown : undefined}
+              onRunNow={handleRunNow}
               onCancel={handleCancel}
               onPause={handlePause}
               onResume={handleResume}
@@ -568,6 +596,7 @@ function App() {
             snapshot={queueSnapshot}
             onSetPriority={handleSetPriority}
             onReorder={handleReorderQueue}
+            onRunNow={handleRunNow}
             onPause={handlePause}
             onResume={handleResume}
             onCancel={handleCancel}
@@ -604,6 +633,15 @@ function App() {
           closeLabel={confirmation.closeLabel}
           actions={confirmActions()}
           onClose={closeQuestion}
+        />
+      )}
+
+      {/* The last one, so that it lies over every other dialog. */}
+      {secondsToShutdown > 0 && (
+        <ShutdownDialog
+          secondsLeft={secondsToShutdown}
+          onCancel={() => void handlePlanShutdown(false)}
+          onShutDownNow={handleShutDownNow}
         />
       )}
     </>

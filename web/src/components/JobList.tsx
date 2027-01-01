@@ -6,8 +6,10 @@ interface JobListProps {
   jobs: Job[];
   selectedIds: Set<string>;
   queueByJobId: ReadonlyMap<string, QueuedJob>;
+  hoursBeginAt?: string;
   categoryNames?: ReadonlyMap<string, string>;
   onToggleSelect: (id: string) => void;
+  onRunNow?: (id: string) => void;
   onCancel: (id: string) => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
@@ -31,9 +33,11 @@ export function JobList(props: JobListProps) {
           key={job.id}
           job={job}
           queueEntry={props.queueByJobId.get(job.id)}
+          hoursBeginAt={props.hoursBeginAt}
           categoryName={job.categoryId ? props.categoryNames?.get(job.categoryId) : undefined}
           selected={props.selectedIds.has(job.id)}
           onToggleSelect={props.onToggleSelect}
+          onRunNow={props.onRunNow}
           onCancel={props.onCancel}
           onPause={props.onPause}
           onResume={props.onResume}

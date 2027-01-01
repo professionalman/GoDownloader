@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, QueueSnapshot } from '../types';
 import * as api from '../api';
+import { formatClock } from '../downloadUi';
 import { DownloadsPanel } from './DownloadsPanel';
 
 vi.mock('../api', async () => {
@@ -166,6 +167,55 @@ describe('DownloadsPanel coverage', () => {
     cleanup();
     renderPanel({ onClearFinished });
     expect(screen.queryByRole('button', { name: 'Clear finished' })).toBeNull();
+  });
+
+  it('shows the place of a waiting download, and when the download times begin', async () => {
+    const begin = new Date(Date.now() + 60 * 60 * 1000);
+    const entry = { position: 0, action: 'resume' as const, enqueuedAt: '', updatedAt: '', waitingReason: 'waiting_for_hours' };
+    const onRunNow = vi.fn();
+    renderPanel({
+      onRunNow,
+      queueSnapshot: {
+        maxConcurrentDownloads: 3,
+        runningDownloads: 2,
+        queuedDownloads: 1,
+        pausedDownloads: 0,
+        hoursBeginAt: begin.toISOString(),
+        items: [{ ...entry, jobId: 'q1', job: jobs[2] }],
+      },
+    });
+    expect(screen.getByText('Position #1')).toBeInTheDocument();
+    expect(screen.getByText(`· Waits until ${formatClock(begin)}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start now' }));
+    await waitFor(() => expect(onRunNow).toHaveBeenCalledExactlyOnceWith('q1'));
+  });
+
+  it('offers to shut the PC down only where that works, while something is unfinished or it is planned', () => {
+    const name = 'Shut down when finished';
+    const onPlanShutdown = vi.fn();
+    renderPanel({ onPlanShutdown });
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    expect(onPlanShutdown).toHaveBeenLastCalledWith(true);
+    // Also where no download is listed.
+    fireEvent.click(screen.getByRole('button', { name: /^Cancelled/ }));
+    expect(screen.getByRole('checkbox', { name })).not.toBeChecked();
+    cleanup();
+
+    renderPanel({ onPlanShutdown, shutdownPlanned: true, jobs: [jobs[3]] });
+    expect(screen.getByRole('checkbox', { name })).toBeChecked();
+    fireEvent.click(screen.getByRole('checkbox', { name }));
+    expect(onPlanShutdown).toHaveBeenLastCalledWith(false);
+    cleanup();
+
+    const ended = (['failed', 'completed', 'cancelled', 'paused', 'seeding', 'awaiting_selection'] as const).map((status) =>
+      makeJob({ id: status, status }),
+    );
+    renderPanel({ onPlanShutdown, jobs: ended });
+    expect(screen.queryByRole('checkbox', { name })).toBeNull();
+    cleanup();
+
+    renderPanel(); // the browser version
+    expect(screen.queryByRole('checkbox', { name })).toBeNull();
   });
 
   it('shows the generic empty state for All when there are no jobs at all', () => {

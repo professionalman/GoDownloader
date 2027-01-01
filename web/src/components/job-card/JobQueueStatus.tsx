@@ -6,10 +6,12 @@ import { JobMessage } from './JobMessage';
 interface JobQueueStatusProps {
   job: Job;
   queueEntry?: QueuedJob;
+  /** When the download times begin again. */
+  hoursBeginAt?: string;
   onOpenSettings?: (section: SettingsSection) => void;
 }
 
-export function JobQueueStatus({ job, queueEntry, onOpenSettings }: JobQueueStatusProps) {
+export function JobQueueStatus({ job, queueEntry, hoursBeginAt, onOpenSettings }: JobQueueStatusProps) {
   if (job.status !== 'queued') return null;
   const waitingReason = queueEntry?.waitingReason;
   const waitsForEngine = waitingReason === 'waiting_for_engine';
@@ -22,7 +24,7 @@ export function JobQueueStatus({ job, queueEntry, onOpenSettings }: JobQueueStat
         )}
         {queueEntry?.position !== undefined && <span>Position #{queueEntry.position}</span>}
         {waitingReason && !waitsForEngine && (
-          <span className="text-warning">· {queueWaitingText(waitingReason)}</span>
+          <span className="text-warning">· {queueWaitingText(waitingReason, undefined, hoursBeginAt)}</span>
         )}
       </div>
       {/* OBS-1: a queued job held by an engine outage carries its reason in job.error. */}

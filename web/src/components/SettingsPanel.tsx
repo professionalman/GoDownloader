@@ -28,17 +28,20 @@ import {
   getDesktopPreferences,
   setCloseToTray,
   setAutostart,
+  setKeepAwake,
   hasSupportBundle,
   exportSupportBundle,
   hasManagedToolSupport,
   hasBrowserConnections,
   type DesktopPreferences,
 } from '../api';
-import type { AppSettings, Category, FilenameConflictPolicy, UpdateSettingsPayload } from '../types';
+import type { AppSettings, Category, DownloadHours, FilenameConflictPolicy, UpdateSettingsPayload } from '../types';
 import { cx } from '../downloadUi';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import { ConfirmDialog } from './ConfirmDialog';
+import { DownloadTimes } from './DownloadTimes';
 import { FolderInput } from './FolderInput';
+import { SettingSwitch } from './SettingSwitch';
 import { PowerSettingsPanel } from './PowerSettingsPanel';
 import { MediaAuthPanel } from './MediaAuthPanel';
 import { YtdlpToolPanel } from './YtdlpToolPanel';
@@ -57,17 +60,23 @@ interface SettingsPanelProps {
 /** The settings that General and Storage save together. */
 interface CoreSettings {
   maxConcurrent: number;
+  downloadHours: DownloadHours;
   downloadDir: string;
   tempDir: string;
   minFreeSpaceGiB: number;
   conflictPolicy: FilenameConflictPolicy;
 }
 
-const CORE_FIELDS = ['maxConcurrent', 'downloadDir', 'tempDir', 'minFreeSpaceGiB', 'conflictPolicy'] as const;
+const CORE_FIELDS = ['maxConcurrent', 'downloadHours', 'downloadDir', 'tempDir', 'minFreeSpaceGiB', 'conflictPolicy'] as const;
+
+/** At night, when it is switched on for the first time. */
+const DEFAULT_HOURS: DownloadHours = { enabled: false, from: '23:00', to: '07:00', days: [0, 1, 2, 3, 4, 5, 6] };
 
 function coreSettings(settings: AppSettings | null): CoreSettings {
+  const { enabled, from, to, days } = settings?.downloadHours ?? DEFAULT_HOURS;
   return {
     maxConcurrent: settings?.queue?.maxConcurrentDownloads || settings?.maxConcurrentDownloads || 3,
+    downloadHours: { enabled, from, to, days: [...days].sort() },
     downloadDir: settings?.storage?.defaultDownloadDirectory || '',
     tempDir: settings?.storage?.temporaryDirectory || '',
     minFreeSpaceGiB: (settings?.storage?.minimumFreeSpaceBytes ?? 1024 ** 3) / 1024 ** 3,
@@ -75,9 +84,20 @@ function coreSettings(settings: AppSettings | null): CoreSettings {
   };
 }
 
+function changedFields(current: CoreSettings, before: CoreSettings) {
+  return CORE_FIELDS.filter((field) => JSON.stringify(current[field]) !== JSON.stringify(before[field]));
+}
+
 function takeOverUnedited(current: CoreSettings, before: CoreSettings, next: CoreSettings): CoreSettings {
-  const edited = CORE_FIELDS.filter((field) => current[field] !== before[field]);
+  const edited = changedFields(current, before);
   return { ...next, ...Object.fromEntries(edited.map((field) => [field, current[field]])) };
+}
+
+/** Why the download times cannot be saved, or '' when they can. */
+function hoursProblem({ enabled, from, to, days }: DownloadHours): string {
+  if (!enabled) return '';
+  if (!from || !to) return 'Enter both times.';
+  return days.length === 0 ? 'Choose at least one day.' : '';
 }
 
 /** Windows hides this folder, so files that are saved there are hard to find again. */
@@ -210,27 +230,15 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
     void loadPrefs();
   }, []);
 
-  const handleToggleCloseToTray = async (checked: boolean) => {
+  /** The switches of the desktop version are saved at once. */
+  const changeDesktopPrefs = async (change: () => Promise<DesktopPreferences | null>, fallback: string) => {
     try {
       setDesktopLoading(true);
       setDesktopError('');
-      const updated = await setCloseToTray(checked);
+      const updated = await change();
       if (updated) setDesktopPrefs(updated);
     } catch (err: unknown) {
-      setDesktopError(err instanceof Error ? err.message : 'Failed to update close to tray preference');
-    } finally {
-      setDesktopLoading(false);
-    }
-  };
-
-  const handleToggleAutostart = async (checked: boolean) => {
-    try {
-      setDesktopLoading(true);
-      setDesktopError('');
-      const updated = await setAutostart(checked);
-      if (updated) setDesktopPrefs(updated);
-    } catch (err: unknown) {
-      setDesktopError(err instanceof Error ? err.message : 'Failed to update Windows autostart setting');
+      setDesktopError(err instanceof Error ? err.message : fallback);
     } finally {
       setDesktopLoading(false);
     }
@@ -238,7 +246,8 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
 
   // Save and Discard appear only when something actually changed.
   const baseline = coreSettings(settings);
-  const coreDirty = CORE_FIELDS.some((field) => core[field] !== baseline[field]);
+  const changedCore = changedFields(core, baseline);
+  const coreDirty = changedCore.length > 0;
 
   const discardCoreChanges = () => {
     setCore(baseline);
@@ -249,12 +258,18 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
   const saveCoreSettings = async () => {
     if (core.maxConcurrent < 1 || core.maxConcurrent > 20) throw new Error('Max concurrent downloads must be between 1 and 20');
     if (core.minFreeSpaceGiB < 0) throw new Error('Minimum free space must be non-negative');
+    const problem = hoursProblem(core.downloadHours);
+    if (problem) {
+      setSection('general'); // Save in Storage also saves the download times
+      throw new Error(problem);
+    }
     // What comes back may be written differently, for example a tidied folder path. It then replaces what was typed.
     const before = savedCoreRef.current;
     savedCoreRef.current = core;
     try {
       await onSave({
         queue: { maxConcurrentDownloads: core.maxConcurrent },
+        ...(changedCore.includes('downloadHours') && { downloadHours: core.downloadHours }),
         storage: {
           defaultDownloadDirectory: core.downloadDir,
           temporaryDirectory: core.tempDir,
@@ -371,15 +386,20 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
             {section === 'general' && (
               <div className="max-w-md space-y-5">
                 <SectionTitle title="General" description="Global behaviour of the download scheduler." />
-                {settings ? <Field label="Maximum concurrent downloads" hint="Applies across all engines. Accepted range: 1–20.">
-                  <input id="max-concurrent-input" aria-label="Max Concurrent Downloads" type="number" min={1} max={20} className={inputClass} value={core.maxConcurrent} onChange={(event) => changeCore({ maxConcurrent: Number(event.target.value) || 1 })} disabled={saving} />
-                </Field> : <NotLoaded />}
+                {settings ? (
+                  <>
+                    <Field label="Maximum concurrent downloads" hint="Applies across all engines. Accepted range: 1–20.">
+                      <input id="max-concurrent-input" aria-label="Max Concurrent Downloads" type="number" min={1} max={20} className={inputClass} value={core.maxConcurrent} onChange={(event) => changeCore({ maxConcurrent: Number(event.target.value) || 1 })} disabled={saving} />
+                    </Field>
+                    <DownloadTimes hours={core.downloadHours} savedHours={baseline.downloadHours} onChange={(downloadHours) => changeCore({ downloadHours })} disabled={saving} />
+                  </>
+                ) : <NotLoaded />}
 
                 {desktopPrefs != null && (
                   <div className="space-y-4 pt-3 border-t border-border">
                     <div>
                       <h4 className="text-sm font-semibold tracking-tight">Desktop Integration</h4>
-                      <p className="mt-0.5 text-xs text-muted-foreground">Manage window close behavior and system startup.</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">Manage window close behavior, system startup and sleep.</p>
                     </div>
 
                     {desktopError && (
@@ -389,37 +409,27 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
                     )}
 
                     <div className="space-y-3">
-                      <label className="flex items-start gap-3 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          id="close-to-tray-checkbox"
-                          aria-label="Close to tray"
-                          checked={desktopPrefs.closeToTray}
-                          disabled={desktopLoading || saving}
-                          onChange={(e) => void handleToggleCloseToTray(e.target.checked)}
-                          className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary disabled:opacity-50"
-                        />
-                        <div className="space-y-0.5">
-                          <span className="text-sm font-medium text-foreground">Close to tray</span>
-                          <p className="text-xs text-muted-foreground">Keep GoDownloader running in the system tray when the window is closed.</p>
-                        </div>
-                      </label>
-
-                      <label className="flex items-start gap-3 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          id="autostart-checkbox"
-                          aria-label="Start GoDownloader with Windows"
-                          checked={desktopPrefs.autostartEnabled}
-                          disabled={desktopLoading || saving}
-                          onChange={(e) => void handleToggleAutostart(e.target.checked)}
-                          className="mt-0.5 size-4 rounded border-border text-primary focus:ring-primary disabled:opacity-50"
-                        />
-                        <div className="space-y-0.5">
-                          <span className="text-sm font-medium text-foreground">Start GoDownloader with Windows</span>
-                          <p className="text-xs text-muted-foreground">Start GoDownloader in the background when you sign in to Windows.</p>
-                        </div>
-                      </label>
+                      <SettingSwitch
+                        label="Close to tray"
+                        hint="Keep GoDownloader running in the system tray when the window is closed."
+                        checked={desktopPrefs.closeToTray}
+                        disabled={desktopLoading || saving}
+                        onChange={(on) => void changeDesktopPrefs(() => setCloseToTray(on), 'Failed to update close to tray preference')}
+                      />
+                      <SettingSwitch
+                        label="Start GoDownloader with Windows"
+                        hint="Start GoDownloader in the background when you sign in to Windows."
+                        checked={desktopPrefs.autostartEnabled}
+                        disabled={desktopLoading || saving}
+                        onChange={(on) => void changeDesktopPrefs(() => setAutostart(on), 'Failed to update Windows autostart setting')}
+                      />
+                      <SettingSwitch
+                        label="Keep the PC awake while something is downloaded"
+                        hint="Only while it is plugged in. The screen may still turn off. When everything is finished, Windows puts the PC to sleep as usual."
+                        checked={desktopPrefs.keepAwake}
+                        disabled={desktopLoading || saving}
+                        onChange={(on) => void changeDesktopPrefs(() => setKeepAwake(on), 'Failed to update the setting that keeps the PC awake')}
+                      />
                     </div>
                   </div>
                 )}

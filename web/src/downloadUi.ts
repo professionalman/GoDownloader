@@ -121,12 +121,40 @@ export function statusToneClass(status: JobStatus): string {
   }
 }
 
+/** The days of the week, beginning with Sunday like Date.getDay(). */
+export const DAY_NAMES: readonly string[] = [
+  'Sunday',
+  'Monday',
+  'Tuesday',
+  'Wednesday',
+  'Thursday',
+  'Friday',
+  'Saturday',
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** A time of the day, in the format of the browser. */
+export function formatClock(time: Date): string {
+  return time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function waitsUntil(hoursBeginAt?: string): string {
+  if (!hoursBeginAt) return 'Waits for the download times';
+  const begin = new Date(hoursBeginAt);
+  const soon = begin.getTime() - Date.now() <= DAY_MS;
+  return `Waits until ${soon ? '' : `${DAY_NAMES[begin.getDay()]}, `}${formatClock(begin)}`;
+}
+
 // queueWaitingText turns a queue entry's waiting-reason code into user-facing text. While a download engine is
 // unavailable (OBS-1), the job's recorded reason (for example "Waiting for aria2: aria2 is not reachable …") is shown.
-export function queueWaitingText(waitingReason?: string, jobError?: string): string {
+// hoursBeginAt is when the download times begin again.
+export function queueWaitingText(waitingReason?: string, jobError?: string, hoursBeginAt?: string): string {
   switch (waitingReason) {
     case 'paused_by_user':
       return 'Paused by user';
+    case 'waiting_for_hours':
+      return waitsUntil(hoursBeginAt);
     case 'waiting_for_engine':
       return jobError || 'Waiting for the download engine to become available. GoDownloader retries automatically.';
     case 'waiting_for_slot':
@@ -136,6 +164,11 @@ export function queueWaitingText(waitingReason?: string, jobError?: string): str
     default:
       return waitingReason;
   }
+}
+
+/** The button that puts a waiting download first. While the download times hold it back, it also lets it begin. */
+export function runNowLabel(waitingReason?: string): string {
+  return waitingReason === 'waiting_for_hours' ? 'Start now' : 'Start next';
 }
 
 export function priorityLabel(priority?: JobPriority): string {
@@ -342,6 +375,18 @@ export function getCompletedDisplaySize(job: Job): string {
   return 'Size unavailable';
 }
 
+/**
+ * The queue entries by download. Their position is the place among the downloads of the same priority, as the queue shows
+ * it: the stored numbers only give the order, and can be 0 or occur more than once.
+ */
 export function queueEntryMap(items: readonly QueuedJob[]): Map<string, QueuedJob> {
-  return new Map(items.map((item) => [item.jobId, item]));
+  const entries = new Map<string, QueuedJob>();
+  const counts = new Map<JobPriority, number>();
+  for (const item of items) {
+    const priority = item.job?.priority ?? 'normal';
+    const position = (counts.get(priority) ?? 0) + 1;
+    counts.set(priority, position);
+    entries.set(item.jobId, { ...item, position });
+  }
+  return entries;
 }

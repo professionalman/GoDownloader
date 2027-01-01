@@ -11,6 +11,7 @@ vi.mock('../api', () => ({
   getDesktopPreferences: vi.fn(),
   setCloseToTray: vi.fn(),
   setAutostart: vi.fn(),
+  setKeepAwake: vi.fn(),
   hasSupportBundle: vi.fn(),
   hasBrowserConnections: () => false,
   exportSupportBundle: vi.fn(),
@@ -74,6 +75,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     expect(screen.queryByText('Desktop Integration')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Close to tray')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Start GoDownloader with Windows')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Keep the PC awake while something is downloaded')).not.toBeInTheDocument();
   });
 
   it('hides desktop integration controls if getDesktopPreferences resolves undefined', async () => {
@@ -94,6 +96,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     vi.mocked(api.getDesktopPreferences).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
+      keepAwake: false,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -113,10 +116,12 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     vi.mocked(api.getDesktopPreferences).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
+      keepAwake: false,
     });
     vi.mocked(api.setCloseToTray).mockResolvedValue({
       closeToTray: false,
       autostartEnabled: false,
+      keepAwake: false,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -138,6 +143,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     vi.mocked(api.getDesktopPreferences).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
+      keepAwake: false,
     });
     vi.mocked(api.setCloseToTray).mockRejectedValue(new Error('Failed to persist setting to database'));
 
@@ -159,10 +165,12 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     vi.mocked(api.getDesktopPreferences).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
+      keepAwake: false,
     });
     vi.mocked(api.setAutostart).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: true,
+      keepAwake: false,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -184,10 +192,12 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     vi.mocked(api.getDesktopPreferences).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: true,
+      keepAwake: false,
     });
     vi.mocked(api.setAutostart).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
+      keepAwake: false,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -210,6 +220,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     vi.mocked(api.getDesktopPreferences).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
+      keepAwake: false,
     });
     vi.mocked(api.setAutostart).mockRejectedValue(new Error('Access is denied to registry'));
 
@@ -228,10 +239,41 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     });
   });
 
+  it('keeps the PC awake or not, saved at once', async () => {
+    const prefs = { closeToTray: true, autostartEnabled: false, keepAwake: true };
+    vi.mocked(api.getDesktopPreferences).mockResolvedValue(prefs);
+    vi.mocked(api.setKeepAwake).mockResolvedValue({ ...prefs, keepAwake: false });
+    render(<SettingsPanel {...defaultProps} />);
+
+    const keepAwake = await screen.findByRole('checkbox', { name: 'Keep the PC awake while something is downloaded' });
+    expect(keepAwake).toBeChecked();
+    expect(keepAwake).toHaveAccessibleDescription(
+      'Only while it is plugged in. The screen may still turn off. When everything is finished, Windows puts the PC to sleep as usual.',
+    );
+    fireEvent.click(keepAwake);
+    await waitFor(() => expect(keepAwake).not.toBeChecked());
+    expect(api.setKeepAwake).toHaveBeenCalledExactlyOnceWith(false);
+    expect(defaultProps.onSave).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+    expect(screen.getByLabelText('Close to tray')).toBeChecked();
+  });
+
+  it('says why the PC cannot be kept awake and shows what is really set', async () => {
+    vi.mocked(api.getDesktopPreferences).mockResolvedValue({ closeToTray: true, autostartEnabled: false, keepAwake: false });
+    vi.mocked(api.setKeepAwake).mockRejectedValue(new Error('The setting could not be stored.'));
+    render(<SettingsPanel {...defaultProps} />);
+
+    const keepAwake = await screen.findByLabelText('Keep the PC awake while something is downloaded');
+    fireEvent.click(keepAwake);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The setting could not be stored.');
+    expect(keepAwake).not.toBeChecked();
+  });
+
   it('supports keyboard interaction on checkboxes and Escape key for dismissal', async () => {
     vi.mocked(api.getDesktopPreferences).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
+      keepAwake: false,
     });
 
     render(<SettingsPanel {...defaultProps} />);

@@ -1,8 +1,11 @@
 export type JobStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'failed' | 'cancelled' | 'analyzing' | 'processing' | 'awaiting_selection' | 'seeding';
 
 export type JobPriority = 'low' | 'normal' | 'high';
-/** 'delete' takes finished, failed and cancelled downloads off the list; their files stay. */
-export type BulkAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'delete';
+/**
+ * 'delete' takes finished, failed and cancelled downloads off the list; their files stay. 'run_now' moves a waiting
+ * download to the front of the queue and lets it ignore the download times.
+ */
+export type BulkAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'delete' | 'run_now';
 
 export type FilenameConflictPolicy = 'rename' | 'overwrite' | 'fail' | 'engine_managed';
 export type ProxyMode = 'disabled' | 'system' | 'custom';
@@ -353,6 +356,8 @@ export interface QueueSnapshot {
   runningDownloads: number;
   queuedDownloads: number;
   pausedDownloads: number;
+  /** When the download times begin again. Only while downloads wait for them. */
+  hoursBeginAt?: string;
   items: QueuedJob[];
 }
 
@@ -371,11 +376,22 @@ export interface StorageSettings {
   overrides?: StorageOverrides;
 }
 
+/** The times at which downloads may run, in the local time of the PC that downloads. */
+export interface DownloadHours {
+  enabled: boolean;
+  /** Times of the day such as "23:00". An end that is not later than the beginning is on the next day. */
+  from: string;
+  to: string;
+  /** The days on which the time begins: 0 is Sunday. */
+  days: number[];
+}
+
 export interface AppSettings {
   queue?: {
     maxConcurrentDownloads: number;
     source?: string;
   };
+  downloadHours?: DownloadHours;
   storage?: StorageSettings;
   maxConcurrentDownloads?: number;
   maxConcurrentSource?: string;
@@ -418,6 +434,7 @@ export interface UpdateSettingsPayload {
   queue?: {
     maxConcurrentDownloads?: number;
   };
+  downloadHours?: DownloadHours;
   storage?: {
     defaultDownloadDirectory?: string;
     temporaryDirectory?: string;

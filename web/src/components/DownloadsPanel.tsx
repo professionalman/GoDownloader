@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { ListX, Search, X } from 'lucide-react';
-import type { Job, QueueSnapshot, BulkAction } from '../types';
+import type { Job, JobStatus, QueueSnapshot, BulkAction } from '../types';
 import type { DownloadFilter } from '../downloadUi';
 import {
   DOWNLOAD_FILTERS,
@@ -18,6 +18,9 @@ import { BulkActionBar } from './BulkActionBar';
 /** Long lists are shown in steps: hundreds of cards at once make the window slow. */
 const CARDS_PER_STEP = 100;
 
+/** Downloads that run or begin by themselves. */
+const UNFINISHED: readonly JobStatus[] = ['queued', 'analyzing', 'downloading', 'processing'];
+
 interface DownloadsPanelProps {
   jobs: Job[];
   initialLoading: boolean;
@@ -30,6 +33,10 @@ interface DownloadsPanelProps {
   onBulkAction: (action: BulkAction, eligibleIds: string[]) => void;
   onClearSelection: () => void;
   onClearFinished?: () => void;
+  /** Desktop only: whether the PC shuts down when everything is finished, and how to change that. */
+  shutdownPlanned?: boolean;
+  onPlanShutdown?: (planned: boolean) => void;
+  onRunNow?: (id: string) => void;
   onCancel: (id: string) => void;
   onPause: (id: string) => void;
   onResume: (id: string) => void;
@@ -123,6 +130,20 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
   const allVisibleSelected =
     visibleJobs.length > 0 &&
     visibleJobs.every((job) => props.selectedIds.has(job.id));
+
+  const { shutdownPlanned = false, onPlanShutdown } = props;
+  const shutdownSwitch = onPlanShutdown &&
+    (shutdownPlanned || props.jobs.some((job) => UNFINISHED.includes(job.status))) && (
+      <label className="flex items-center gap-2 cursor-pointer select-none font-medium hover:text-foreground">
+        <input
+          type="checkbox"
+          checked={shutdownPlanned}
+          onChange={(event) => onPlanShutdown(event.target.checked)}
+          className="size-4 rounded border-border text-primary focus:ring-primary/20"
+        />
+        <span>Shut down when finished</span>
+      </label>
+    );
 
   const getEmptyStateMessage = () => {
     if (query.trim()) {
@@ -256,6 +277,7 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
             <span>{allVisibleSelected ? 'Deselect visible' : 'Select visible'}</span>
           </label>
           <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+            {shutdownSwitch}
             <span>
               Showing <span className="num text-foreground font-medium">{visibleJobs.length}</span> of{' '}
               <span className="num text-foreground font-medium">{matchingJobs.length}</span>
@@ -274,6 +296,10 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
         </div>
       )}
 
+      {visibleJobs.length === 0 && shutdownSwitch && (
+        <div className="flex justify-end px-1 text-xs text-muted-foreground">{shutdownSwitch}</div>
+      )}
+
       {/* Loading Skeletons */}
       {props.initialLoading ? (
         <div className="space-y-2.5" data-testid="downloads-loading-skeleton">
@@ -290,8 +316,10 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
             jobs={visibleJobs}
             selectedIds={props.selectedIds}
             queueByJobId={queueByJobId}
+            hoursBeginAt={props.queueSnapshot?.hoursBeginAt}
             categoryNames={props.categoryNames}
             onToggleSelect={props.onToggleSelect}
+            onRunNow={props.onRunNow}
             onCancel={props.onCancel}
             onPause={props.onPause}
             onResume={props.onResume}

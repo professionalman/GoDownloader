@@ -42,6 +42,7 @@ import {
   type EventSubscription,
   type EventSubscribeOptions,
   type DesktopPreferences,
+  type ShutdownPlan,
   type SupportBundleExportResult,
   type AppUpdateStatus,
   type BrowserSettings,
@@ -58,6 +59,7 @@ export type {
   EventSubscription,
   EventSubscribeOptions,
   DesktopPreferences,
+  ShutdownPlan,
   SupportBundleExportResult,
   AppUpdateStatus,
   BrowserSettings,
@@ -482,6 +484,45 @@ export async function setCloseToTray(enabled: boolean): Promise<DesktopPreferenc
 export async function setAutostart(enabled: boolean): Promise<DesktopPreferences | null> {
   const ops = getBackendClient().desktopPreferences;
   return ops ? ops.setAutostart(enabled) : null;
+}
+
+export async function setKeepAwake(enabled: boolean): Promise<DesktopPreferences | null> {
+  const ops = getBackendClient().desktopPreferences;
+  return ops ? ops.setKeepAwake(enabled) : null;
+}
+
+// ----------------------------------------------------------------------------
+// Shutdown Domain Facade (desktop only)
+// ----------------------------------------------------------------------------
+
+function shutdownOps() {
+  const ops = getBackendClient().shutdown;
+  if (!ops) {
+    throw new Error('The PC cannot be shut down from the browser.');
+  }
+  return ops;
+}
+
+export function hasShutdown(): boolean {
+  return Boolean(getBackendClient().shutdown);
+}
+
+/** Resolves to null in the browser version. */
+export async function getShutdownPlan(): Promise<ShutdownPlan | null> {
+  return getBackendClient().shutdown?.getPlan() ?? null;
+}
+
+export async function setShutdownPlan(enabled: boolean): Promise<ShutdownPlan | null> {
+  return shutdownOps().setPlan(enabled);
+}
+
+export async function shutDownNow(): Promise<void> {
+  return shutdownOps().shutDownNow();
+}
+
+/** Calls back when the plan has to be read again. Returns how to stop. */
+export function onShutdownPlanChanged(listener: () => void): () => void {
+  return getBackendClient().shutdown?.onPlanChanged(listener) ?? (() => {});
 }
 
 // ----------------------------------------------------------------------------

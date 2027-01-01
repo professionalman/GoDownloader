@@ -72,6 +72,13 @@ describe('what a card says', () => {
     },
   );
 
+  it('shows how much of a waiting download is already there', () => {
+    const { rerender } = render(card({ status: 'queued', progress: 60, completedBytes: 600, totalBytes: 1000 }));
+    expect(screen.getByText('60.0%')).toBeInTheDocument();
+    rerender(card({ status: 'queued', progress: 0, completedBytes: 0, totalBytes: 1000 }));
+    expect(screen.queryByText('0.0%')).not.toBeInTheDocument();
+  });
+
   it('shows why a job failed, with the button that helps', () => {
     const onOpenSettings = vi.fn();
     const error = 'INSUFFICIENT_DISK_SPACE: insufficient free space in C:\\x (free: 1073741824, required: 0, reserve: 0, remaining: 2147483648)';
@@ -107,6 +114,38 @@ describe('what a card says', () => {
     render(card({ status: 'completed', source: 'https://site.example/watch/1', finalPath: 'D:\\1.html' }));
     expect(screen.getByText(/This link returned a web page, not a file\./)).toBeInTheDocument();
   });
+});
+
+describe('a download that waits', () => {
+  const entry = (waitingReason?: string): QueuedJob => ({
+    jobId: 'job-1', position: 1, action: 'start', enqueuedAt: '', updatedAt: '', waitingReason,
+  });
+
+  it('says when the download times begin and can start before', async () => {
+    const begin = new Date(Date.now() + 60 * 60 * 1000);
+    const onRunNow = vi.fn();
+    render(
+      card({ status: 'queued' }, { queueEntry: entry('waiting_for_hours'), hoursBeginAt: begin.toISOString(), onRunNow }),
+    );
+    expect(screen.getByText(`· Waits until ${downloadUi.formatClock(begin)}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start now' }));
+    await waitFor(() => expect(onRunNow).toHaveBeenCalledExactlyOnceWith('job-1'));
+  });
+
+  it.each(['waiting_for_slot', 'waiting_for_engine', undefined])('can start before the others: %s', async (reason) => {
+    const onRunNow = vi.fn();
+    render(card({ status: 'queued' }, { queueEntry: reason && entry(reason), onRunNow } as Partial<JobCardProps>));
+    fireEvent.click(screen.getByRole('button', { name: 'Start next' }));
+    await waitFor(() => expect(onRunNow).toHaveBeenCalledExactlyOnceWith('job-1'));
+  });
+
+  it.each(['analyzing', 'downloading', 'paused', 'completed', 'failed'] as const)(
+    'is the only one with this button, not a %s one',
+    (status) => {
+      render(card({ status }, { onRunNow: vi.fn() }));
+      expect(screen.queryByRole('button', { name: /^Start (now|next)$/ })).toBeNull();
+    },
+  );
 });
 
 describe('the finished file', () => {
@@ -235,6 +274,8 @@ describe('the cost of a card', () => {
       { categoryName: 'B' },
       { onCancel: vi.fn() },
       { onShowFile: vi.fn() },
+      { onRunNow: vi.fn() },
+      { hoursBeginAt: '2027-01-04T23:00:00Z' },
     ];
     for (const change of changes) {
       rerender(<JobCard {...props} />);

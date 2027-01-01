@@ -102,7 +102,8 @@ vi.mock('./api', () => {
     'cancelJob', 'deleteJob', 'pauseJob', 'resumeJob', 'retryJob', 'getSettings', 'updateSettings', 'getQueueSnapshot',
     'reorderQueue', 'startTorrent', 'stopSeeding', 'openFolder', 'selectFormat', 'uploadTorrent', 'setJobPriority',
     'subscribeEvents', 'getCategories', 'hasDesktopFiles', 'pickFolder', 'showJobFile', 'hasAppUpdates',
-    'getAppUpdateStatus', 'onFolderLink',
+    'getAppUpdateStatus', 'onFolderLink', 'hasShutdown', 'getShutdownPlan', 'setShutdownPlan', 'shutDownNow',
+    'onShutdownPlanChanged',
   ];
   return Object.fromEntries(names.map((n) => [n, vi.fn()]));
 });
@@ -158,6 +159,9 @@ beforeEach(() => {
   m.hasDesktopFiles.mockReturnValue(false);
   m.hasAppUpdates.mockReturnValue(false);
   m.onFolderLink.mockReturnValue(() => {});
+  m.hasShutdown.mockReturnValue(false);
+  m.getShutdownPlan.mockResolvedValue(null);
+  m.onShutdownPlanChanged.mockReturnValue(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
@@ -455,6 +459,39 @@ describe('App job actions', () => {
       await props.DownloadsPanel[prop]('a');
     });
     expect(screen.getByRole('alert')).toHaveTextContent(fallback);
+  });
+
+  it.each(['DownloadsPanel', 'QueueSection'])('starts a waiting download from %s and reloads the queue at once', async (place) => {
+    m.bulkAction.mockResolvedValue({ results: [{ jobId: 'a', success: true, job: job('a', 'downloading') }] } as never);
+    await renderApp();
+    if (place === 'QueueSection') act(() => props.AppShell.onViewModeChange('queue'));
+    m.getQueueSnapshot.mockClear();
+    await act(async () => {
+      await props[place].onRunNow('a');
+    });
+    expect(m.bulkAction).toHaveBeenCalledExactlyOnceWith('run_now', ['a']);
+    expect(m.getQueueSnapshot).toHaveBeenCalledTimes(1);
+    act(() => props.AppShell.onViewModeChange('downloads'));
+    expect(screen.getByTestId('job-a').textContent).toBe('a:downloading');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('says why a waiting download cannot start', async () => {
+    await renderApp();
+    const fallback = 'The download could not be started. Try again.';
+    const failures: [() => unknown, string][] = [
+      [() => m.bulkAction.mockRejectedValueOnce(new Error('No answer.')), 'No answer.'],
+      [() => m.bulkAction.mockResolvedValueOnce(results(['a'], ['a'])), 'The file is in use.'],
+      [() => m.bulkAction.mockResolvedValueOnce({ results: [{ jobId: 'a', success: false }] } as never), fallback],
+      [() => m.bulkAction.mockResolvedValueOnce({ results: [] } as never), fallback],
+    ];
+    for (const [fail, message] of failures) {
+      fail();
+      await act(async () => {
+        await props.DownloadsPanel.onRunNow('a');
+      });
+      expect(screen.getByRole('alert')).toHaveTextContent(message);
+    }
   });
 
   it('updates a job in place via onJobUpdated and says when the folder cannot be opened', async () => {

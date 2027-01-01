@@ -193,6 +193,8 @@ export interface DesktopFileOperations {
 export interface DesktopPreferences {
   closeToTray: boolean;
   autostartEnabled: boolean;
+  /** The PC does not go to sleep while something is downloaded. */
+  keepAwake: boolean;
 }
 
 /** Domain: Desktop OS and lifecycle preferences */
@@ -200,6 +202,25 @@ export interface DesktopPreferencesOperations {
   getPreferences(): Promise<DesktopPreferences>;
   setCloseToTray(enabled: boolean): Promise<DesktopPreferences>;
   setAutostart(enabled: boolean): Promise<DesktopPreferences>;
+  setKeepAwake(enabled: boolean): Promise<DesktopPreferences>;
+}
+
+/** Whether the PC is shut down when all downloads are finished. */
+export interface ShutdownPlan {
+  enabled: boolean;
+  /** More than 0 when everything is finished: the PC is shut down in this many seconds. */
+  secondsLeft: number;
+  /** Why the PC could not be shut down. */
+  problem?: string;
+}
+
+/** Domain: shutting the PC down when everything is finished (desktop only) */
+export interface ShutdownOperations {
+  getPlan(): Promise<ShutdownPlan | null>;
+  setPlan(enabled: boolean): Promise<ShutdownPlan | null>;
+  shutDownNow(): Promise<void>;
+  /** Calls back when the plan has to be read again. Returns how to stop. */
+  onPlanChanged(listener: () => void): () => void;
 }
 
 /** Result of diagnostic support bundle export operation */
@@ -231,6 +252,7 @@ export interface BackendClient {
   readonly tools?: ToolsOperations;
   readonly desktopFiles?: DesktopFileOperations;
   readonly desktopPreferences?: DesktopPreferencesOperations;
+  readonly shutdown?: ShutdownOperations;
   readonly supportBundle?: SupportBundleOperations;
   readonly appInfo?: AppInfoOperations;
   readonly appUpdates?: AppUpdateOperations;

@@ -28,7 +28,7 @@ function makeClient(domains: string[]): { client: BackendClient; rec: Recorder }
   return { client: client as unknown as BackendClient, rec };
 }
 
-const ALL = ['jobs', 'queue', 'settings', 'categories', 'tracker', 'mediaAuth', 'sync', 'tools', 'desktopPreferences', 'supportBundle', 'appInfo'];
+const ALL = ['jobs', 'queue', 'settings', 'categories', 'tracker', 'mediaAuth', 'sync', 'tools', 'desktopPreferences', 'shutdown', 'supportBundle', 'appInfo'];
 
 afterEach(() => {
   api.resetBackendClient();
@@ -103,6 +103,10 @@ describe('api facade delegation', () => {
     { fn: () => api.getDesktopPreferences(), domain: 'desktopPreferences', method: 'getPreferences', args: [] },
     { fn: () => api.setCloseToTray(true), domain: 'desktopPreferences', method: 'setCloseToTray', args: [true] },
     { fn: () => api.setAutostart(false), domain: 'desktopPreferences', method: 'setAutostart', args: [false] },
+    { fn: () => api.setKeepAwake(false), domain: 'desktopPreferences', method: 'setKeepAwake', args: [false] },
+    { fn: () => api.getShutdownPlan(), domain: 'shutdown', method: 'getPlan', args: [] },
+    { fn: () => api.setShutdownPlan(true), domain: 'shutdown', method: 'setPlan', args: [true] },
+    { fn: () => api.shutDownNow(), domain: 'shutdown', method: 'shutDownNow', args: [] },
     { fn: () => api.exportSupportBundle(), domain: 'supportBundle', method: 'exportBundle', args: [] },
   ];
 
@@ -146,6 +150,7 @@ describe('api optional capabilities', () => {
     api.setBackendClient(client);
     expect(api.hasManagedToolSupport()).toBe(true);
     expect(api.hasSupportBundle()).toBe(true);
+    expect(api.hasShutdown()).toBe(true);
   });
 
   it('desktop preference and support bundle calls resolve null without those domains', async () => {
@@ -155,7 +160,21 @@ describe('api optional capabilities', () => {
     await expect(api.getDesktopPreferences()).resolves.toBeNull();
     await expect(api.setCloseToTray(true)).resolves.toBeNull();
     await expect(api.setAutostart(true)).resolves.toBeNull();
+    await expect(api.setKeepAwake(true)).resolves.toBeNull();
     await expect(api.exportSupportBundle()).resolves.toBeNull();
+  });
+
+  it('the browser version has no plan to shut the PC down and cannot do it', async () => {
+    const { client } = makeClient(['jobs']);
+    api.setBackendClient(client);
+    expect(api.hasShutdown()).toBe(false);
+    await expect(api.getShutdownPlan()).resolves.toBeNull();
+    const listener = vi.fn();
+    api.onShutdownPlanChanged(listener)();
+    expect(listener).not.toHaveBeenCalled();
+    for (const fn of [() => api.setShutdownPlan(true), api.shutDownNow]) {
+      await expect(fn()).rejects.toThrow('The PC cannot be shut down from the browser.');
+    }
   });
 
   it.each([

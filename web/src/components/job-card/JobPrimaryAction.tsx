@@ -1,10 +1,13 @@
 import { Film, FolderOpen, Magnet, Pause, Play, RotateCcw, Square } from 'lucide-react';
 import type { Job, JobCapabilities } from '../../types';
+import { runNowLabel } from '../../downloadUi';
 
 interface JobPrimaryActionProps {
   job: Job;
   capabilities: JobCapabilities | null;
   pendingAction: boolean;
+  waitingReason?: string;
+  onRunNow?: (id: string) => void;
   onPause?: (id: string) => void;
   onResume?: (id: string) => void;
   onRetry?: (id: string) => void;
@@ -20,6 +23,8 @@ export function JobPrimaryAction({
   job,
   capabilities,
   pendingAction,
+  waitingReason,
+  onRunNow,
   onPause,
   onResume,
   onRetry,
@@ -43,6 +48,20 @@ export function JobPrimaryAction({
   const mediaInfo = job.mediaInfo;
   const analysisReady =
     isAnalyzing && mediaInfo && mediaInfo.formats && mediaInfo.formats.length > 0;
+
+  if (job.status === 'queued' && onRunNow) {
+    return (
+      <button
+        type="button"
+        className="flex h-8 items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 text-xs font-medium text-foreground hover:bg-surface-2 disabled:opacity-50"
+        disabled={pendingAction}
+        onClick={() => onAction(onRunNow)}
+      >
+        <Play className="size-3.5" aria-hidden="true" />
+        {runNowLabel(waitingReason)}
+      </button>
+    );
+  }
 
   if (isDownloading) {
     const canPause =
