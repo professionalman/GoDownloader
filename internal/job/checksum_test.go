@@ -67,6 +67,7 @@ func TestCompareChecksum(t *testing.T) {
 		"another file":         {text: otherSHA2, algorithm: "SHA-256", checksum: abcSHA256, differs: true},
 		"another file, MD5":    {text: otherMD5, algorithm: "MD5", checksum: abcMD5, differs: true},
 		"capitals and spaces":  {text: "  " + strings.ToUpper(abcSHA256) + "\r\n", algorithm: "SHA-256", checksum: abcSHA256},
+		"begins with 256":      {text: "sha512-256" + abcSHA512[3:], algorithm: "SHA-512", checksum: abcSHA512, differs: true},
 		"with its kind":        {text: "sha384:" + abcSHA384, algorithm: "SHA-384", checksum: abcSHA384},
 		"in groups":            {text: "BA7816BF 8F01CFEA 414140DE 5DAE2223\nB00361A3 96177A9C B410FF61 F20015AD", algorithm: "SHA-256", checksum: abcSHA256},
 		"bytes with colons":    {text: "90:01:50:98:3c:d2:4f:b0:d6:96:3f:7d:28:e1:7f:72", algorithm: "MD5", checksum: abcMD5},

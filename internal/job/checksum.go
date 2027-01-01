@@ -85,7 +85,7 @@ func (m *Manager) CompareChecksum(ctx context.Context, id, text string) (*Checks
 var (
 	hexDigits = regexp.MustCompile(`\b[0-9A-Fa-f]+\b`)
 	// Their checksums are as long as those of SHA-1 or SHA-2.
-	otherAlgorithm = regexp.MustCompile(`(?i)blake|b[23]sum|keccak|sha-?3([^0-9]|$)|sha-?512[/_-](224|256)|ripemd|rmd-?160|whirlpool`)
+	otherAlgorithm = regexp.MustCompile(`(?i)blake|b[23]sum|keccak|sha-?3([^0-9]|$)|sha-?512[/_-](224|256)([^0-9a-z]|$)|ripemd|rmd-?160|whirlpool`)
 	betweenDigits  = regexp.MustCompile(`[\s:-]+`)
 )
 
