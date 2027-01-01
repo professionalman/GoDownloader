@@ -51,6 +51,9 @@ can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads*
 the same file from the site, choose **Use a new link** at the download and paste it. GoDownloader makes sure that it is the
 same file and continues where it stopped.
 
+**Checksums.** Some sites publish a checksum of their files, for example SHA-256. Open the details of the finished download and
+paste it there: GoDownloader tells you whether the file arrived unchanged.
+
 **FTP.** Links that begin with `ftp://` or `ftps://` work like web links, with several connections, pause and continue. If the
 server wants a user name and password, write them into the link: `ftp://name:password@server/file.zip`. GoDownloader stores
 them encrypted. Only `ftps://` is encrypted on the way: with `ftp://`, others in the same network could read the password and
