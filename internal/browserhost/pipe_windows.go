@@ -29,7 +29,9 @@ const (
 type Server struct {
 	name     string
 	security *windows.SecurityAttributes
-	handle   func(Request) Response
+	handle   func(context.Context, Request) Response
+	ctx      context.Context // ends when Close is called
+	cancel   context.CancelFunc
 	stop     windows.Handle // event: Close was called
 	slots    chan struct{}
 
@@ -54,8 +56,8 @@ func currentUser() (*windows.SID, error) {
 }
 
 // Listen receives the requests of host processes until Close. handle is called for one request per connection, for up
-// to maxConnections at the same time.
-func Listen(dataRoot string, handle func(Request) Response) (*Server, error) {
+// to maxConnections at the same time. Its context ends when Close is called.
+func Listen(dataRoot string, handle func(context.Context, Request) Response) (*Server, error) {
 	user, err := currentUser()
 	if err != nil {
 		return nil, err
@@ -80,6 +82,7 @@ func Listen(dataRoot string, handle func(Request) Response) (*Server, error) {
 		windows.CloseHandle(first)
 		return nil, err
 	}
+	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.wg.Add(1)
 	go s.accept(first)
 	return s, nil
@@ -184,7 +187,7 @@ func (s *Server) serve(instance windows.Handle) {
 		if req, err := parseRequest(data); err != nil {
 			resp = failure(err.Error())
 		} else {
-			resp = s.handle(req)
+			resp = s.handle(s.ctx, req)
 		}
 		_ = conn.SetWriteDeadline(time.Now().Add(transferTimeout))
 		if writeMessage(conn, resp) != nil || !s.limitRead(conn) {
@@ -213,6 +216,7 @@ func (s *Server) Close() {
 		_ = conn.SetReadDeadline(time.Now())
 	}
 	s.mu.Unlock()
+	s.cancel()
 	_ = windows.SetEvent(s.stop)
 	s.wg.Wait()
 	windows.CloseHandle(s.stop)

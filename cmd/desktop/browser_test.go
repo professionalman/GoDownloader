@@ -49,7 +49,7 @@ func TestBrowser_DownloadsLikeAnEnteredLink(t *testing.T) {
 	service := NewDesktopService(startCoreForTest(t, root).App(), root)
 	page := site.URL + "/list?id=1"
 	for _, name := range []string{"file.bin", "moved.bin"} {
-		if resp := service.answerBrowser(addRequest(browserhost.KindLink, site.URL+"/"+name, page)); !resp.OK {
+		if resp := service.answerBrowser(t.Context(), addRequest(browserhost.KindLink, site.URL+"/"+name, page)); !resp.OK {
 			t.Fatalf("%s: %+v", name, resp)
 		}
 	}
@@ -127,7 +127,7 @@ func TestBrowser_SharedFolderWaitsForTheWindow(t *testing.T) {
 	service := NewDesktopService(startCoreForTest(t, root).App(), root)
 	const folder = "https://drive.google.com/drive/folders/1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO"
 	for _, kind := range []string{browserhost.KindLink, browserhost.KindPage} {
-		if resp := service.answerBrowser(addRequest(kind, folder, "")); !resp.OK {
+		if resp := service.answerBrowser(t.Context(), addRequest(kind, folder, "")); !resp.OK {
 			t.Fatalf("%+v", resp)
 		}
 		if first, second := service.TakeFolderLink(), service.TakeFolderLink(); first != folder || second != "" {
@@ -146,7 +146,7 @@ func TestBrowser_Refusals(t *testing.T) {
 		addRequest(browserhost.KindPage, "https://example.com/article", ""), // would save the page instead of a video
 		addRequest(browserhost.KindLink, "https://example.com/a.torrent", "https://example.com/"),
 	} {
-		if resp := service.answerBrowser(req); resp.OK || resp.Error == "" || strings.HasPrefix(resp.Error, "[") {
+		if resp := service.answerBrowser(t.Context(), req); resp.OK || resp.Error == "" || strings.HasPrefix(resp.Error, "[") {
 			t.Errorf("%s: %+v", req.URL, resp)
 		}
 	}

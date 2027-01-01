@@ -117,6 +117,7 @@ type DesktopService struct {
 	updates            *updater.Service
 	browsers           *browserhost.Integration
 	folderLink         string // from a browser, until the window takes it
+	takeovers          map[string]*takeover
 	awake              *awakeKeeper
 	shutdown           *shutdownPlanner
 	notifier           *notifier

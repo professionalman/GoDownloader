@@ -11,7 +11,7 @@ import (
 // Server is only available on Windows.
 type Server struct{}
 
-func Listen(string, func(Request) Response) (*Server, error) {
+func Listen(string, func(context.Context, Request) Response) (*Server, error) {
 	return nil, errors.New("the connection to browsers is only available on Windows")
 }
 

@@ -282,6 +282,12 @@ func isPageType(contentType string) bool {
 	return err == nil && (mediaType == "text/html" || mediaType == "application/xhtml+xml")
 }
 
+// isAttachment reports whether the server says itself that it sends a file.
+func isAttachment(h http.Header) bool {
+	disposition := h.Get("Content-Disposition")
+	return dispositionName(disposition) != "" || strings.HasPrefix(asciiLower(strings.TrimSpace(disposition)), "attachment")
+}
+
 // unexpectedPage reports whether the server answered with a web page where a file is expected: a sign-in form, a
 // notice that the link expired, the start page of a hotel network. Saved under the file's name it would look like a
 // finished download. started is the name of a download that is being continued ("" for a new one).
@@ -290,8 +296,8 @@ func unexpectedPage(contentType string, h http.Header, source, started string) b
 	if !page && !(isPageType(h.Get("Content-Type")) && strings.HasPrefix(contentType, "text/")) {
 		return false
 	}
-	if disposition := h.Get("Content-Disposition"); dispositionName(disposition) != "" || strings.HasPrefix(asciiLower(strings.TrimSpace(disposition)), "attachment") {
-		return false // the server says itself that it is a file
+	if isAttachment(h) {
+		return false
 	}
 	if sharelink.IsDriveFile(source) {
 		return true // Google names every file that it sends

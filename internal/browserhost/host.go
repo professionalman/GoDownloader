@@ -12,6 +12,10 @@ import (
 // HostTimeout is how long a host process lives at most. It includes the start of GoDownloader on a slow PC.
 const HostTimeout = 25 * time.Second
 
+// answerTime is how long after the deadline of a TypeTake the host still waits for the answer. The extension waits a
+// little longer (GIVE_UP_AFTER in extension/shared.js).
+const answerTime = 1500 * time.Millisecond
+
 var (
 	errNotRunning = errors.New("GoDownloader is not running")
 	errNotTrusted = errors.New("the pipe does not belong to GoDownloader")
@@ -27,41 +31,55 @@ type Host struct {
 	DataRoot string // of the GoDownloader to talk to
 	Version  string
 	Updating func() bool // whether an update is being installed, which a start would disturb
-	// Start starts GoDownloader without showing its window. The channel receives the exit code when it ends.
-	Start func() (exited <-chan int, err error)
+	// Start starts GoDownloader without showing its window. The channel receives the exit code when it ends. With quiet,
+	// the user is not told when that fails: nobody has asked for GoDownloader.
+	Start func(quiet bool) (exited <-chan int, err error)
 }
 
 // Run reads one message from in and writes one answer to out.
 func (h Host) Run(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
-	return writeMessage(out, h.answer(ctx, args, in))
+	resp, err := h.answer(ctx, args, in)
+	if err != nil {
+		return err
+	}
+	return writeMessage(out, resp)
 }
 
-func (h Host) answer(ctx context.Context, args []string, in io.Reader) Response {
+// answer returns an error when it is not known whether a download was taken over. Without an answer, the extension sends
+// TypeDrop.
+func (h Host) answer(ctx context.Context, args []string, in io.Reader) (Response, error) {
 	// The browser checks this too, against the file Integration writes.
 	if len(args) == 0 || args[0] != Origin {
-		return failure("This browser extension may not use GoDownloader.")
+		return failure("This browser extension may not use GoDownloader."), nil
 	}
 	req, err := receive(ctx, in)
 	if err != nil {
-		return failure(err.Error())
+		return failure(err.Error()), nil
+	}
+	if req.Type == TypeTake {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, req.Deadline().Add(answerTime))
+		defer cancel()
 	}
 	resp, err := exchange(ctx, h.DataRoot, req)
 	if errors.Is(err, errNotRunning) {
-		if req.Type == TypePing {
-			return Response{OK: true, App: h.Version}
+		if req.Type == TypePing || req.Type == TypeDrop {
+			return Response{OK: true, App: h.Version}, nil
 		}
 		if h.Updating() {
-			return failure("GoDownloader is being updated. Try again in a few minutes.")
+			return failure("GoDownloader is being updated. Try again in a few minutes."), nil
 		}
 		resp, err = h.startAndExchange(ctx, req)
 	}
 	switch {
 	case errors.Is(err, errNotTrusted):
-		return failure("Another program or user of this PC blocks the connection to GoDownloader. Restart the PC, then try again.")
+		return failure("Another program or user of this PC blocks the connection to GoDownloader. Restart the PC, then try again."), nil
+	case err != nil && req.Type == TypeTake && !errors.Is(err, errNotRunning):
+		return Response{}, err
 	case err != nil:
-		return failure("GoDownloader does not answer. Open GoDownloader, look whether the download is there, and try again if not.")
+		return failure("GoDownloader does not answer. Open GoDownloader, look whether the download is there, and try again if not."), nil
 	}
-	return resp
+	return resp, nil
 }
 
 // receive reads the request. A caller that sends nothing must not keep the process alive.
@@ -90,7 +108,8 @@ func receive(ctx context.Context, in io.Reader) (Request, error) {
 
 // startAndExchange starts GoDownloader and passes the request on as soon as it listens.
 func (h Host) startAndExchange(ctx context.Context, req Request) (Response, error) {
-	exited, err := h.Start()
+	quiet := req.Type == TypeTake
+	exited, err := h.Start(quiet)
 	if err != nil {
 		return Response{}, err
 	}
@@ -108,7 +127,7 @@ func (h Host) startAndExchange(ctx context.Context, req Request) (Response, erro
 			// Another copy was still running and got the start. When that copy was just closing, a new one is needed.
 			startAgain = time.After(3 * time.Second)
 		case <-startAgain:
-			if exited, err = h.Start(); err != nil {
+			if exited, err = h.Start(quiet); err != nil {
 				return Response{}, err
 			}
 		case <-poll.C:

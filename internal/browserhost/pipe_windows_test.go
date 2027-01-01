@@ -25,7 +25,7 @@ func TestMain(m *testing.M) {
 	if dataRoot := os.Getenv(hostProcessEnv); dataRoot != "" {
 		host := Host{
 			DataRoot: dataRoot, Version: "1.2.3", Updating: func() bool { return false },
-			Start: func() (<-chan int, error) { return nil, errors.New("not in this test") },
+			Start: func(bool) (<-chan int, error) { return nil, errors.New("not in this test") },
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
@@ -37,7 +37,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func listen(t *testing.T, dataRoot string, handle func(Request) Response) *Server {
+func listen(t *testing.T, dataRoot string, handle func(context.Context, Request) Response) *Server {
 	t.Helper()
 	s, err := Listen(dataRoot, handle)
 	if err != nil {
@@ -62,7 +62,7 @@ func connect(t *testing.T, dataRoot string) *os.File {
 func TestPipe_BetweenTwoProcesses(t *testing.T) {
 	dataRoot := t.TempDir()
 	got := make(chan Request, 1)
-	listen(t, dataRoot, func(req Request) Response {
+	listen(t, dataRoot, func(_ context.Context, req Request) Response {
 		got <- req
 		return Response{OK: true, App: "9.9.9", Running: true}
 	})
@@ -97,7 +97,7 @@ func TestPipe_BetweenTwoProcesses(t *testing.T) {
 // Every program of this user can open the pipe, so the running GoDownloader checks each message itself.
 func TestPipe_ChecksEachMessage(t *testing.T) {
 	dataRoot := t.TempDir()
-	listen(t, dataRoot, func(Request) Response {
+	listen(t, dataRoot, func(context.Context, Request) Response {
 		t.Error("an invalid request was carried out")
 		return Response{OK: true}
 	})
@@ -121,7 +121,7 @@ func TestPipe_ChecksEachMessage(t *testing.T) {
 
 func TestPipe_StuckClientsDoNotBlockOthers(t *testing.T) {
 	dataRoot := t.TempDir()
-	server := listen(t, dataRoot, func(Request) Response { return Response{OK: true} })
+	server := listen(t, dataRoot, func(context.Context, Request) Response { return Response{OK: true} })
 	request := Request{Version: 1, Type: TypePing}
 	var stuck []*os.File
 	for range maxConnections - 1 {
@@ -158,7 +158,7 @@ func TestPipe_StuckClientsDoNotBlockOthers(t *testing.T) {
 func TestPipe_CloseLetsTheCurrentRequestFinish(t *testing.T) {
 	dataRoot := t.TempDir()
 	started, finish := make(chan struct{}), make(chan struct{})
-	server := listen(t, dataRoot, func(Request) Response {
+	server := listen(t, dataRoot, func(context.Context, Request) Response {
 		close(started)
 		<-finish
 		return Response{OK: true, App: "9.9.9"}
@@ -185,9 +185,52 @@ func TestPipe_CloseLetsTheCurrentRequestFinish(t *testing.T) {
 	<-closed
 }
 
+// A takeover asks a server on the internet. Quit must not wait for that.
+func TestPipe_CloseEndsTheContextOfARequest(t *testing.T) {
+	dataRoot := t.TempDir()
+	started := make(chan struct{})
+	server := listen(t, dataRoot, func(ctx context.Context, _ Request) Response {
+		close(started)
+		<-ctx.Done()
+		return Response{}
+	})
+	answered := make(chan error, 1)
+	go func() {
+		_, err := exchange(context.Background(), dataRoot, Request{Version: 1, Type: TypePing})
+		answered <- err
+	}()
+	<-started
+	server.Close()
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The connection breaks after GoDownloader got the offer. An answer "not taken" could be wrong then.
+func TestHost_IsNotSureAboutATakeover(t *testing.T) {
+	h := hostForTest(t)
+	got := make(chan Request, 1)
+	listen(t, h.DataRoot, func(ctx context.Context, req Request) Response {
+		got <- req
+		<-ctx.Done()
+		return Response{OK: true}
+	})
+	until := time.Now().Add(200 * time.Millisecond)
+	var in, out bytes.Buffer
+	if err := writeMessage(&in, json.RawMessage(takeMessage(until))); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Run(t.Context(), []string{Origin}, &in, &out); err == nil || out.Len() != 0 {
+		t.Fatalf("%v, answer %q", err, out.Bytes())
+	}
+	if req := <-got; req.ID != "1" || req.Size != 5 || req.Deadline().UnixMilli() != until.UnixMilli() {
+		t.Fatalf("%+v", req)
+	}
+}
+
 func TestPipe_OnlyForThisUser(t *testing.T) {
 	dataRoot := t.TempDir()
-	listen(t, dataRoot, func(Request) Response { return Response{} })
+	listen(t, dataRoot, func(context.Context, Request) Response { return Response{} })
 	if second, err := Listen(dataRoot, nil); err == nil {
 		second.Close()
 		t.Fatal("two programs listen under the same name")
@@ -270,13 +313,13 @@ func (s *Server) stopped() <-chan struct{} {
 func TestHost_StartsGoDownloader(t *testing.T) {
 	h := hostForTest(t)
 	starts := 0
-	h.Start = func() (<-chan int, error) {
+	h.Start = func(bool) (<-chan int, error) {
 		starts++
 		exited := make(chan int, 1)
 		if starts == 1 {
 			exited <- 0
 		} else {
-			listen(t, h.DataRoot, func(req Request) Response { return Response{OK: true, App: req.URL} })
+			listen(t, h.DataRoot, func(_ context.Context, req Request) Response { return Response{OK: true, App: req.URL} })
 		}
 		return exited, nil
 	}

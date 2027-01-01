@@ -96,3 +96,33 @@ func TestParseRequest_CleansTheReferrer(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRequest_Takeover(t *testing.T) {
+	const good = `{"v":1,"type":"take","id":"a-1","url":"https://example.com/get","finalUrl":"https://cdn.example.com/a.zip","size":5,"until":1000,"referrer":"https://me:x@example.com/#a"}`
+	want := Request{
+		Version: 1, Type: TypeTake, Kind: KindMedia, ID: "a-1", URL: "https://example.com/get", FinalURL: "https://cdn.example.com/a.zip",
+		Size: 5, Until: 1000, Referrer: "https://example.com/",
+	}
+	if req, err := parseRequest([]byte(good)); err != nil || req != want || req.Deadline().UnixMilli() != 1000 {
+		t.Fatalf("%+v, %v", req, err)
+	}
+	change := func(old, new string) []byte { return []byte(strings.Replace(good, old, new, 1)) }
+	if req, err := parseRequest(change("https://cdn.example.com/a.zip", "file:///C:/a.zip")); err != nil || req.FinalURL != "" {
+		t.Errorf("another last address: %+v, %v", req, err)
+	}
+	for _, message := range [][]byte{
+		change(`"id":"a-1"`, `"id":""`), change("a-1", strings.Repeat("a", 65)), change(`"size":5`, `"size":0`), change(`"size":5`, `"size":-1`),
+		change(`"size":5`, `"size":1.5`), change(`"until":1000,`, ``), change("https://example.com/get", "ftp://example.com/get"),
+		change("https://example.com/get", "magnet:?xt=urn:btih:abc"), change("https://example.com/get", "blob:https://example.com/1"),
+	} {
+		if req, err := parseRequest(message); err == nil {
+			t.Errorf("%s: %+v", message, req)
+		}
+	}
+	if req, err := parseRequest([]byte(`{"v":1,"type":"drop","id":"a-1","url":"x"}`)); err != nil || req != (Request{Version: 1, Type: TypeDrop, ID: "a-1"}) {
+		t.Errorf("drop: %+v, %v", req, err)
+	}
+	if _, err := parseRequest([]byte(`{"v":1,"type":"drop"}`)); err == nil {
+		t.Error("drop without an ID")
+	}
+}
