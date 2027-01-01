@@ -1,7 +1,7 @@
 import { File, Folder, LoaderCircle, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getTorrentFiles, ApiResponseError } from '../api';
-import { torrentEngineName } from '../downloadUi';
+import { firewallHint, torrentEngineName } from '../downloadUi';
 import { useDialogFocus } from '../hooks/useDialogFocus';
 import type {
   Job,
@@ -224,9 +224,7 @@ export function TorrentFileSelector({ job, onStart, onClose }: TorrentFileSelect
                 )}
               </div>
               <p className="mt-2 text-xs text-muted-foreground">If a file with the same name exists, {torrentEngineName(job)} decides what happens.</p>
-              {job.engine === 'torrent' && (
-                <p className="mt-2 text-xs text-muted-foreground">Windows may ask whether to allow GoDownloader on your networks, because other people can connect to it. Torrents also work if you decline, only with fewer connections.</p>
-              )}
+              {firewallHint(job) && <p className="mt-2 text-xs text-muted-foreground">{firewallHint(job)}</p>}
             </div>
           )}
         </div>

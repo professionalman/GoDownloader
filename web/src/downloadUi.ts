@@ -197,6 +197,13 @@ export function torrentEngineName(job: Job): string {
   return job.engine === 'torrent' ? 'the built-in torrent engine' : 'qBittorrent';
 }
 
+/** Explains the question of the Windows firewall. Behind a proxy of the user nobody can connect, and Windows does not ask. */
+export function firewallHint(job: Job): string | null {
+  return job.engine === 'torrent' && job.networkPolicy?.proxy?.mode !== 'custom'
+    ? 'Windows may ask whether to allow GoDownloader on your networks, because other people can connect to it. Torrents also work if you decline, only with fewer connections.'
+    : null;
+}
+
 /** The engine that a torrent added now would use. */
 export function usesBuiltInTorrents(settings?: AppSettings | null): boolean {
   return (settings?.network?.torrentEngine || settings?.torrentEngineAutomatic) === 'torrent';

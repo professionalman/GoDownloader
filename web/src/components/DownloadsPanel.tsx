@@ -77,6 +77,8 @@ export function DownloadsPanel(props: DownloadsPanelProps) {
   const [query, setQuery] = useState('');
   const [cardLimit, setCardLimit] = useState(CARDS_PER_STEP);
   const [openIds, setOpenIds] = useState<ReadonlySet<string>>(new Set());
+  // Hundreds of cards would appear at once when the user comes back.
+  if (props.hidden && cardLimit !== CARDS_PER_STEP) setCardLimit(CARDS_PER_STEP);
 
   const handleDetailsOpen = useCallback((id: string, open: boolean) => {
     setOpenIds((current) => {

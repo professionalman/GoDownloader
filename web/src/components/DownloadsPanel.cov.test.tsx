@@ -64,8 +64,8 @@ function renderPanel(overrides: Partial<Parameters<typeof DownloadsPanel>[0]> = 
     onJobUpdated: vi.fn(),
     ...overrides,
   };
-  render(<DownloadsPanel {...props} />);
-  return props;
+  const { rerender } = render(<DownloadsPanel {...props} />);
+  return { ...props, hide: (hidden: boolean) => rerender(<DownloadsPanel {...props} hidden={hidden} />) };
 }
 
 describe('DownloadsPanel coverage', () => {
@@ -154,6 +154,16 @@ describe('DownloadsPanel coverage', () => {
 
     // Another filter starts from the top again.
     fireEvent.click(screen.getByRole('button', { name: /^Completed/ }));
+    expect(screen.getAllByText(/^Many /)).toHaveLength(100);
+  }, 30_000);
+
+  it('shows 100 downloads again after a look at the queue', () => {
+    const many = Array.from({ length: 150 }, (_, i) => makeJob({ id: `m${i}`, name: `Many ${i}`, status: 'completed' }));
+    const p = renderPanel({ jobs: many });
+    fireEvent.click(screen.getByRole('button', { name: 'Show 50 more' }));
+    expect(screen.getAllByText(/^Many /)).toHaveLength(150);
+    p.hide(true);
+    p.hide(false);
     expect(screen.getAllByText(/^Many /)).toHaveLength(100);
   }, 30_000);
 

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Job, SeedingPolicy } from '../types';
 import { TorrentFileSelector, normalizeSeedingMode, formatDiskSpaceError } from './TorrentFileSelector';
+import { JobProgress } from './job-card/JobProgress';
 import { ApiResponseError } from '../api';
 import * as api from '../api';
 
@@ -218,11 +219,20 @@ describe('formatDiskSpaceError', () => {
 
 describe('the question of the Windows firewall', () => {
   it.each([
-    ['torrent', true],
-    ['qbittorrent', false],
-  ] as const)('is explained only when GoDownloader loads the torrent itself: %s', async (engine, explained) => {
-    render(<TorrentFileSelector job={{ ...jobWithPolicy({ mode: 'none' }), engine }} onStart={vi.fn()} onClose={vi.fn()} />);
+    ['torrent', 'system', true],
+    ['torrent', 'custom', false],
+    ['qbittorrent', 'system', false],
+  ] as const)('is explained only when other people can connect to GoDownloader: %s, proxy %s', async (engine, mode, explained) => {
+    const job = { ...jobWithPolicy({ mode: 'none' }), engine };
+    job.networkPolicy = { ...job.networkPolicy, proxy: { mode } };
+    const text = /^Windows may ask .* Torrents also work if you decline/;
+    const { unmount } = render(<TorrentFileSelector job={job} onStart={vi.fn()} onClose={vi.fn()} />);
     await screen.findByText('a.bin');
-    expect(screen.queryByText(/^Windows may ask .* Torrents also work if you decline/) !== null).toBe(explained);
+    expect(screen.queryByText(text) !== null).toBe(explained);
+    unmount();
+
+    // A magnet link already connects while it looks for the list of files.
+    render(<JobProgress job={{ ...job, status: 'analyzing' }} />);
+    expect(screen.queryByText(text) !== null).toBe(explained);
   });
 });

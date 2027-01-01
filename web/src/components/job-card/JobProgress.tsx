@@ -3,6 +3,7 @@ import type { Job } from '../../types';
 import type { SettingsSection } from '../../settingsSections';
 import {
   cx,
+  firewallHint,
   formatBytes,
   formatClock,
   formatSpeed,
@@ -55,6 +56,7 @@ export function JobProgress({ job, onOpenSettings, onNewLink }: JobProgressProps
           </span>
         </div>
       )}
+      {isAnalyzing && firewallHint(job) && <p className="mt-1 text-xs text-muted-foreground">{firewallHint(job)}</p>}
 
       {isProcessing && (
         <div className="space-y-1.5">

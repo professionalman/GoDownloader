@@ -79,8 +79,8 @@ Finished files get the Windows mark "from the internet" with the name of the ser
 WebView2, which draws the window, keeps its own files in `%APPDATA%\GoDownloader.exe`. Your downloads and settings are not in there.
 Updates keep this folder, and uninstalling removes it.
 
-Uninstalling removes the program and keeps `%APPDATA%\GoDownloader`. Delete this folder yourself if you want everything to be
-gone.
+Uninstalling removes the program. It keeps `%APPDATA%\GoDownloader`, the hidden folders `.godownloader` next to your downloads,
+and the key `GoDownloader/MasterKey` in the Windows Credential Manager. Delete them yourself if you want everything to be gone.
 
 ## The support file
 
