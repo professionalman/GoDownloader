@@ -276,6 +276,12 @@ func (e *Engine) runSegments(ctx context.Context, t *transfer, s *requestSetting
 // save records the plan durably: read it, flush the file, then store it. Bytes written after the plan was read are not
 // claimed, so the checkpoint never covers unflushed data.
 func (r *segmentRun) save() error {
+	r.mu.Lock()
+	waiting := r.t.keepPart && !r.ranges
+	r.mu.Unlock()
+	if waiting {
+		return nil // the server of a new link has not continued yet (see sameFile)
+	}
 	now := time.Now()
 	rows, written := r.plan.checkpoint(r.cp.JobID, now)
 	if err := r.f.Sync(); err != nil {

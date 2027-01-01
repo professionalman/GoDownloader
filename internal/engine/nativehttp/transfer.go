@@ -448,6 +448,9 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 	var offset int64
 	continued := "" // name of the file a part of which is already there
 	connections, minSplit := connectionsFor(t.runtime.Policy.DirectConnections)
+	if cp != nil && len(rows) == 1 && cp.VerifiedBytes <= rows[0].EndOffset+1 {
+		rows[0].CurrentOffset = cp.VerifiedBytes // it was not stored again while the server did not tell the length
+	}
 	if cp != nil {
 		if done, err := e.finishDownloaded(t, cp); done || err != nil {
 			return false, false, err
@@ -661,7 +664,10 @@ func (e *Engine) receiveAll(ctx context.Context, t *transfer, s *requestSettings
 	<-saverDone
 	switch {
 	case errors.Is(err, errRestart):
-		e.resetCheckpoint(ctx, cp)
+		if t.keepPart {
+			save()
+		}
+		err = e.restart(ctx, t, cp)
 	case err != nil:
 		save()
 	}

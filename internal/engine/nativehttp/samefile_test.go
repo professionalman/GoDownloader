@@ -176,12 +176,6 @@ func TestNewLinkToAServerThatDoesNotContinue(t *testing.T) {
 	answer := func(w http.ResponseWriter, r *http.Request, etag string) {
 		(&fileServer{content: content, etag: etag}).ServeHTTP(w, r)
 	}
-	compares := func(r *http.Request) bool {
-		from, to, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Range"), "bytes="), "-")
-		first, _ := strconv.ParseInt(from, 10, 64)
-		last, err := strconv.ParseInt(to, 10, 64)
-		return err == nil && last-first < comparedBytes
-	}
 	for name, server := range map[string]http.HandlerFunc{
 		"everything when it has to make sure of the version": func(w http.ResponseWriter, r *http.Request) {
 			if r.Header.Get("If-Range") != "" {
@@ -190,13 +184,13 @@ func TestNewLinkToAServerThatDoesNotContinue(t *testing.T) {
 			answer(w, r, `"new"`)
 		},
 		"everything instead of the rest": func(w http.ResponseWriter, r *http.Request) {
-			if !compares(r) {
+			if !isComparison(r) {
 				r.Header.Del("Range")
 			}
 			answer(w, r, `"new"`)
 		},
 		"the rest from a server with its own ETag": func(w http.ResponseWriter, r *http.Request) {
-			if compares(r) {
+			if isComparison(r) {
 				answer(w, r, `"new"`)
 				return
 			}
@@ -204,7 +198,7 @@ func TestNewLinkToAServerThatDoesNotContinue(t *testing.T) {
 			answer(w, r, `"another"`)
 		},
 		"no rest": func(w http.ResponseWriter, r *http.Request) {
-			if compares(r) {
+			if isComparison(r) {
 				answer(w, r, `"new"`)
 				return
 			}
@@ -245,6 +239,107 @@ func TestNewLinkToAServerThatDoesNotContinue(t *testing.T) {
 			})
 		}
 	}
+}
+
+// The server continues, breaks the connection and then sends the whole file. It names no version, so each try compares.
+func TestNewLinkToAServerThatStopsContinuing(t *testing.T) {
+	content := randomBytes(t, 8<<20)
+	for name, later := range map[string]struct {
+		header string // deleted from every later request
+		from   []byte
+		want   string
+	}{
+		"everything instead of a piece": {"Range", content, newLinkStops},
+		"another file":                  {"", randomBytes(t, len(content)), "The new link leads to a different file."},
+	} {
+		for _, connections := range []int{1, 3} {
+			t.Run(fmt.Sprintf("%s, %d", name, connections), func(t *testing.T) {
+				t.Parallel()
+				d := beginDownload(t, content, connections, 3<<20)
+				before := d.store.get(d.j.ID).VerifiedBytes
+				var broken atomic.Bool
+				s := d.with(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if broken.Load() {
+						r.Header.Del(later.header)
+						(&fileServer{content: later.from}).ServeHTTP(w, r)
+						return
+					}
+					fs := &fileServer{content: content}
+					if !isComparison(r) {
+						broken.Store(true)
+						fs.abortAfter = 300 << 10
+					}
+					fs.ServeHTTP(w, r)
+				}))
+				if s.Status != job.StatusFailed || s.Error != later.want+keptNotice {
+					t.Fatalf("%+v", s)
+				}
+				if here := d.store.get(d.j.ID).VerifiedBytes; here < before {
+					t.Fatalf("%d bytes are here, before %d", here, before)
+				}
+				right := &fileServer{content: content, etag: `"right"`}
+				mustComplete(t, d.with(t, right), content)
+				for i, h := range right.headers() {
+					if h.Get("Range") == "" {
+						t.Errorf("request %d asks for the whole file", i)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A pause between the comparison and the rest of the file must not end the protection of what is here.
+func TestPauseBeforeANewLinkContinues(t *testing.T) {
+	content := randomBytes(t, 8<<20)
+	for _, connections := range []int{1, 3} {
+		t.Run(strconv.Itoa(connections), func(t *testing.T) {
+			t.Parallel()
+			d := beginDownload(t, content, connections, 3<<20)
+			before := d.store.get(d.j.ID).VerifiedBytes
+			asked := make(chan struct{}, 8)
+			var paused atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !isComparison(r) {
+					if !paused.Load() {
+						asked <- struct{}{}
+						<-r.Context().Done()
+						return
+					}
+					r.Header.Del("Range")
+				}
+				(&fileServer{content: content, etag: `"new"`}).ServeHTTP(w, r)
+			}))
+			defer srv.Close()
+			d.j.Source = srv.URL + "/file.bin"
+			if err := d.e.LinkReplaced(context.Background(), d.j.ID); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.e.Start(context.Background(), d.j, d.dir); err != nil {
+				t.Fatal(err)
+			}
+			<-asked
+			if err := d.e.Pause(context.Background(), d.j); err != nil {
+				t.Fatal(err)
+			}
+			paused.Store(true)
+			if s := download(t, d.e, d.j, d.dir); s.Status != job.StatusFailed || s.Error != newLinkStops+keptNotice {
+				t.Fatalf("%+v", s)
+			}
+			if here := d.store.get(d.j.ID).VerifiedBytes; here != before {
+				t.Fatalf("%d bytes are here, before %d", here, before)
+			}
+			mustComplete(t, d.with(t, &fileServer{content: content, etag: `"right"`}), content)
+		})
+	}
+}
+
+// isComparison tells the request for a compared piece from the one for the rest of the file.
+func isComparison(r *http.Request) bool {
+	from, to, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Range"), "bytes="), "-")
+	first, _ := strconv.ParseInt(from, 10, 64)
+	last, err := strconv.ParseInt(to, 10, 64)
+	return err == nil && last-first < comparedBytes
 }
 
 // The old server could not continue the download. Another one can.

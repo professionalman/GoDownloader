@@ -69,8 +69,9 @@ func (e *Engine) sameFile(ctx context.Context, t *transfer, s *requestSettings, 
 	if err != nil {
 		return false, fileError("opened", err)
 	}
+	keep := newLink || t.keepPart
 	spread := 0
-	if newLink {
+	if keep {
 		spread = spreadPieces
 	}
 	pieces := downloadedPieces(cp, rows, fi.Size(), spread)
@@ -91,14 +92,20 @@ func (e *Engine) sameFile(ctx context.Context, t *transfer, s *requestSettings, 
 	case err == nil:
 		log.Printf("native_http: job %s: the server has the same file", t.jobID)
 		*cp = now
-		t.keepPart = newLink && cp.VerifiedBytes >= worthwhile
+		if keep {
+			// Stored only when the server really continues. Until then, a pause or a crash leaves the sign for the comparison.
+			t.keepPart = t.keepPart || cp.VerifiedBytes >= worthwhile
+			return true, nil
+		}
 		if err := e.store.SaveHTTPCheckpoint(ctx, cp, nil); err != nil {
 			log.Printf("native_http: job %s checkpoint not saved: %v", t.jobID, err)
 		}
 		return true, nil
-	case newLink && errors.Is(err, errDifferent):
+	case keep && errors.Is(err, errDifferent):
+		e.compareAgain(t, cp)
 		return false, permanent("The new link leads to a different file.", err)
-	case newLink && errors.Is(err, errNoPieces) && cp.VerifiedBytes >= worthwhile:
+	case keep && errors.Is(err, errNoPieces) && cp.VerifiedBytes >= worthwhile:
+		e.compareAgain(t, cp)
 		return false, permanent(newLinkStops, err)
 	case errors.Is(err, errDifferent), errors.Is(err, errNoPieces):
 		log.Printf("native_http: job %s starts over: %v", t.jobID, err)
@@ -115,12 +122,17 @@ func (e *Engine) restart(ctx context.Context, t *transfer, cp *job.HTTPCheckpoin
 		e.resetCheckpoint(ctx, cp)
 		return errRestart
 	}
+	e.compareAgain(t, cp)
+	return permanent(newLinkStops, errNoPieces)
+}
+
+// compareAgain makes the next try compare what is here, also when a pause ends this one.
+func (e *Engine) compareAgain(t *transfer, cp *job.HTTPCheckpoint) {
 	cp.EffectiveURL = "" // the sign for sameFile
 	cp.UpdatedAt = time.Now()
-	if err := e.store.SaveHTTPCheckpoint(ctx, cp, nil); err != nil {
+	if err := e.store.SaveHTTPCheckpoint(context.Background(), cp, nil); err != nil {
 		log.Printf("native_http: job %s checkpoint not saved: %v", t.jobID, err)
 	}
-	return permanent(newLinkStops, errNoPieces)
 }
 
 // piece is a part of the file: the bytes [from, to).
@@ -224,8 +236,12 @@ func (e *Engine) compare(ctx context.Context, t *transfer, s *requestSettings, c
 	if !bytes.Equal(here, there) {
 		return errDifferent
 	}
+	first := cp.EffectiveURL == ""
 	cp.EffectiveURL = resp.Request.URL.String()
-	cp.ETag, cp.LastModified = resp.Header.Get("ETag"), lastModified(resp.Header)
+	// An answer to If-Range may leave out what the first one has already told (RFC 9110, 15.3.7).
+	if etag, modified := resp.Header.Get("ETag"), lastModified(resp.Header); first || etag != "" || modified != "" {
+		cp.ETag, cp.LastModified = etag, modified
+	}
 	cp.ContentLength = max(cp.ContentLength, size)
 	cp.RangeSupported = true
 	return nil
