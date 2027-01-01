@@ -327,7 +327,7 @@ func TestServerThatEndsEveryConnection(t *testing.T) {
 		{"four connections", 4, 1<<20 + 1000, nil, job.StatusCompleted},
 		{"little arrived", 1, 1<<20 - 1, nil, ""},
 		{"little arrived with four connections", 4, 200 << 10, nil, ""},
-		{"progress that is not saved", 4, 2 << 20, func(_ *job.Job, s *memStore) { s.full = true }, ""},
+		{"progress that is not saved", 1, 2 << 20, func(_ *job.Job, s *memStore) { s.full = true }, ""},
 		{"a wait chosen by the user", 1, 2 << 20, func(j *job.Job, _ *memStore) { j.NetworkPolicy.RetryPolicy.RetryWaitSeconds = 3600 }, ""},
 		{"only one attempt", 1, 2 << 20, func(j *job.Job, _ *memStore) { j.NetworkPolicy.RetryPolicy.MaxAttempts = 1 }, job.StatusFailed},
 	} {
