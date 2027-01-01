@@ -464,6 +464,9 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			if cp.ContentLength > 0 {
 				segs := segmentsFromCheckpoint(rows, cp.ContentLength, fi.Size())
 				if len(segs) > 1 || (len(segs) == 1 && connections > 1 && validatorFor(cp) != "" && !t.rangesIgnored.Load()) {
+					if validatorFor(cp) == "" {
+						connections = 1 // nothing tells whether a further request gets the same file; after a break it is compared
+					}
 					got, err := e.resumeSegments(ctx, t, s, cp, segs, connections)
 					return got, true, err
 				}
