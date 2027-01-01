@@ -15,13 +15,13 @@ Roadmap markers:
 | Field | Current truth |
 |---|---|
 | Product form | Windows desktop application (Go core, Wails v3 window, React UI, NSIS installer); the web version remains as a fallback |
-| Published | V0.9.7 as a public **BETA** (pre-release of 2026-12-26), unsigned; before it V0.9.6 (2026-12-26), V0.9.3 (2026-12-25) and V0.9.2 (2026-12-12) |
+| Published | V0.9.11 as a public **BETA** (pre-release of 2027-01-02), unsigned; before it V0.9.7 (2026-12-26), V0.9.6 (2026-12-26), V0.9.3 (2026-12-25) and V0.9.2 (2026-12-12) |
 | In V0.9.6 | Browser extension and open V1.0 requirements ([V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md)); pause and continue for videos ([V0.9.5](docs/implementation/V0.9.5_ACCEPTANCE.md)); share links of Google Drive ([V0.9.6](docs/implementation/V0.9.6_ACCEPTANCE.md)) |
 | In V0.9.7 | Shared folders of Google Drive, videos continue after an error ([V0.9.7](docs/implementation/V0.9.7_ACCEPTANCE.md)) |
-| In V0.9.8 (not published) | Built-in torrent engine; videos continue after a crash of GoDownloader; a second key for updates; aria2 can be closed or restarted ([V0.9.8](docs/implementation/V0.9.8_ACCEPTANCE.md)) |
-| In V0.9.9 (not published) | FTP links in the built-in engine; no more waiting when a server ends every connection after a while ([V0.9.9](docs/implementation/V0.9.9_ACCEPTANCE.md)) |
-| In V0.9.10 (not published) | Download times; the PC stays awake while something is downloaded, and can shut down afterwards ([V0.9.10](docs/implementation/V0.9.10_ACCEPTANCE.md)) |
-| In V0.9.11 (not published) | A new link for a download whose link has expired; notifications when downloads end; comparison with a published checksum ([V0.9.11](docs/implementation/V0.9.11_RELEASE_NOTES.md)) |
+| In V0.9.8 (published with V0.9.11) | Built-in torrent engine; videos continue after a crash of GoDownloader; a second key for updates; aria2 can be closed or restarted ([V0.9.8](docs/implementation/V0.9.8_ACCEPTANCE.md)) |
+| In V0.9.9 (published with V0.9.11) | FTP links in the built-in engine; no more waiting when a server ends every connection after a while ([V0.9.9](docs/implementation/V0.9.9_ACCEPTANCE.md)) |
+| In V0.9.10 (published with V0.9.11) | Download times; the PC stays awake while something is downloaded, and can shut down afterwards ([V0.9.10](docs/implementation/V0.9.10_ACCEPTANCE.md)) |
+| In V0.9.11 | A new link for a download whose link has expired; notifications when downloads end; comparison with a published checksum ([V0.9.11](docs/implementation/V0.9.11_ACCEPTANCE.md)) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
@@ -31,7 +31,7 @@ Roadmap markers:
 | `DESK-3` | Partly met | Install, upgrade, crash and uninstall passed for [V0.9.2](docs/implementation/V0.9.2_DESK3_INSTALL_ACCEPTANCE.md) and [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), upgrade and uninstall also for [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md); code signing is missing |
 | `HTTP-1` to `HTTP-3` | Implemented | The native engine is `DEFAULT` since V0.9.2; [V0.9.3 engine report](docs/implementation/V0.9.3_HTTP_ENGINE.md) |
 | `SPK-SYN3-01` (Wails v3) | Accepted | [Viability report](docs/implementation/SPK-SYN3-01_WAILS_V3_VIABILITY.md) |
-| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md), [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md), [V0.9.5](docs/implementation/V0.9.5_ACCEPTANCE.md), [V0.9.6](docs/implementation/V0.9.6_ACCEPTANCE.md) and [V0.9.7](docs/implementation/V0.9.7_ACCEPTANCE.md), with interrupted, failed and forged updates and a full drive. Missing: a signed installer |
+| `SPK-SYN3-06` (updates) | **Met with caveats** | Passed for [V0.9.2](docs/implementation/V0.9.2_SELF_UPDATE.md), [V0.9.3](docs/implementation/V0.9.3_ACCEPTANCE.md), [V0.9.4](docs/implementation/V0.9.4_ACCEPTANCE.md), [V0.9.5](docs/implementation/V0.9.5_ACCEPTANCE.md), [V0.9.6](docs/implementation/V0.9.6_ACCEPTANCE.md), [V0.9.7](docs/implementation/V0.9.7_ACCEPTANCE.md) and [V0.9.11](docs/implementation/V0.9.11_ACCEPTANCE.md), with interrupted, failed and forged updates and a full drive. Missing: a signed installer |
 | `SPK-SYN3-07` (process trees) | **Waiting for the owner** | Evidence and recommendation in the [V0.9.1 report](docs/implementation/V0.9.1_BETA_READINESS_HARDENING.md), section 11 |
 | yt-dlp inventory/provenance | **Waiting for the owner** | Same report, section 12 |
 | Licence | Decided | Apache-2.0, 2026-12-12 ([RELEASING.md](docs/RELEASING.md)) |
@@ -216,7 +216,7 @@ The initial `ResourceGovernor` covers global transfers, per-engine transfers, di
 
 aria2 remains an optional compatibility and transition engine. Investment is limited to secure loopback RPC, secret handling, session/correlation, health, graceful shutdown, and diagnostics. This roadmap does not create a universal aria2 bundling program or delete aria2 compatibility.
 
-Since V0.9.9 nothing is left that needs aria2: the built-in engine also loads FTP links, and it was measured against aria2 ([comparison](docs/implementation/V0.9.9_ARIA2_COMPARISON.md)). Whether aria2 compatibility is removed is a decision for the owner.
+Since V0.9.9 nothing is left that needs aria2: the built-in engine also loads FTP links, and it was measured against aria2 ([comparison](docs/implementation/V0.9.9_ARIA2_COMPARISON.md)). The owner decided on 2027-01-02 that aria2 stays, as a choice for the user.
 
 ## Desktop Track
 
