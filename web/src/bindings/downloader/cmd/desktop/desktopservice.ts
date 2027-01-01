@@ -66,6 +66,14 @@ export function CheckYtdlpUpdate(): $CancellablePromise<toolmanager$0.UpdateChec
     return $Call.ByID(3808624943);
 }
 
+/**
+ * CompareJobChecksum compares the file of a finished download with the checksum in text. Reading a large file takes a while;
+ * it stops when ctx ends.
+ */
+export function CompareJobChecksum(id: string, text: string): $CancellablePromise<job$0.ChecksumResult | null> {
+    return $Call.ByID(2447050132, id, text);
+}
+
 export function CreateBatchJobs(inputsJSON: string): $CancellablePromise<job$0.CreateBatchResponse | null> {
     return $Call.ByID(374493675, inputsJSON);
 }

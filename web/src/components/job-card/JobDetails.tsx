@@ -2,6 +2,7 @@ import { Volume2 } from 'lucide-react';
 import type { Job, JobCapabilities } from '../../types';
 import { CONFLICT_POLICY_LABELS, formatBytes, getMediaSizeEstimate, hideCredentials } from '../../downloadUi';
 import { JobPowerControls } from '../JobPowerControls';
+import { JobChecksum } from './JobChecksum';
 
 interface JobDetailsProps {
   job: Job;
@@ -62,6 +63,8 @@ export function JobDetails({ job, capabilities, categoryName, onJobUpdated }: Jo
             <p className="text-foreground/90">{CONFLICT_POLICY_LABELS[job.conflictPolicy]}</p>
           </div>
         )}
+
+        {job.type === 'download' && job.status === 'completed' && job.finalPath && <JobChecksum jobId={job.id} />}
 
         {/* Media breakdown inside expanded details */}
         {isMediaJob && mediaEstimate.selected && (

@@ -2,6 +2,7 @@ import type {
   Job,
   JobPriority,
   BatchInput,
+  ChecksumResult,
   SharedFolder,
   CreateBatchResponse,
   BulkAction,
@@ -78,6 +79,8 @@ export interface JobsOperations {
   retryJob(id: string): Promise<Job>;
   /** Gives a paused or failed download another link to the same file and lets it continue. */
   replaceJobLink(id: string, link: string): Promise<Job>;
+  /** Compares a finished file with a checksum. A large file takes a while; signal stops it. */
+  compareJobChecksum(id: string, text: string, signal: AbortSignal): Promise<ChecksumResult>;
   cancelJob(id: string): Promise<Job>;
   deleteJob(id: string, deleteFiles: boolean): Promise<void>;
   bulkAction(

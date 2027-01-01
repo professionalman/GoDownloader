@@ -589,6 +589,25 @@ func (h *Handler) ReplaceJobLink(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, j)
 }
 
+// CompareJobChecksum handles POST /api/v1/jobs/{id}/checksum
+func (h *Handler) CompareJobChecksum(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Checksum string `json:"checksum"`
+	}
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, job.ErrInvalidRequest, "invalid request body")
+		return
+	}
+
+	result, err := h.manager.CompareChecksum(r.Context(), mux.Vars(r)["id"], req.Checksum)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, result)
+}
+
 // GetQueueSnapshot handles GET /api/v1/queue
 func (h *Handler) GetQueueSnapshot(w http.ResponseWriter, r *http.Request) {
 	snapshot, err := h.manager.GetQueueSnapshot(r.Context())

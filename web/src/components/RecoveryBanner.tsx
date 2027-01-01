@@ -86,7 +86,7 @@ export const RecoveryBanner: React.FC<RecoveryBannerProps> = ({ summary, onDismi
     <div
       role="status"
       aria-live="polite"
-      className={`my-2 flex items-start justify-between gap-3 rounded-md border p-3 text-xs ${
+      className={`mb-2.5 flex items-start justify-between gap-3 rounded-md border p-3 text-xs ${
         hasWarning
           ? 'border-warning/40 bg-warning/10 text-warning'
           : 'border-info/40 bg-info/10 text-info'

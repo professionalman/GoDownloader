@@ -176,6 +176,13 @@ describe('HttpBackendClient request mapping', () => {
       method: 'PUT',
       body: { source: 'https://e/new?a=1&b=2' },
     },
+    {
+      name: 'jobs.compareJobChecksum',
+      call: () => client.jobs.compareJobChecksum('j1', 'ba78  a.exe\n', new AbortController().signal),
+      url: '/api/v1/jobs/j1/checksum',
+      method: 'POST',
+      body: { checksum: 'ba78  a.exe\n' },
+    },
     { name: 'jobs.cancelJob', call: () => client.jobs.cancelJob('j1'), url: '/api/v1/jobs/j1/cancel', method: 'POST' },
     {
       name: 'jobs.deleteJob encodes the id',

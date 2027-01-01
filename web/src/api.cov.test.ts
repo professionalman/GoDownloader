@@ -38,6 +38,7 @@ describe('api facade delegation', () => {
   const file = new File(['x'], 'x.torrent');
   const policy = { mode: 'ratio' } as never;
   const subOpts = { onEvent: () => {} };
+  const { signal } = new AbortController();
 
   const cases: Array<{ fn: () => unknown; domain: string; method: string; args: unknown[] }> = [
     {
@@ -55,6 +56,7 @@ describe('api facade delegation', () => {
     { fn: () => api.resumeJob('j'), domain: 'jobs', method: 'resumeJob', args: ['j'] },
     { fn: () => api.retryJob('j'), domain: 'jobs', method: 'retryJob', args: ['j'] },
     { fn: () => api.replaceJobLink('j', 'l'), domain: 'jobs', method: 'replaceJobLink', args: ['j', 'l'] },
+    { fn: () => api.compareJobChecksum('j', 'c', signal), domain: 'jobs', method: 'compareJobChecksum', args: ['j', 'c', signal] },
     { fn: () => api.cancelJob('j'), domain: 'jobs', method: 'cancelJob', args: ['j'] },
     { fn: () => api.deleteJob('j', true), domain: 'jobs', method: 'deleteJob', args: ['j', true] },
     { fn: () => api.selectFormat('j', 'f'), domain: 'jobs', method: 'selectFormat', args: ['j', 'f', undefined] },

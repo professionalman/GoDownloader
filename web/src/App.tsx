@@ -558,7 +558,7 @@ function App() {
         <UpdateNotice settingsOpen={settingsSection !== null} onViewUpdate={handleViewUpdate} />
 
         {/* Stays mounted behind the queue: links may still be on their way, and the form shows which ones failed. */}
-        <div hidden={viewMode !== 'downloads'}>
+        <div className="mb-2.5" hidden={viewMode !== 'downloads'}>
           <DownloadForm
             onSubmit={handleDownload}
             onUploadTorrent={handleUploadTorrent}

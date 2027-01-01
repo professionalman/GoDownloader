@@ -43,6 +43,22 @@ export interface BulkItemResult {
 }
 
 /**
+ * ChecksumResult tells whether a finished file has the checksum that was given for it.
+ */
+export interface ChecksumResult {
+    /**
+     * for example "SHA-256"
+     */
+    "algorithm": string;
+
+    /**
+     * of the file
+     */
+    "checksum": string;
+    "matches": boolean;
+}
+
+/**
  * CreateBatchResponse is returned by POST /jobs/batch.
  */
 export interface CreateBatchResponse {

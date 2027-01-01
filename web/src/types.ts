@@ -267,6 +267,15 @@ export interface SharedFile {
   source: string;
 }
 
+/** Whether a finished file has the checksum that was given for it. */
+export interface ChecksumResult {
+  /** For example "SHA-256". */
+  algorithm: string;
+  /** Of the file. */
+  checksum: string;
+  matches: boolean;
+}
+
 export interface SharedFolder {
   name: string;
   files: SharedFile[];

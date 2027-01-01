@@ -4,6 +4,7 @@ import type {
   CreateJobRequest,
   CreateBatchRequest,
   BatchInput,
+  ChecksumResult,
   SharedFolder,
   CreateBatchResponse,
   BulkAction,
@@ -249,6 +250,16 @@ class HttpJobsOperations implements JobsOperations {
       body: JSON.stringify({ source: link }),
     });
     return handleResponse<Job>(res);
+  }
+
+  async compareJobChecksum(id: string, text: string, signal: AbortSignal): Promise<ChecksumResult> {
+    const res = await authFetch(`${API_BASE}/jobs/${id}/checksum`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ checksum: text }),
+      signal,
+    });
+    return handleResponse<ChecksumResult>(res);
   }
 
   async cancelJob(id: string): Promise<Job> {

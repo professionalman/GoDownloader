@@ -17,6 +17,7 @@ export type {
     BatchItemResult,
     BulkActionResponse,
     BulkItemResult,
+    ChecksumResult,
     CreateBatchResponse,
     Event,
     Job,

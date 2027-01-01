@@ -398,6 +398,16 @@ func (s *DesktopService) ReplaceJobLink(id, link string) (*job.Job, error) {
 	return j, nil
 }
 
+// CompareJobChecksum compares the file of a finished download with the checksum in text. Reading a large file takes a while;
+// it stops when ctx ends.
+func (s *DesktopService) CompareJobChecksum(ctx context.Context, id, text string) (*job.ChecksumResult, error) {
+	result, err := s.app.Manager().CompareChecksum(ctx, id, text)
+	if err != nil {
+		return nil, toIPCError(err)
+	}
+	return result, nil
+}
+
 func (s *DesktopService) SelectFormat(id string, formatID string, subtitleOptionsJSON string) (*job.Job, error) {
 	var subOpts *job.SubtitleOptions
 	if subtitleOptionsJSON != "" {

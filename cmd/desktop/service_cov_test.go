@@ -711,6 +711,15 @@ func TestCovDesktopSuccessPathsOnSeededJobs(t *testing.T) {
 	if got, err := svc.ReplaceJobLink("l1", server.URL+"/new.bin"); err != nil || got.Source != server.URL+"/new.bin" || got.Status == job.StatusPaused {
 		t.Fatalf("new link: %v %+v", err, got)
 	}
+	link.ID, link.Status, link.FinalPath = "f1", job.StatusCompleted, filepath.Join(t.TempDir(), "abc.txt")
+	if err := errors.Join(os.WriteFile(link.FinalPath, []byte("abc"), 0o600), a.Repo().Create(ctx, link)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := svc.CompareJobChecksum(ctx, "f1", "900150983cd24fb0d6963f7d28e17f72"); err != nil || !got.Matches || got.Algorithm != "MD5" {
+		t.Fatalf("checksum: %v %+v", err, got)
+	}
+	_, err = svc.CompareJobChecksum(ctx, "f1", "abc")
+	wantIPCCode(t, err, job.ErrInvalidRequest)
 	if toIPCError(nil) != nil {
 		t.Fatal("toIPCError(nil) must be nil")
 	}

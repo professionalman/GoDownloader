@@ -11,7 +11,7 @@ vi.mock('@wailsio/runtime', () => ({
 vi.mock('../bindings/downloader/cmd/desktop/desktopservice', () => {
   const names = [
     'GetJobs', 'GetJob', 'GetRecoverySummary', 'CreateJob', 'CreateBatchJobs', 'PauseJob', 'ResumeJob', 'RetryJob',
-    'ReplaceJobLink', 'SetNotifications',
+    'ReplaceJobLink', 'CompareJobChecksum', 'SetNotifications',
     'CancelJob', 'DeleteJob', 'BulkAction', 'SetJobPriority', 'SelectFormat', 'UploadTorrent', 'GetTorrentFiles',
     'StartTorrent', 'StopSeeding', 'GetCapabilities', 'ResolveCapabilities', 'GetJobCapabilities', 'UpdateJobNetwork',
     'AddTorrentTrackers', 'UpdateSeedingPolicy', 'OpenFolder', 'GetQueueSnapshot', 'ReorderQueue', 'GetSettings',
@@ -62,6 +62,20 @@ describe('changes of the plan to shut the PC down', () => {
     expect(listener).not.toHaveBeenCalled();
     (changed as (event: unknown) => void)({ name, data: null });
     expect(listener.mock.calls).toEqual([[]]);
+  });
+});
+
+describe('comparing a checksum', () => {
+  it('can be stopped', async () => {
+    const answer = { algorithm: 'MD5', checksum: '90', matches: true };
+    const cancelOn = vi.fn().mockResolvedValueOnce(answer).mockRejectedValueOnce(new Error('[INVALID_REQUEST] no'));
+    svc.CompareJobChecksum.mockReturnValue({ cancelOn });
+    const { signal } = new AbortController();
+    const compare = () => new DesktopBackendClient().jobs.compareJobChecksum('j', '90  a.exe', signal);
+    expect(await compare()).toEqual(answer);
+    expect(svc.CompareJobChecksum.mock.calls).toEqual([['j', '90  a.exe']]);
+    expect(cancelOn.mock.calls).toEqual([[signal]]);
+    await expect(compare()).rejects.toMatchObject({ code: 'INVALID_REQUEST', message: 'no' });
   });
 });
 

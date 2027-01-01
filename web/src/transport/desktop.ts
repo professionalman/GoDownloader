@@ -4,6 +4,7 @@ import type {
   Job,
   JobPriority,
   BatchInput,
+  ChecksumResult,
   SharedFolder,
   CreateBatchResponse,
   BulkAction,
@@ -281,6 +282,11 @@ class DesktopJobsOperations implements JobsOperations {
   async replaceJobLink(id: string, link: string): Promise<Job> {
     const res = await DesktopService.ReplaceJobLink(id, link).catch(wrapIpcError);
     return res as unknown as Job;
+  }
+
+  async compareJobChecksum(id: string, text: string, signal: AbortSignal): Promise<ChecksumResult> {
+    const res = await DesktopService.CompareJobChecksum(id, text).cancelOn(signal).catch(wrapIpcError);
+    return res as unknown as ChecksumResult;
   }
 
   async cancelJob(id: string): Promise<Job> {

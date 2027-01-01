@@ -2,6 +2,7 @@ import type {
   Job,
   JobPriority,
   BatchInput,
+  ChecksumResult,
   SharedFolder,
   CreateBatchResponse,
   BulkAction,
@@ -137,6 +138,10 @@ export async function retryJob(id: string): Promise<Job> {
 
 export async function replaceJobLink(id: string, link: string): Promise<Job> {
   return getBackendClient().jobs.replaceJobLink(id, link);
+}
+
+export async function compareJobChecksum(id: string, text: string, signal: AbortSignal): Promise<ChecksumResult> {
+  return getBackendClient().jobs.compareJobChecksum(id, text, signal);
 }
 
 export async function cancelJob(id: string): Promise<Job> {
