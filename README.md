@@ -79,6 +79,10 @@ torrents that it added itself.
   its icon there and choose **Quit GoDownloader**. You can change this in **Settings → General**, where you can also let
   GoDownloader start with Windows.
 - **Order.** Downloads wait in a queue with three priorities. You decide how many run at the same time.
+- **Download times.** In **Settings → General** you can let GoDownloader download only at certain times, for example at night.
+  Outside of them, downloads wait; **Start now** lets a single one run anyway.
+- **Sleep and shutdown.** While something is downloaded and the PC is plugged in, it does not fall asleep. With **Shut down
+  when finished** above the list, it shuts down after the last download. You have one minute to stop that.
 - **Speed and proxy.** You can limit the speed and set a proxy, for everything or for one download. GoDownloader can use the
   proxy that is set in Windows.
 

@@ -20,6 +20,7 @@ Roadmap markers:
 | In V0.9.7 | Shared folders of Google Drive, videos continue after an error ([V0.9.7](docs/implementation/V0.9.7_ACCEPTANCE.md)) |
 | In V0.9.8 (not published) | Built-in torrent engine; videos continue after a crash of GoDownloader; a second key for updates; aria2 can be closed or restarted ([V0.9.8](docs/implementation/V0.9.8_ACCEPTANCE.md)) |
 | In V0.9.9 (not published) | FTP links in the built-in engine; no more waiting when a server ends every connection after a while ([V0.9.9](docs/implementation/V0.9.9_ACCEPTANCE.md)) |
+| In V0.9.10 (not published) | Download times; the PC stays awake while something is downloaded, and can shut down afterwards ([V0.9.10](docs/implementation/V0.9.10_ACCEPTANCE.md)) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
