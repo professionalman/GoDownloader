@@ -435,12 +435,12 @@ func (r *SQLiteJobRepository) CountDownloading(ctx context.Context) (int, error)
 	return count, nil
 }
 
-// CountQueued returns the number of jobs that wait in the queue.
-func (r *SQLiteJobRepository) CountQueued(ctx context.Context) (int, error) {
+// CountByStatus returns the number of jobs with status.
+func (r *SQLiteJobRepository) CountByStatus(ctx context.Context, status job.JobStatus) (int, error) {
 	var count int
-	err := r.db.conn.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE status = 'queued'`).Scan(&count)
+	err := r.db.conn.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE status = ?`, status).Scan(&count)
 	if err != nil {
-		return 0, fmt.Errorf("count queued jobs: %w", err)
+		return 0, fmt.Errorf("count %s jobs: %w", status, err)
 	}
 	return count, nil
 }

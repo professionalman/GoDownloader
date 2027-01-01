@@ -204,8 +204,10 @@ func TestCov_JobPriorityQueuePositionAndCounts(t *testing.T) {
 	if n, err := jobs.CountDownloading(ctx); err != nil || n != 2 {
 		t.Fatalf("CountDownloading = %d, %v", n, err)
 	}
-	if n, err := jobs.CountQueued(ctx); err != nil || n != 1 {
-		t.Fatalf("CountQueued = %d, %v", n, err)
+	for status, want := range map[job.JobStatus]int{job.StatusQueued: 1, job.StatusDownloading: 2, job.StatusPaused: 0} {
+		if n, err := jobs.CountByStatus(ctx, status); err != nil || n != want {
+			t.Fatalf("CountByStatus %s = %d, %v; want %d", status, n, err, want)
+		}
 	}
 
 	if pos, err := queue.NextPosition(ctx, job.JobPriorityNormal); err != nil || pos != 1 {
@@ -238,6 +240,40 @@ func TestCov_JobPriorityQueuePositionAndCounts(t *testing.T) {
 	}
 	if !reflect.DeepEqual(covDump(t, db), before) {
 		t.Error("priority change was not rolled back when the queue entry is missing")
+	}
+}
+
+// The queue shows the downloads that the user put first in the order in which they begin.
+func TestQueueListsTheFirstOnesInTheirOrder(t *testing.T) {
+	ctx := context.Background()
+	db := newCovRepoDB(t)
+	queue := NewSQLiteQueueRepository(db)
+	for i, id := range []string{"a", "b", "c"} {
+		covMustCreate(t, db, covJob(id, job.StatusQueued, "download", job.JobPriorityNormal, covT0))
+		entry := &job.QueueEntry{JobID: id, Position: job.RunNowPositionSentinel, Action: job.QueueActionStart,
+			EnqueuedAt: covT0.Add(time.Duration(i) * time.Minute), UpdatedAt: covT0.Add(time.Duration(10-i) * time.Minute)}
+		if id == "c" {
+			entry.Position, entry.UpdatedAt = 1, covT0 // not put first
+		}
+		if err := queue.Enqueue(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := func(items []job.QueuedJob, err error) (ids []string) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			ids = append(ids, item.JobID)
+		}
+		return ids
+	}
+	want := []string{"b", "a", "c"}
+	if got := ids(queue.List(ctx)); !reflect.DeepEqual(got, want) {
+		t.Errorf("listed %v, want %v", got, want)
+	}
+	if got := ids(queue.ListRunnable(ctx, covT0.Add(time.Hour))); !reflect.DeepEqual(got, want) {
+		t.Errorf("they begin in the order %v, want %v", got, want)
 	}
 }
 

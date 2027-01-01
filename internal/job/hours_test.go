@@ -218,6 +218,15 @@ func TestDownloadTimes(t *testing.T) {
 	if a, err := e.manager.Activity(context.Background()); err != nil || a != (job.Activity{Running: true, Queued: 1}) {
 		t.Errorf("activity %+v, %v", a, err)
 	}
+	if _, err := e.manager.Pause(context.Background(), second); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := e.manager.Activity(context.Background()); err != nil || a != (job.Activity{Running: true, Paused: 1}) {
+		t.Errorf("activity with a paused download %+v, %v", a, err)
+	}
+	if _, err := e.manager.Resume(context.Background(), second); err != nil {
+		t.Fatal(err)
+	}
 
 	e.at(t, "2030-01-08 07:00")
 	stopped := e.waitFor(t, first, "it goes on in the morning", func(j *job.Job) bool { return j.Status == job.StatusQueued })
@@ -275,6 +284,43 @@ func TestStartNowIgnoresTheDownloadTimes(t *testing.T) {
 		t.Errorf("not held back: %v, %v; want only %s", ids, err, later)
 	}
 	e.assertLoaded(t, later, s)
+}
+
+// "Start next" within the download times changes only the order: nothing goes on when they end.
+func TestStartNextKeepsTheDownloadTimes(t *testing.T) {
+	ctx := context.Background()
+	e, s := newHoursEnv(t, true), newHeldServer(t)
+	e.at(t, "2030-01-07 23:00")
+	running, waiting, next := e.add(t, s.URL+"/running.bin"), e.add(t, s.URL+"/waiting.bin"), e.add(t, s.URL+"/next.bin")
+	e.waitDownloading(t, running)
+	if _, err := e.manager.RunNow(ctx, next); err != nil {
+		t.Fatal(err)
+	}
+
+	e.at(t, "2030-01-08 07:00")
+	e.waitFor(t, running, "it goes on in the morning", func(j *job.Job) bool { return j.Status == job.StatusQueued })
+	time.Sleep(100 * time.Millisecond)
+	if got := s.requests(); len(got) != 1 {
+		t.Fatalf("loaded in the morning: %v", got)
+	}
+	for _, id := range []string{running, waiting, next} {
+		if got := e.reason(t, id); got != "waiting_for_hours 2030-01-08 23:00" {
+			t.Errorf("the queue says %q", got)
+		}
+	}
+
+	s.release()
+	e.at(t, "2030-01-08 23:00")
+	e.assertLoaded(t, waiting, s)
+	var order []string
+	for _, r := range s.requests() {
+		if path, _, _ := strings.Cut(r, " "); len(order) == 0 || order[len(order)-1] != path {
+			order = append(order, path)
+		}
+	}
+	if want := []string{"/running.bin", "/next.bin", "/running.bin", "/waiting.bin"}; !slices.Equal(order, want) {
+		t.Errorf("loaded in the order %v, want %v", order, want)
+	}
 }
 
 // A server that cannot continue a download would have to send everything again the next evening, and the evening after.

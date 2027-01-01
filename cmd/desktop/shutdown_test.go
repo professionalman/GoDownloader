@@ -95,6 +95,52 @@ func TestShutdownIsStopped(t *testing.T) {
 	}
 }
 
+// Whoever pauses the last download wants to continue it. One that was paused before does not count.
+func TestShutdownWaitsForAPausedDownload(t *testing.T) {
+	p := newPlannerTest(t)
+	p.activity = job.Activity{Running: true, Paused: 1}
+	p.pass(t, 10)
+	p.activity = job.Activity{Paused: 2}
+	p.pass(t, 300)
+	if plan := p.Plan(); plan != (ShutdownPlan{Enabled: true}) || len(p.told) != 0 {
+		t.Fatalf("a paused download counts as finished: %+v, %v", plan, p.told)
+	}
+	p.activity = job.Activity{Running: true, Paused: 1}
+	p.pass(t, 10)
+	p.activity = job.Activity{Paused: 1}
+	p.pass(t, 6)
+	if plan := p.Plan(); plan.SecondsLeft != 60 {
+		t.Fatalf("no warning after the last download: %+v", plan)
+	}
+
+	p = newPlannerTest(t)
+	p.activity = job.Activity{Paused: 1}
+	p.pass(t, 300)
+	p.activity = job.Activity{} // the user has cancelled it
+	p.pass(t, 6)
+	if plan := p.Plan(); plan.SecondsLeft != 60 {
+		t.Errorf("no warning after the paused download was cancelled: %+v", plan)
+	}
+}
+
+// What is paused when the plan is switched on does not count either.
+func TestShutdownIgnoresWhatWasPausedBefore(t *testing.T) {
+	p := newPlannerTest(t)
+	if _, err := p.Set(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	p.activity = job.Activity{Queued: 1, Paused: 3}
+	if _, err := p.Set(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	p.stop()
+	p.activity = job.Activity{Paused: 3}
+	p.pass(t, 6)
+	if plan := p.Plan(); plan.SecondsLeft != 60 {
+		t.Errorf("no warning: %+v", plan)
+	}
+}
+
 func TestShutdownNow(t *testing.T) {
 	p := newPlannerTest(t)
 	p.Now() // not before the warning

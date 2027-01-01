@@ -113,7 +113,8 @@ theirs.
 
 The times are in the time zone of the server. `days` are those on which `from` is, and 0 is Sunday. When `to` is not later than
 `from`, it is on the next day. While downloads wait for these times, the queue snapshot gives `waiting_for_hours` as their
-`waitingReason`, and `hoursBeginAt`. The bulk action `run_now` lets a download ignore the times until it is finished.
+`waitingReason`, and `hoursBeginAt`. Outside of the times, the bulk action
+`run_now` lets a download ignore them until it is finished. Within the times it only puts the download first.
 
 Automatic means the built-in torrent engine, except when qBittorrent is already used with GoDownloader: a `QBIT_*` variable
 is set, a qBittorrent connection is saved, or a torrent in the list was added with qBittorrent. This is checked at the start.

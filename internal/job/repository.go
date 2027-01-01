@@ -22,7 +22,7 @@ type IJobRepository interface {
 	ListRecoverable(ctx context.Context) ([]Job, error)
 	ListPendingEngineCleanups(ctx context.Context) ([]Job, error)
 	CountDownloading(ctx context.Context) (int, error)
-	CountQueued(ctx context.Context) (int, error)
+	CountByStatus(ctx context.Context, status JobStatus) (int, error)
 	CompleteMediaAnalysis(ctx context.Context, jobID, title string, info *MediaInfo) (bool, error)
 	FailMediaAnalysis(ctx context.Context, jobID, reason string) (bool, error)
 	// SelectMediaFormat atomically moves an AWAITING_SELECTION job to QUEUED with info and, when entry is

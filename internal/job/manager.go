@@ -4070,13 +4070,13 @@ func (m *Manager) RunNow(ctx context.Context, id string) (*Job, error) {
 	case StatusPaused:
 		// Valid state, will transition to queued
 	case StatusDownloading, StatusProcessing, StatusSeeding:
-		return nil, &AppError{Code: ErrInvalidJobState, Message: fmt.Sprintf("job %s is already active (status=%s)", id, j.Status)}
+		return nil, &AppError{Code: ErrInvalidJobState, Message: "The download is already running."}
 	case StatusCompleted, StatusCancelled:
-		return nil, &AppError{Code: ErrInvalidJobState, Message: fmt.Sprintf("cannot run %s job", j.Status)}
+		return nil, &AppError{Code: ErrInvalidJobState, Message: "The download is already over."}
 	case StatusFailed:
-		return nil, &AppError{Code: ErrInvalidJobState, Message: fmt.Sprintf("cannot run failed job %s; use retry", id)}
+		return nil, &AppError{Code: ErrInvalidJobState, Message: "The download has failed. Use Retry."}
 	default:
-		return nil, &AppError{Code: ErrInvalidJobState, Message: fmt.Sprintf("cannot run job %s in status %s", id, j.Status)}
+		return nil, &AppError{Code: ErrInvalidJobState, Message: "The download is not in the queue yet."}
 	}
 
 	if m.queueRepo == nil {

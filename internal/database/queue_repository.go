@@ -144,6 +144,7 @@ func (r *SQLiteQueueRepository) List(ctx context.Context) ([]job.QueuedJob, erro
 				ELSE 1
 			END ASC,
 			q.position ASC,
+			CASE WHEN q.position <= 0 THEN q.updated_at END ASC, -- started by the user: who was first is the first
 			q.enqueued_at ASC,
 			j.id ASC`, jobColumnsPrefix("j."))
 

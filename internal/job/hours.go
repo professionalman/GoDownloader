@@ -8,7 +8,7 @@ import (
 )
 
 // Download times: outside of them no download begins, and running ones wait in the queue until the next time. A download
-// that the user starts with "Start now" is not held back any more until it is finished.
+// that the user starts outside of them, with "Start now", is not held back any more until it is finished.
 
 // hoursInterval is how often running downloads are compared with the download times. No timer waits for the exact moment,
 // because the clock of the PC can jump, for example when the PC was asleep.
@@ -93,7 +93,7 @@ func (m *Manager) waitForHours(ctx context.Context, id string) error {
 
 // heldByHours reports whether the download times keep a queued download from beginning.
 func (m *Manager) heldByHours(qj *QueuedJob, now time.Time) bool {
-	if m.settings == nil || IsRunNow(qj) || m.ignoresHours(qj.JobID) {
+	if m.settings == nil || m.ignoresHours(qj.JobID) {
 		return false
 	}
 	return !m.settings.DownloadHours(context.Background()).Open(now)
@@ -119,9 +119,10 @@ func (m *Manager) loadHoursIgnoredBy(ctx context.Context) {
 	}
 }
 
-// ignoreHours lets a download run at any time until it is finished.
+// ignoreHours lets a download that is held back run at any time until it is finished. Within the download times the user
+// only wants it to be the next one, so it stops with the others when they end.
 func (m *Manager) ignoreHours(ctx context.Context, id string) {
-	if m.settings == nil || !m.settings.DownloadHours(ctx).Enabled {
+	if m.settings == nil || m.scheduler == nil || m.settings.DownloadHours(ctx).Open(m.scheduler.now()) {
 		return
 	}
 	m.hoursIgnoredBy.Store(id, true)
@@ -150,6 +151,8 @@ type Activity struct {
 	Queued int
 	// Held means that the queued downloads wait for the download times.
 	Held bool
+	// Paused is the number of downloads that wait for the user.
+	Paused int
 }
 
 // Activity reports what the downloads do at the moment.
@@ -160,6 +163,9 @@ func (m *Manager) Activity(ctx context.Context) (Activity, error) {
 		a.Running = used.ActiveTransfers > 0 || used.ActiveAnalysis > 0
 	}
 	var err error
-	a.Queued, err = m.repo.CountQueued(ctx)
+	if a.Queued, err = m.repo.CountByStatus(ctx, StatusQueued); err != nil {
+		return a, err
+	}
+	a.Paused, err = m.repo.CountByStatus(ctx, StatusPaused)
 	return a, err
 }

@@ -383,12 +383,12 @@ func (f *fakeJobRepository) CountDownloading(ctx context.Context) (int, error) {
 	return count, nil
 }
 
-func (f *fakeJobRepository) CountQueued(ctx context.Context) (int, error) {
+func (f *fakeJobRepository) CountByStatus(ctx context.Context, status JobStatus) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	count := 0
 	for _, j := range f.jobs {
-		if j.Status == StatusQueued {
+		if j.Status == status {
 			count++
 		}
 	}
@@ -2498,12 +2498,12 @@ func (f *failingUpdateJobRepo) ListRecoverable(ctx context.Context) ([]Job, erro
 func (f *failingUpdateJobRepo) CountDownloading(ctx context.Context) (int, error) {
 	return 0, nil
 }
-func (f *failingUpdateJobRepo) CountQueued(ctx context.Context) (int, error) {
+func (f *failingUpdateJobRepo) CountByStatus(ctx context.Context, status JobStatus) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	count := 0
 	for _, j := range f.jobs {
-		if j.Status == StatusQueued {
+		if j.Status == status {
 			count++
 		}
 	}

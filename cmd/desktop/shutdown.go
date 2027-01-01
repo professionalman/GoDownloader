@@ -38,6 +38,7 @@ type shutdownPlanner struct {
 
 	mu      sync.Mutex
 	stop    context.CancelFunc // set while the plan is on
+	paused  int                // how many downloads were paused while another one was still going on
 	calm    time.Time          // since when nothing happens
 	at      time.Time          // when the PC shuts down, set during the warning
 	problem string
@@ -74,9 +75,10 @@ func (p *shutdownPlanner) planLocked() ShutdownPlan {
 
 // Set switches the plan on or off. It cannot be switched on when nothing is downloaded: the PC would shut down at once.
 func (p *shutdownPlanner) Set(ctx context.Context, on bool) (ShutdownPlan, error) {
+	var a job.Activity
 	if on {
-		a, err := p.activity(ctx)
-		if err != nil {
+		var err error
+		if a, err = p.activity(ctx); err != nil {
 			return p.Plan(), err
 		}
 		if !a.Running && a.Queued == 0 {
@@ -88,7 +90,7 @@ func (p *shutdownPlanner) Set(ctx context.Context, on bool) (ShutdownPlan, error
 	if on == (p.stop != nil) {
 		return p.planLocked(), nil
 	}
-	p.calm, p.at, p.problem = time.Time{}, time.Time{}, ""
+	p.paused, p.calm, p.at, p.problem = a.Paused, time.Time{}, time.Time{}, ""
 	if !on {
 		p.stop()
 		p.stop = nil
@@ -133,8 +135,11 @@ func (p *shutdownPlanner) look(ctx context.Context) {
 		return // switched off meanwhile
 	}
 	now, before, due := p.clock(), !p.at.IsZero(), false
+	if busy && err == nil {
+		p.paused = a.Paused
+	}
 	switch {
-	case busy:
+	case busy, a.Paused > p.paused: // the user has paused the last one, so it is not finished
 		p.calm, p.at = time.Time{}, time.Time{}
 	case p.calm.IsZero():
 		p.calm = now
