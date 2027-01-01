@@ -267,6 +267,31 @@ func TestPackaging_TaskfileStepsAgreeOnArtifactLocations(t *testing.T) {
 	}
 }
 
+// Uninstalling removes the WebView2 profile and no other folder with its content: the user's data has to stay. Setup never
+// starts the uninstaller, so an update keeps the profile.
+func TestPackaging_UninstallerRemovesOnlyTheWebViewProfile(t *testing.T) {
+	data, err := os.ReadFile(repoFile(t, "installer.nsi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nsi := string(data)
+	install, uninstall, ok := strings.Cut(nsi, `Section "Uninstall"`)
+	if !ok {
+		t.Fatal("the script has no uninstaller")
+	}
+	const call = "Call un.RemoveWebViewProfile"
+	if !strings.Contains(uninstall, call) || strings.Contains(install, call) {
+		t.Error("the profile is not removed by the uninstaller alone")
+	}
+	removed := regexp.MustCompile(`(?mi)^\s*RMDir\s+(?:/\S+\s+)+(.*?)\s*$`).FindAllStringSubmatch(nsi, -1)
+	if len(removed) != 1 || removed[0][1] != `"$APPDATA\GoDownloader.exe\EBWebView"` {
+		t.Errorf("the script removes these folders with their content: %q", removed)
+	}
+	if regexp.MustCompile(`(?mi)^\s*(Exec|ExecWait|ExecShell|ExecShellWait|nsExec::\S+)\s`).MatchString(nsi) {
+		t.Error("the script starts a program: an update must not uninstall")
+	}
+}
+
 // helperSource answers --print-build-info like the desktop executable (it contains the flag literal the manifest
 // script requires before executing anything) and is used as the packaged payload. When PROBE_MARKER is set it also
 // records that it was executed.

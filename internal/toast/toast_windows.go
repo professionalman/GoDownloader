@@ -1,10 +1,13 @@
 package toast
 
 import (
+	"errors"
 	"fmt"
+	"log"
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/go-ole/go-ole"
@@ -22,11 +25,12 @@ type Notifier struct {
 }
 
 type job struct {
-	toast Toast
-	done  chan error
+	do   func() error
+	done chan error
 }
 
-// New registers app for the current user, and returns what shows its notifications.
+// New registers app for the current user, and returns what shows its notifications. Those of an earlier run are removed from
+// the notification centre: a click on them would do nothing.
 func New(app App) (*Notifier, error) {
 	key, _, err := registry.CreateKey(registry.CURRENT_USER, registryPath(app), registry.SET_VALUE)
 	if err != nil {
@@ -48,8 +52,24 @@ func registryPath(app App) string { return `Software\Classes\AppUserModelId\` + 
 
 // Show shows the notification. It returns ErrSwitchedOff when Windows would hide it.
 func (n *Notifier) Show(t Toast) error {
+	return n.do(func() error { return n.show(t) })
+}
+
+// Clear removes all notifications of the program from the notification centre. It waits for Windows no longer than limit.
+func (n *Notifier) Clear(limit time.Duration) error {
+	done := make(chan error, 1)
+	go func() { done <- n.do(n.clear) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(limit):
+		return errors.New("Windows did not answer in time")
+	}
+}
+
+func (n *Notifier) do(f func() error) error {
 	done := make(chan error)
-	n.jobs <- job{t, done}
+	n.jobs <- job{f, done}
 	return <-done
 }
 
@@ -60,8 +80,11 @@ func (n *Notifier) run(ready chan<- error) {
 	if err != nil {
 		return
 	}
+	if err := n.clear(); err != nil {
+		log.Printf("Desktop: the notifications of the last run were not removed: %v", err)
+	}
 	for j := range n.jobs {
-		j.done <- n.show(j.toast)
+		j.done <- j.do()
 	}
 }
 
@@ -79,6 +102,7 @@ func initialize() error {
 // belong to every interface of the Windows Runtime.
 var (
 	iidManagerStatics   = ole.NewGUID("{50AC103F-D235-4598-BBEF-98FE4D1A3AD4}")
+	iidManagerStatics2  = ole.NewGUID("{7AB93C52-0E48-4750-BA9D-1A4113981847}")
 	iidToastFactory     = ole.NewGUID("{04124B20-82C6-4229-B109-FD9ED4662B53}")
 	iidXMLDocument      = ole.NewGUID("{F7F3A506-1E87-42D6-BCFB-B8C809FA5494}")
 	iidXMLDocumentIO    = ole.NewGUID("{6CD0E74E-EE65-4489-9EBF-CA43E87BA637}")
@@ -89,6 +113,8 @@ var (
 
 const (
 	managerCreateNotifierWithID = 7
+	managerGetHistory           = 6 // of iidManagerStatics2
+	historyClearWithID          = 12
 	factoryCreateToast          = 6
 	documentIOLoad              = 6
 	notifierShow                = 6
@@ -180,6 +206,25 @@ func (n *Notifier) show(t Toast) error {
 		n.shown = n.shown[1:]
 	}
 	return nil
+}
+
+func (n *Notifier) clear() error {
+	manager, err := factory("Windows.UI.Notifications.ToastNotificationManager", iidManagerStatics2)
+	if err != nil {
+		return err
+	}
+	defer manager.Release()
+	var history *ole.IUnknown
+	if err := call(manager, managerGetHistory, uintptr(unsafe.Pointer(&history))); err != nil {
+		return fmt.Errorf("the notification centre: %w", err)
+	}
+	defer history.Release()
+	id, err := ole.NewHString(n.app.ID)
+	if err != nil {
+		return err
+	}
+	defer ole.DeleteHString(id)
+	return call(history, historyClearWithID, uintptr(id))
 }
 
 func loadDocument(text string) (*ole.IUnknown, error) {

@@ -254,6 +254,7 @@ func runDesktop(args []string) int {
 
 	// Shutdown application runtime upon exit (idempotent with the tray Quit path) and end the worker lifetime.
 	_ = core.Shutdown(5 * time.Second)
+	service.notifier.Close()
 
 	if runErr != nil {
 		return reportStartFailure(runErr, showErrorMessage)
