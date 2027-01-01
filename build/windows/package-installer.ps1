@@ -14,7 +14,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$BinDir,
     [string]$AppName = 'GoDownloader',
-    [string]$InstallerName = 'GoDownloader-0.9.9-beta-windows-amd64-setup.exe',
+    [string]$InstallerName = 'GoDownloader-0.9.10-beta-windows-amd64-setup.exe',
     [string]$NsisScript = 'build/windows/installer.nsi',
     [string]$Makensis = ''
 )
