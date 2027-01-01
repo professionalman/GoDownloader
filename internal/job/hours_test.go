@@ -31,6 +31,8 @@ type hoursEnv struct {
 func newHoursEnv(t *testing.T, governed bool) *hoursEnv {
 	t.Helper()
 	e := &hoursEnv{networkEnv: newNetworkEnv(t, false), governed: governed}
+	// With several connections the engine asks again when the server sends nothing for a while.
+	e.save(t, `{"network":{"directConnections":{"split":1,"maxConnectionsPerServer":1,"minSplitSizeBytes":20971520}}}`)
 	if _, err := e.settings.UpdateQueueSettings(context.Background(), 1); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +166,7 @@ func newHeldServer(t *testing.T) *heldServer {
 		first := heldPart
 		if offset > 0 {
 			w.WriteHeader(http.StatusPartialContent)
-			first = offset // the engine asks again when a connection sends nothing for a while
+			first = offset
 		}
 		_, _ = w.Write(s.content[offset:first])
 		_ = http.NewResponseController(w).Flush()
@@ -245,7 +247,7 @@ func TestDownloadTimes(t *testing.T) {
 	e.at(t, "2030-01-08 23:30")
 	e.assertLoaded(t, first, s)
 	e.assertLoaded(t, second, s)
-	want := []string{"/first.bin", fmt.Sprintf("/first.bin bytes=%d-%d", heldPart, len(s.content)-1), "/second.bin"}
+	want := []string{"/first.bin", fmt.Sprintf("/first.bin bytes=%d-", heldPart), "/second.bin"}
 	if got := s.requests(); !slices.Equal(got, want) {
 		t.Errorf("requests %q, want %q", got, want)
 	}
