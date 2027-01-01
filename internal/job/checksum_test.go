@@ -88,6 +88,10 @@ func TestCompareChecksum(t *testing.T) {
 		"CRC32":             {text: "352441c2", err: notOne},
 		"SHA-3":             {text: "SHA3-256: " + otherSHA2, err: otherOne},
 		"BLAKE2":            {text: "blake2b " + abcSHA512, err: otherOne},
+		"SHA-512/256":       {text: "SHA-512/256: " + otherSHA2, err: otherOne},
+		"RIPEMD-160":        {text: "RIPEMD-160: " + abcSHA1, err: otherOne},
+		"RMD160":            {text: "RMD160 (abc.txt) = " + abcSHA1, err: otherOne},
+		"Whirlpool":         {text: "Whirlpool: " + abcSHA512, err: otherOne},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := manager.CompareChecksum(context.Background(), "done", c.text)
