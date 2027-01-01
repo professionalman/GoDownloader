@@ -4,6 +4,7 @@ package toast
 import (
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"strings"
 )
 
@@ -57,7 +58,21 @@ func (t Toast) document() (string, error) {
 		}{action{Content: clean(t.Button), Arguments: buttonArgument}}
 	}
 	raw, err := xml.Marshal(doc)
-	return string(raw), err
+	return numbered(string(raw)), err
+}
+
+// numbered writes characters such as an emoji as numbers. ole.NewHString counts each of them as one, but for Windows they are
+// two, so the end of the text would be missing.
+func numbered(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r > 0xFFFF {
+			fmt.Fprintf(&b, "&#x%X;", r)
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // clean leaves out what XML does not allow: file names can contain it.

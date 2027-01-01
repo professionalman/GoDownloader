@@ -55,8 +55,7 @@ func (n *Notifier) Show(t Toast) error {
 
 func (n *Notifier) run(ready chan<- error) {
 	runtime.LockOSThread() // for ever, like the notifier
-	const multithreaded = 1
-	err := ole.RoInitialize(multithreaded)
+	err := initialize()
 	ready <- err
 	if err != nil {
 		return
@@ -64,6 +63,16 @@ func (n *Notifier) run(ready chan<- error) {
 	for j := range n.jobs {
 		j.done <- n.show(j.toast)
 	}
+}
+
+// initialize prepares the current thread for the Windows Runtime.
+func initialize() error {
+	const multithreaded, alreadyDone = 1, 1 // S_FALSE: something else in the program has used this thread before
+	err := ole.RoInitialize(multithreaded)
+	if e, ok := err.(*ole.OleError); ok && e.Code() == alreadyDone {
+		return nil
+	}
+	return err
 }
 
 // The interfaces of Windows.UI.Notifications and Windows.Data.Xml.Dom, with the places of the used functions. The first six
@@ -88,7 +97,10 @@ const (
 	argsGetArguments            = 6
 )
 
-// call calls a function of a COM object by its place.
+// call calls a function of a COM object by its place. Like the functions of package syscall, it keeps what args point to where
+// it is during the call: Go moves the stack of a goroutine when it grows.
+//
+//go:uintptrescapes
 func call(obj *ole.IUnknown, place int, args ...uintptr) error {
 	table := *(**[32]uintptr)(unsafe.Pointer(obj))
 	hr, _, _ := syscall.SyscallN(table[place], append([]uintptr{uintptr(unsafe.Pointer(obj))}, args...)...)
