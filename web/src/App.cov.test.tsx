@@ -708,7 +708,7 @@ describe('App queue view and settings', () => {
     await renderApp();
     act(() => props.AppShell.onViewModeChange('queue'));
     expect(screen.getByTestId('queue-section')).toBeInTheDocument();
-    expect(screen.queryByTestId('panel')).toBeNull();
+    expect(props.DownloadsPanel.hidden).toBe(true);
 
     m.setJobPriority.mockResolvedValueOnce(job('a', 'queued', 'renamed'));
     await act(async () => {

@@ -70,11 +70,12 @@ Only then are they used. You choose the quality before the download starts, and 
 sites want you to sign in: see **Settings → Media Auth**. You can pause a video and continue it later, also after you quit
 GoDownloader.
 
-**Torrents.** You choose the files before the download starts, and how long to share them afterwards. The built-in engine uses
-the proxy from **Settings → Network**. If you prefer [qBittorrent](https://www.qbittorrent.org/) 5.0 or newer, choose it in
-**Settings → Torrents**: switch on its Web UI, enter its address, user name and password there, and keep it running. If you
-already used qBittorrent with GoDownloader, new torrents still go to it until you change that. GoDownloader changes only
-torrents that it added itself.
+**Torrents.** You choose the files before the download starts, and how long to share them afterwards. The built-in engine
+uses the proxy from **Settings → Network**. When it is first used, Windows may ask whether to allow GoDownloader on your
+networks, because other people can connect to it. Torrents also work if you decline, only with fewer connections. If you
+prefer [qBittorrent](https://www.qbittorrent.org/) 5.0 or newer, choose it in **Settings → Torrents**: switch on its Web UI,
+enter its address, user name and password there, and keep it running. If you already used qBittorrent with GoDownloader, new
+torrents still go to it until you change that. GoDownloader changes only torrents that it added itself.
 
 ## Good to know
 

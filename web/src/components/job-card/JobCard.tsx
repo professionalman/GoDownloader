@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { Job, QueuedJob } from '../../types';
 import type { SettingsSection } from '../../settingsSections';
@@ -18,6 +18,9 @@ export interface JobCardProps {
   /** When the download times begin again. */
   hoursBeginAt?: string;
   selected: boolean;
+  hidden?: boolean;
+  /** Called when the details open and close, and when the card goes away with open details. */
+  onDetailsOpen?: (id: string, open: boolean) => void;
   onToggleSelect?: (id: string) => void;
   onRunNow?: (id: string) => void;
   onCancel?: (id: string) => void;
@@ -47,6 +50,8 @@ function JobCardView({
   queueEntry,
   hoursBeginAt,
   selected,
+  hidden,
+  onDetailsOpen,
   onToggleSelect,
   onRunNow,
   onCancel,
@@ -68,6 +73,12 @@ function JobCardView({
   const [pendingAction, setPendingAction] = useState(false);
   const [actionError, setActionError] = useState<{ text: string; status: Job['status'] } | null>(null);
 
+  useEffect(() => {
+    if (!detailsOpen) return;
+    onDetailsOpen?.(job.id, true);
+    return () => onDetailsOpen?.(job.id, false);
+  }, [detailsOpen, job.id, onDetailsOpen]);
+
   const { capabilities } = useJobCapabilities(detailsOpen || needsCapabilities(job) ? job : null);
 
   const handleAction = async (actionFn?: (id: string) => void) => {
@@ -86,6 +97,7 @@ function JobCardView({
 
   return (
     <li
+      hidden={hidden}
       className={cx(
         'rounded-lg border bg-surface p-3 transition-colors hover:border-border-strong',
         selected ? 'border-primary/45 bg-primary/[0.04]' : 'border-border'
