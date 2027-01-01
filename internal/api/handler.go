@@ -33,6 +33,7 @@ type createJobRequest struct {
 	NetworkPolicy  *networkpolicy.JobNetworkPolicyOverride `json:"networkPolicy,omitempty"`
 	SeedingPolicy  *networkpolicy.SeedingPolicy            `json:"seedingPolicy,omitempty"`
 	Trackers       []string                                `json:"trackers,omitempty"`
+	Engine         string                                  `json:"engine,omitempty"`
 }
 
 type selectFormatRequest struct {
@@ -103,6 +104,7 @@ func (h *Handler) CreateJob(w http.ResponseWriter, r *http.Request) {
 		NetworkPolicy:  req.NetworkPolicy,
 		SeedingPolicy:  req.SeedingPolicy,
 		Trackers:       req.Trackers,
+		Engine:         req.Engine,
 	})
 	if err != nil {
 		writeAppError(w, err)

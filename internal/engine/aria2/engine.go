@@ -10,6 +10,7 @@ import (
 	"downloader/internal/engine"
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/settings"
 )
 
 var _ job.IEngine = (*Aria2Engine)(nil)
@@ -24,6 +25,11 @@ func NewEngine(rpcURL, secret string) *Aria2Engine {
 	return &Aria2Engine{
 		client: NewClient(rpcURL, secret),
 	}
+}
+
+// LastContact tells whether aria2 accepted the last request, nil when there was none yet. It does not ask aria2.
+func (e *Aria2Engine) LastContact() *settings.EngineContact {
+	return e.client.lastContact.Load()
 }
 
 func (e *Aria2Engine) Capabilities() networkpolicy.EngineCapabilities {

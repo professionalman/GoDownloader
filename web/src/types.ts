@@ -102,6 +102,8 @@ export interface JobCapabilities {
   fileSelection: CapabilityState;
   trackers: CapabilityState;
   seedingPolicy: CapabilityState;
+  /** How many of the links are plain web links: only their engine can be chosen. */
+  directLinks?: number;
 }
 
 export interface TrackerSource {
@@ -257,6 +259,7 @@ export interface CreateJobRequest {
   networkPolicy?: JobNetworkPolicyOverride;
   seedingPolicy?: SeedingPolicy;
   trackers?: string[];
+  engine?: DirectEngine;
 }
 
 /** A file in a folder that is shared on Google Drive. */
@@ -300,6 +303,8 @@ export interface BatchInput {
   networkPolicy?: JobNetworkPolicyOverride;
   seedingPolicy?: SeedingPolicy;
   trackers?: string[];
+  /** For plain web links; the others always use their own engine. */
+  engine?: DirectEngine;
 }
 
 export interface CreateBatchRequest {
@@ -426,6 +431,10 @@ export interface AppSettings {
   qbittorrent?: QBitSettings;
   /** The engine that new torrents get while network.torrentEngine is ''. */
   torrentEngineAutomatic?: TorrentEngine;
+  /** The engine that new web links get while network.directEngine is ''. */
+  directEngineAutomatic?: DirectEngine;
+  /** What GoDownloader last noticed about aria2. */
+  aria2?: { ready: boolean; checkedAt: string } | null;
   overrides?: Record<string, boolean>;
   applicationResults?: { target: string; status: string; code?: string; message?: string }[];
 }

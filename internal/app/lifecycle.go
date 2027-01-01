@@ -142,7 +142,7 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 
 	ytdlpInfo, _ := toolMgr.Resolve(ctx, toolmanager.ToolYtdlp)
 	ffmpegInfo, _ := toolMgr.Resolve(ctx, toolmanager.ToolFFmpeg)
-	_, _ = toolMgr.Resolve(ctx, toolmanager.ToolAria2)
+	aria2Info, _ := toolMgr.Resolve(ctx, toolmanager.ToolAria2)
 	// qBittorrent follows in step 10, when it is known whether anything needs it.
 	// No yt-dlp process exists yet: remove orphaned staging files and binaries the managed ledger no longer selects.
 	toolMgr.CleanupManagedStore(ctx)
@@ -179,6 +179,12 @@ func New(ctx context.Context, cfg *config.Config, opts ...Option) (*App, error) 
 	} else {
 		registry.SetDefaultDirectEngine(nativehttp.EngineName)
 	}
+	settingsService.SetDirectEngineInfo(registry.AutomaticDirectEngine, func() *settings.EngineContact {
+		if contact := eng.LastContact(); contact != nil || aria2Info == nil {
+			return contact
+		}
+		return &settings.EngineContact{Ready: aria2Info.Status == toolmanager.StatusActive, CheckedAt: aria2Info.ProbedAt}
+	})
 
 	resolvedYtdlpPath := ""
 	ytdlpAvailable := ytdlpInfo != nil && ytdlpInfo.Available()

@@ -147,10 +147,10 @@ describe('HttpBackendClient request mapping', () => {
     { name: 'jobs.getJob', call: () => client.jobs.getJob('j1'), url: '/api/v1/jobs/j1', method: 'GET' },
     {
       name: 'jobs.createJob',
-      call: () => client.jobs.createJob('https://e/x', 'high', 'c1', 'D:/x', 'rename', undefined, undefined, ['udp://t']),
+      call: () => client.jobs.createJob('https://e/x', 'high', 'c1', 'D:/x', 'rename', undefined, undefined, ['udp://t'], 'aria2'),
       url: '/api/v1/jobs',
       method: 'POST',
-      body: { source: 'https://e/x', priority: 'high', categoryId: 'c1', destinationDir: 'D:/x', conflictPolicy: 'rename', trackers: ['udp://t'] },
+      body: { source: 'https://e/x', priority: 'high', categoryId: 'c1', destinationDir: 'D:/x', conflictPolicy: 'rename', trackers: ['udp://t'], engine: 'aria2' },
     },
     {
       name: 'jobs.createJob default priority',
@@ -238,10 +238,10 @@ describe('HttpBackendClient request mapping', () => {
     { name: 'jobs.getCapabilities', call: () => client.jobs.getCapabilities(), url: '/api/v1/capabilities', method: 'GET' },
     {
       name: 'jobs.resolveCapabilities',
-      call: () => client.jobs.resolveCapabilities(['a', 'b']),
+      call: () => client.jobs.resolveCapabilities(['a', 'b'], 'aria2'),
       url: '/api/v1/capabilities/resolve',
       method: 'POST',
-      body: { source: ['a', 'b'] },
+      body: { source: ['a', 'b'], engine: 'aria2' },
     },
     { name: 'jobs.getJobCapabilities', call: () => client.jobs.getJobCapabilities('j1'), url: '/api/v1/jobs/j1/capabilities', method: 'GET' },
     {

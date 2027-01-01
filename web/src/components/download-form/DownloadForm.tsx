@@ -4,13 +4,14 @@ import type {
   AddDownloadsResult,
   SharedFile,
   AppSettings,
+  DirectEngine,
   JobPriority,
   FilenameConflictPolicy,
   JobNetworkPolicyOverride,
   SeedingPolicy,
 } from '../../types';
 import type { SettingsSection } from '../../settingsSections';
-import { errorText, hideCredentials, usesBuiltInTorrents } from '../../downloadUi';
+import { directEngineInUse, errorText, hideCredentials, usesBuiltInTorrents } from '../../downloadUi';
 import { failureAction } from '../../failureActions';
 import { resolveCapabilities } from '../../api';
 import { FolderFileSelector } from '../FolderFileSelector';
@@ -18,6 +19,7 @@ import { isDriveFolder } from './driveFolder';
 import { useDownloadComposer } from './useDownloadComposer';
 import { SourceComposer } from './SourceComposer';
 import { BasicDownloadOptions } from './BasicDownloadOptions';
+import { EngineChoice } from './EngineChoice';
 import { AdvancedDownloadOptions } from './AdvancedDownloadOptions';
 import {
   resolveDestination,
@@ -42,6 +44,8 @@ export interface DownloadFormProps {
     trackers?: string[],
     /** The files of a shared folder that the sources belong to, in the same order. */
     files?: SharedFile[],
+    /** The engine chosen for plain web links; without one, the settings decide. */
+    engine?: DirectEngine,
   ) => Promise<AddDownloadsResult | void>;
   onUploadTorrent?: (
     file: File,
@@ -233,7 +237,7 @@ export function DownloadForm({
       let capabilities = composer.capabilities;
       if (composer.capabilitiesLoading && buildNetworkPolicy(networkInputs)) {
         // The options were entered for other links than these.
-        capabilities = await resolveCapabilities(sources).catch(() => null);
+        capabilities = await resolveCapabilities(sources, composer.engine || undefined).catch(() => null);
       }
       if (networkProblem(networkInputs, capabilities, sources.length)) {
         composer.setShowAdvancedOptions(true);
@@ -272,7 +276,8 @@ export function DownloadForm({
         netPolicy,
         undefined,
         parseTrackers(composer.trackersRaw),
-        ...(files ? [files] : []),
+        files,
+        composer.engine || undefined,
       );
 
       // By position: the same link can be in the list twice.
@@ -486,6 +491,17 @@ export function DownloadForm({
               defaultConflictPolicy={settings?.storage?.defaultConflictPolicy}
               disabled={disabled || isSubmitting}
             />
+
+            {composer.capabilities && Boolean(composer.capabilities.directLinks) && (
+              <EngineChoice
+                engine={composer.engine || directEngineInUse(settings)}
+                onEngineChange={composer.setEngine}
+                directLinks={composer.capabilities.directLinks ?? 0}
+                linkCount={composer.sources.length}
+                windowsProxy={(composer.proxyMode || settings?.network?.proxy.mode) === 'system'}
+                disabled={disabled || isSubmitting}
+              />
+            )}
 
             <div className="pt-1 flex justify-end">
               <button

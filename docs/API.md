@@ -46,6 +46,12 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 | `POST` | `/api/v1/jobs/{id}/checksum` | Compare a finished file with an MD5, SHA-1 or SHA-2 checksum, or with the line for it in a list: `{"checksum": "…"}` |
 | `GET` | `/api/v1/jobs/recovery-summary` | What was recovered at the last start |
 
+`POST /api/v1/jobs`, each entry of `inputs` in `POST /api/v1/jobs/batch`, and the batch itself take an optional `engine` for
+plain web links: `"native_http"` (built-in) or `"aria2"`. Other names are refused with `INVALID_REQUEST`. Without it, the
+settings decide. Videos, torrents, FTP and Google Drive links always use the engine that they need; the field `engine` of the
+created job says which one it is. It stays the same for the life of the job. If aria2 is chosen and the job would use a proxy
+that is not HTTP, or the proxy that is set in Windows (`system`), the job is refused with `INVALID_PROXY_CONFIGURATION`.
+
 ### Torrents
 
 | Method | Endpoint | Description |
@@ -64,7 +70,7 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 | `PUT` | `/api/v1/jobs/{id}/network` | Update live bandwidth limits |
 | `GET` | `/api/v1/capabilities` | What each engine supports, for example pausing, limits and proxy types |
 | `POST` | `/api/v1/folders/list` | The files of a folder that is shared on Google Drive |
-| `POST` | `/api/v1/capabilities/resolve` | What is possible for one link, or for all links of a batch together |
+| `POST` | `/api/v1/capabilities/resolve` | What is possible for one link, or for all links of a batch together: `{"source": "https://…", "engine": "aria2"}`; `engine` is optional. `directLinks` in the answer is the number of links whose engine can be chosen |
 | `GET` | `/api/v1/jobs/{id}/capabilities` | What is possible for an existing job in its current state |
 
 ### Tracker Subscriptions
@@ -108,7 +114,9 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 | `GET` | `/api/v1/events` | SSE stream for live updates |
 
 `network.directEngine` and `network.torrentEngine` in the settings choose the engine for new downloads; existing ones keep
-theirs.
+theirs. The read-only field `directEngineAutomatic` is the engine that `""` means for web links. `aria2`, also read-only, says
+whether aria2 answered the last request and when that was: `{"ready": false, "checkedAt": "…"}`. Reading the settings does not
+contact aria2.
 
 | Setting | Values |
 |---|---|

@@ -126,8 +126,8 @@ describe('DesktopBackendClient IPC mapping', () => {
     {
       name: 'jobs.resolveCapabilities',
       ipc: 'ResolveCapabilities',
-      call: () => client.jobs.resolveCapabilities('magnet:?x'),
-      args: [JSON.stringify('magnet:?x')],
+      call: () => client.jobs.resolveCapabilities('magnet:?x', 'aria2'),
+      args: [JSON.stringify('magnet:?x'), 'aria2'],
     },
     { name: 'jobs.getJobCapabilities', ipc: 'GetJobCapabilities', call: () => client.jobs.getJobCapabilities('j'), args: ['j'] },
     {
@@ -213,10 +213,10 @@ describe('DesktopBackendClient IPC mapping', () => {
   it('createJob forwards every optional argument and default placeholders', async () => {
     svc.CreateJob.mockResolvedValue({ id: 'j' });
     await client.jobs.createJob('https://e/x');
-    expect(svc.CreateJob).toHaveBeenLastCalledWith('https://e/x', 'normal', '', '', '', '', '', null);
-    await client.jobs.createJob('s', 'low', 'c', 'd', 'overwrite', { proxy: 'p' } as never, policy, ['t']);
+    expect(svc.CreateJob).toHaveBeenLastCalledWith('https://e/x', 'normal', '', '', '', '', '', null, '');
+    await client.jobs.createJob('s', 'low', 'c', 'd', 'overwrite', { proxy: 'p' } as never, policy, ['t'], 'aria2');
     expect(svc.CreateJob).toHaveBeenLastCalledWith(
-      's', 'low', 'c', 'd', 'overwrite', JSON.stringify({ proxy: 'p' }), JSON.stringify(policy), ['t'],
+      's', 'low', 'c', 'd', 'overwrite', JSON.stringify({ proxy: 'p' }), JSON.stringify(policy), ['t'], 'aria2',
     );
   });
 

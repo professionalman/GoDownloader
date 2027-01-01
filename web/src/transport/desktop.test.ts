@@ -170,7 +170,8 @@ describe('Desktop Transport Layer', () => {
         'overwrite',
         JSON.stringify({ downloadLimitBytesPerSecond: 1000 }),
         JSON.stringify({ mode: 'unlimited' }),
-        ['udp://tracker.test:1337']
+        ['udp://tracker.test:1337'],
+        ''
       );
     });
 

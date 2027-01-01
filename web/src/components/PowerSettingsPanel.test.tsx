@@ -5,6 +5,7 @@ import { PowerSettingsPanel } from './PowerSettingsPanel';
 import * as api from '../api';
 
 vi.mock('../api', () => ({
+  getSettings: vi.fn(),
   getTrackerSources: vi.fn(),
   createTrackerSource: vi.fn(),
   updateTrackerSource: vi.fn(),

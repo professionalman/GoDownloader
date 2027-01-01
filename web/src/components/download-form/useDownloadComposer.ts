@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import type { JobCapabilities, JobPriority, Category, FilenameConflictPolicy } from '../../types';
+import type { JobCapabilities, JobPriority, Category, DirectEngine, FilenameConflictPolicy } from '../../types';
 import { getCategories, resolveCapabilities } from '../../api';
 import type { DestinationMode, ProxyChoice } from './downloadPolicy';
 
@@ -11,7 +11,7 @@ const nonEmptyLines = (text: string) =>
 
 /**
  * @param categoriesVersion changes when the categories have to be read again
- * @param engines the chosen engines; they decide which options the links support
+ * @param engines the engines chosen in the settings; they decide which options the links support
  */
 export function useDownloadComposer(categoriesVersion?: number, engines?: string) {
   const [inputText, setInputText] = useState('');
@@ -24,6 +24,9 @@ export function useDownloadComposer(categoriesVersion?: number, engines?: string
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('');
   const [customDestDir, setCustomDestDir] = useState<string>('');
   const [conflictPolicy, setConflictPolicy] = useState<'' | FilenameConflictPolicy>('');
+
+  // The engine for plain web links; '' = the settings decide.
+  const [engine, setEngine] = useState<DirectEngine>('');
 
   // Network & Advanced options state
   const [downloadLimitMiB, setDownloadLimitMiB] = useState('');
@@ -89,7 +92,7 @@ export function useDownloadComposer(categoriesVersion?: number, engines?: string
     let current = true;
     setCapabilitiesLoading(true);
     const timer = setTimeout(() => {
-      resolveCapabilities(sourcesKey.split('\n'))
+      resolveCapabilities(sourcesKey.split('\n'), engine || undefined)
         .catch(() => null)
         .then((result) => {
           if (!current) return;
@@ -102,7 +105,7 @@ export function useDownloadComposer(categoriesVersion?: number, engines?: string
       current = false;
       clearTimeout(timer);
     };
-  }, [sourcesKey, engines]);
+  }, [sourcesKey, engines, engine]);
 
   return {
     inputText,
@@ -126,6 +129,8 @@ export function useDownloadComposer(categoriesVersion?: number, engines?: string
     setCustomDestDir,
     conflictPolicy,
     setConflictPolicy,
+    engine,
+    setEngine,
     downloadLimitMiB,
     setDownloadLimitMiB,
     uploadLimitMiB,

@@ -4,6 +4,7 @@ import type {
   BatchInput,
   ChecksumResult,
   SharedFolder,
+  DirectEngine,
   CreateBatchResponse,
   BulkAction,
   BulkActionResponse,
@@ -69,7 +70,8 @@ export interface JobsOperations {
     conflictPolicy?: FilenameConflictPolicy,
     networkPolicy?: JobNetworkPolicyOverride,
     seedingPolicy?: SeedingPolicy,
-    trackers?: string[]
+    trackers?: string[],
+    engine?: DirectEngine
   ): Promise<Job>;
   createBatchJobs(
     inputs: BatchInput[]
@@ -111,7 +113,7 @@ export interface JobsOperations {
   stopSeeding(jobId: string): Promise<Job>;
   getCapabilities(): Promise<{ profiles: Record<string, JobCapabilities> }>;
   listSharedFolder(source: string): Promise<SharedFolder>;
-  resolveCapabilities(source: string | string[]): Promise<JobCapabilities>;
+  resolveCapabilities(source: string | string[], engine?: DirectEngine): Promise<JobCapabilities>;
   getJobCapabilities(jobId: string): Promise<JobCapabilities>;
   updateJobNetwork(
     jobId: string,

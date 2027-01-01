@@ -6,6 +6,7 @@ import type {
   BatchInput,
   ChecksumResult,
   SharedFolder,
+  DirectEngine,
   CreateBatchResponse,
   BulkAction,
   BulkActionResponse,
@@ -240,7 +241,8 @@ class DesktopJobsOperations implements JobsOperations {
     conflictPolicy?: FilenameConflictPolicy,
     networkPolicy?: JobNetworkPolicyOverride,
     seedingPolicy?: SeedingPolicy,
-    trackers?: string[]
+    trackers?: string[],
+    engine?: DirectEngine
   ): Promise<Job> {
     const res = await DesktopService.CreateJob(
       source,
@@ -250,7 +252,8 @@ class DesktopJobsOperations implements JobsOperations {
       conflictPolicy || '',
       networkPolicy ? JSON.stringify(networkPolicy) : '',
       seedingPolicy ? JSON.stringify(seedingPolicy) : '',
-      trackers || null
+      trackers || null,
+      engine || ''
     ).catch(wrapIpcError);
     return res as unknown as Job;
   }
@@ -380,8 +383,8 @@ class DesktopJobsOperations implements JobsOperations {
     return res as unknown as SharedFolder;
   }
 
-  async resolveCapabilities(source: string | string[]): Promise<JobCapabilities> {
-    const res = await DesktopService.ResolveCapabilities(JSON.stringify(source)).catch(wrapIpcError);
+  async resolveCapabilities(source: string | string[], engine?: DirectEngine): Promise<JobCapabilities> {
+    const res = await DesktopService.ResolveCapabilities(JSON.stringify(source), engine || '').catch(wrapIpcError);
     return res as unknown as JobCapabilities;
   }
 

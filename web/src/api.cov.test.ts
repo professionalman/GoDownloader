@@ -42,10 +42,10 @@ describe('api facade delegation', () => {
 
   const cases: Array<{ fn: () => unknown; domain: string; method: string; args: unknown[] }> = [
     {
-      fn: () => api.createJob('s', 'high', 'c', 'd', 'rename', undefined, policy, ['t']),
-      domain: 'jobs', method: 'createJob', args: ['s', 'high', 'c', 'd', 'rename', undefined, policy, ['t']],
+      fn: () => api.createJob('s', 'high', 'c', 'd', 'rename', undefined, policy, ['t'], 'aria2'),
+      domain: 'jobs', method: 'createJob', args: ['s', 'high', 'c', 'd', 'rename', undefined, policy, ['t'], 'aria2'],
     },
-    { fn: () => api.createJob('s'), domain: 'jobs', method: 'createJob', args: ['s', 'normal', undefined, undefined, undefined, undefined, undefined, undefined] },
+    { fn: () => api.createJob('s'), domain: 'jobs', method: 'createJob', args: ['s', 'normal', undefined, undefined, undefined, undefined, undefined, undefined, undefined] },
     { fn: () => api.createBatchJobs([{ source: 'a' }]), domain: 'jobs', method: 'createBatchJobs', args: [[{ source: 'a' }]] },
     { fn: () => api.bulkAction('cancel', ['a']), domain: 'jobs', method: 'bulkAction', args: ['cancel', ['a']] },
     { fn: () => api.setJobPriority('j', 'low'), domain: 'jobs', method: 'setJobPriority', args: ['j', 'low'] },
@@ -70,7 +70,7 @@ describe('api facade delegation', () => {
     { fn: () => api.stopSeeding('j'), domain: 'jobs', method: 'stopSeeding', args: ['j'] },
     { fn: () => api.getCapabilities(), domain: 'jobs', method: 'getCapabilities', args: [] },
     { fn: () => api.listSharedFolder('f'), domain: 'jobs', method: 'listSharedFolder', args: ['f'] },
-    { fn: () => api.resolveCapabilities(['a']), domain: 'jobs', method: 'resolveCapabilities', args: [['a']] },
+    { fn: () => api.resolveCapabilities(['a'], 'aria2'), domain: 'jobs', method: 'resolveCapabilities', args: [['a'], 'aria2'] },
     { fn: () => api.getJobCapabilities('j'), domain: 'jobs', method: 'getJobCapabilities', args: ['j'] },
     { fn: () => api.updateJobNetwork('j', { downloadLimitBytesPerSecond: 1 }), domain: 'jobs', method: 'updateJobNetwork', args: ['j', { downloadLimitBytesPerSecond: 1 }] },
     { fn: () => api.addTorrentTrackers('j', ['t']), domain: 'jobs', method: 'addTorrentTrackers', args: ['j', ['t']] },

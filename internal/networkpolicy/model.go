@@ -199,6 +199,8 @@ type JobCapabilities struct {
 	FileSelection CapabilityState `json:"fileSelection"`
 	Trackers      CapabilityState `json:"trackers"`
 	SeedingPolicy CapabilityState `json:"seedingPolicy"`
+	// DirectLinks is the number of links whose engine can be chosen: plain web links.
+	DirectLinks int `json:"directLinks,omitempty"`
 }
 
 type NetworkSettings struct {

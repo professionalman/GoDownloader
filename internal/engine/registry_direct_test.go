@@ -71,3 +71,29 @@ func TestDirectEngineConcurrentChange(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestChosenEngineCountsOnlyForPlainLinks(t *testing.T) {
+	r := NewRegistry()
+	if got := r.AutomaticDirectEngine(); got != "aria2" {
+		t.Fatalf("automatic %q", got)
+	}
+	for _, name := range []string{"aria2", "ytdlp", "native_http", "torrent"} {
+		r.Register(name, nil)
+	}
+	r.SetDefaultDirectEngine("native_http")
+	if got := r.AutomaticDirectEngine(); got != "native_http" {
+		t.Fatalf("automatic %q", got)
+	}
+	for url, want := range map[string]string{
+		"https://example.com/a.zip":     "aria2",
+		"https://example.com/page":      "aria2",
+		"ftp://example.com/a.zip":       "native_http",
+		"https://www.youtube.com/watch": "ytdlp",
+		"magnet:?xt=urn:btih:abc":       "torrent",
+		"https://drive.google.com/file/d/1RWyS2BpmLiaiWmlkkk-IvY1wHb-O2AcO/view": "native_http",
+	} {
+		if got := r.DetectWith(url, "aria2"); got != want {
+			t.Errorf("DetectWith(%q) = %q, want %q", url, got, want)
+		}
+	}
+}

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { AppSettings, DirectEngine, ProxyMode, ProxyProtocol, SeedingMode, SeedingPolicy, TorrentEngine, TrackerSource, UpdateSettingsPayload } from '../types';
-import { createTrackerSource, deleteTrackerSource, getTrackerSources, refreshAllTrackerSources, refreshTrackerSource, updateTrackerSource } from '../api';
+import { createTrackerSource, deleteTrackerSource, getSettings, getTrackerSources, refreshAllTrackerSources, refreshTrackerSource, updateTrackerSource } from '../api';
+import { cx, directEngineInUse } from '../downloadUi';
 import { DEFAULT_CONNECTIONS } from './download-form/downloadPolicy';
 
 interface Props {
@@ -18,6 +19,11 @@ const SAVED_TOGETHER = ['all', 'network', 'direct', 'torrents'] as const;
 const MIB = 1 << 20;
 const DEFAULT_QBIT_URL = 'http://127.0.0.1:8081';
 const DEFAULT_QBIT_USERNAME = 'admin';
+
+const DIRECT_ENGINES: readonly { value: DirectEngine; label: string; text: string }[] = [
+  { value: 'native_http', label: 'Built-in engine', text: 'Faster for large files. Nothing else has to be installed.' },
+  { value: 'aria2', label: 'aria2', text: 'Faster for many small files. You install aria2 yourself and keep it running.' },
+];
 
 interface LimitFieldProps {
   label: string;
@@ -119,6 +125,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   const [connections, setConnections] = useState(network?.directConnections.maxConnectionsPerServer ?? DEFAULT_CONNECTIONS.maxConnectionsPerServer);
   const [minSplitMiB, setMinSplitMiB] = useState((network?.directConnections.minSplitSizeBytes ?? DEFAULT_CONNECTIONS.minSplitMiB << 20) / (1 << 20));
   const [directEngine, setDirectEngine] = useState<DirectEngine>((network?.directEngine ?? '') as DirectEngine);
+  const [aria2, setAria2] = useState(settings?.aria2);
   const [torrentEngine, setTorrentEngine] = useState<TorrentEngine>(network?.torrentEngine ?? '');
   const [torrentDownload, setTorrentDownload] = useState(torrent?.downloadLimitBytesPerSecond ?? 0);
   const [torrentUpload, setTorrentUpload] = useState(torrent?.uploadLimitBytesPerSecond ?? 0);
@@ -158,6 +165,14 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
   const dirty = !resyncBaseline && snapshot !== baselineRef.current;
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
 
+  // Only what GoDownloader already knows: reading the settings does not contact aria2.
+  useEffect(() => {
+    if (activeSection !== 'direct') return;
+    let current = true;
+    getSettings().then((latest) => { if (current) setAria2(latest.aria2); }).catch(() => {});
+    return () => { current = false; };
+  }, [activeSection, settings]);
+
   useEffect(() => {
     getTrackerSources().then(setSources).catch(() => setSources([]));
   }, []);
@@ -185,6 +200,7 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
     if (savedQBitUsername !== undefined) setQBitUsername(savedQBitUsername);
   }, [savedQBitUsername]);
 
+  const shownDirectEngine = directEngine || directEngineInUse({ directEngineAutomatic: settings?.directEngineAutomatic });
   const automaticTorrentEngine = settings?.torrentEngineAutomatic || 'qbittorrent';
   const builtInTorrents = (torrentEngine || automaticTorrentEngine) === 'torrent';
   // Someone who used qBittorrent before can still have torrents there.
@@ -294,23 +310,48 @@ export const PowerSettingsPanel: React.FC<Props> = ({ settings, onSave, activeSe
       </section>
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'direct'}>
         <h4>Direct Downloads</h4>
+        <div role="radiogroup" aria-label="Download engine" className="mt-3 grid gap-3 sm:grid-cols-2">
+          {DIRECT_ENGINES.map(({ value, label, text }) => (
+            <label
+              key={value}
+              className={cx(
+                'flex cursor-pointer items-start gap-2 rounded-lg border p-3.5 transition-colors',
+                shownDirectEngine === value ? 'border-primary bg-primary/5' : 'border-border bg-surface hover:bg-surface-2',
+              )}
+            >
+              <input
+                type="radio"
+                name="direct-engine"
+                aria-label={label}
+                aria-describedby={`direct-engine-${value}`}
+                value={value}
+                checked={shownDirectEngine === value}
+                onChange={() => setDirectEngine(value)}
+                className="mt-0.5 size-4 shrink-0 text-primary"
+              />
+              <span id={`direct-engine-${value}`} className="space-y-1 text-xs text-muted-foreground">
+                <span className="block text-sm font-medium text-foreground">{label}</span>
+                <span className="block">{text}</span>
+                {value === 'aria2' && aria2 && (
+                  <span className="block" data-testid="aria2-state">
+                    {aria2.ready ? 'Ready' : 'Not ready'} when last checked ({new Date(aria2.checkedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}).
+                  </span>
+                )}
+              </span>
+            </label>
+          ))}
+        </div>
+        <span className="setting-hint" style={{ display: 'block', marginTop: '8px' }} data-testid="direct-engine-hint">
+          For new web links. You can choose the other engine for a single download in its options. Downloads in the list keep
+          their engine. FTP and Google Drive links always use the built-in engine.
+          {shownDirectEngine === 'aria2' && ' aria2 works only with HTTP proxies, and an expired link cannot be replaced later.'}
+          {shownDirectEngine === 'aria2' && proxyMode === 'system' && ' It does not use the proxy that is set in Windows.'}
+        </span>
         <div className="power-grid">
-          <label>Download engine
-            <select aria-label="Download engine" value={directEngine} onChange={(e) => setDirectEngine(e.target.value as DirectEngine)}>
-              <option value="">Default (built-in)</option>
-              <option value="native_http">Built-in</option>
-              <option value="aria2">aria2 (needs a running aria2)</option>
-            </select>
-          </label>
           <label>Splits<input type="number" min="1" max="16" value={split} onChange={(e) => setSplit(Number(e.target.value))} /></label>
           <label>Connections/server<input type="number" min="1" max="16" value={connections} onChange={(e) => setConnections(Number(e.target.value))} /></label>
           <label>Minimum split (MiB)<input type="number" min="1" max="1024" value={minSplitMiB} onChange={(e) => setMinSplitMiB(Number(e.target.value))} /></label>
         </div>
-        <span className="setting-hint" style={{ display: 'block', marginTop: '4px' }} data-testid="direct-engine-hint">
-          {directEngine !== 'aria2'
-            ? "New direct downloads use GoDownloader's built-in engine: no aria2 needed, resumes after restarts, and uses several connections when Connections/server is above 1. Existing downloads keep their engine."
-            : 'New direct downloads use aria2. Existing downloads keep their engine.'}
-        </span>
       </section>
       <section className="setting-section" hidden={activeSection !== 'all' && activeSection !== 'torrents'}>
         <h4>Torrents</h4>

@@ -86,6 +86,11 @@ type directEngineNamer interface {
 	DirectEngineName() string
 }
 
+// directEngineChooser is implemented by engine registries that take the engine for plain HTTP(S) links as a choice.
+type directEngineChooser interface {
+	DetectWith(source, direct string) string
+}
+
 // directEngineSetter is implemented by engine registries whose direct-download engine can be changed at runtime.
 type directEngineSetter interface {
 	SetDirectEngine(name string)

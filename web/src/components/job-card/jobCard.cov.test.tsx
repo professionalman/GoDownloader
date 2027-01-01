@@ -41,8 +41,8 @@ function makeJob(overrides: Partial<Job> = {}): Job {
   } as Job;
 }
 
-function caps(state: Partial<Record<keyof JobCapabilities, { supported: boolean; mutableNow: boolean }>> = {}): JobCapabilities {
-  const keys: Array<keyof JobCapabilities> = [
+function caps(state: Partial<Record<Exclude<keyof JobCapabilities, 'directLinks'>, { supported: boolean; mutableNow: boolean }>> = {}): JobCapabilities {
+  const keys: Array<Exclude<keyof JobCapabilities, 'directLinks'>> = [
     'pause', 'resume', 'cancel', 'retry', 'downloadLimit', 'uploadLimit', 'proxy', 'userAgent',
     'customHeaders', 'retryPolicy', 'timeoutPolicy', 'connections', 'fileSelection', 'trackers', 'seedingPolicy',
   ];

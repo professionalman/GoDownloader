@@ -12,8 +12,8 @@ vi.mock('../../api', async () => {
 
 const MIB = 1024 * 1024;
 
-function caps(protocols: string[] = ['http', 'https', 'socks5'], unsupported: Array<keyof JobCapabilities> = []): JobCapabilities {
-  const keys: Array<keyof JobCapabilities> = [
+function caps(protocols: string[] = ['http', 'https', 'socks5'], unsupported: Array<Exclude<keyof JobCapabilities, 'directLinks'>> = []): JobCapabilities {
+  const keys: Array<Exclude<keyof JobCapabilities, 'directLinks'>> = [
     'pause', 'resume', 'cancel', 'retry', 'downloadLimit', 'uploadLimit', 'proxy', 'userAgent',
     'customHeaders', 'retryPolicy', 'timeoutPolicy', 'connections', 'fileSelection', 'trackers', 'seedingPolicy',
   ];
@@ -324,7 +324,7 @@ describe('only what the user chose is sent', () => {
     }
     start();
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    expect(onSubmit.mock.calls[0]).toEqual([['https://e.com/a.zip'], 'normal', undefined, undefined, undefined, undefined, undefined, undefined]);
+    expect(onSubmit.mock.calls[0]).toEqual([['https://e.com/a.zip'], 'normal', ...Array(8).fill(undefined)]);
   });
 
   it('sends the chosen conflict policy and "No proxy"', async () => {
@@ -366,7 +366,7 @@ describe('only what the user chose is sent', () => {
     renderForm();
     paste(smallBox(), 'https://e.com/1\nmagnet:?xt=urn:btih:abc');
     await waitFor(
-      () => expect(api.resolveCapabilities).toHaveBeenCalledWith(['https://e.com/1', 'magnet:?xt=urn:btih:abc']),
+      () => expect(api.resolveCapabilities).toHaveBeenCalledWith(['https://e.com/1', 'magnet:?xt=urn:btih:abc'], undefined),
       { timeout: 5000 },
     );
   });

@@ -19,8 +19,8 @@ vi.mock('../../api', async () => {
 
 const cap = (supported: boolean) => ({ supported, mutableNow: supported });
 
-function caps(overrides: Partial<Record<keyof JobCapabilities, boolean>> = {}): JobCapabilities {
-  const keys: Array<keyof JobCapabilities> = [
+function caps(overrides: Partial<Record<Exclude<keyof JobCapabilities, 'directLinks'>, boolean>> = {}): JobCapabilities {
+  const keys: Array<Exclude<keyof JobCapabilities, 'directLinks'>> = [
     'pause', 'resume', 'cancel', 'retry', 'downloadLimit', 'uploadLimit', 'proxy', 'userAgent',
     'customHeaders', 'retryPolicy', 'timeoutPolicy', 'connections', 'fileSelection', 'trackers', 'seedingPolicy',
   ];

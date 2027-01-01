@@ -40,6 +40,11 @@ export interface JobCapabilities {
     "fileSelection": CapabilityState;
     "trackers": CapabilityState;
     "seedingPolicy": CapabilityState;
+
+    /**
+     * DirectLinks is the number of links whose engine can be chosen: plain web links.
+     */
+    "directLinks"?: number;
 }
 
 export interface JobNetworkPolicy {

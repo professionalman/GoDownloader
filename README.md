@@ -44,8 +44,14 @@ not from a web store, so you load it by hand and leave the developer mode of the
 
 **Files.** GoDownloader uses up to 4 connections to a server, which is faster where a server limits each one. After a lost
 connection, a restart of the PC or a pause it continues where it stopped, when the server supports that. When a sign-in page
-arrives instead of the file, it tells you instead of saving the page. If a link does not work with the built-in engine, you
-can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads**; you install and start aria2 yourself.
+arrives instead of the file, it tells you instead of saving the page.
+
+**Built-in engine or aria2.** Web links are loaded by the built-in engine, unless you choose
+[aria2](https://aria2.github.io/). The built-in engine is faster for large files and needs nothing else. aria2 is faster for
+many small files, and you can try it when a link does not work with the built-in engine. You install aria2 yourself and keep it
+running with its RPC server on: `aria2c --enable-rpc`. Choose the engine for all new web links in **Settings → Direct
+Downloads**, or for a single download in the options below the link box. A download keeps its engine. If aria2 does not run,
+its downloads wait for it. aria2 works only with HTTP proxies and does not use the proxy that is set in Windows.
 
 **Expired links.** Some sites make links that work only for a while. If a download stops because of that, get a new link for
 the same file from the site, choose **Use a new link** at the download and paste it. GoDownloader compares parts of the file

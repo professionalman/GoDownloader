@@ -1,5 +1,6 @@
 import type {
   AppSettings,
+  DirectEngine,
   FilenameConflictPolicy,
   Job,
   JobPriority,
@@ -200,6 +201,11 @@ export function torrentEngineName(job: Job): string {
 /** The engine that a torrent added now would use. */
 export function usesBuiltInTorrents(settings?: AppSettings | null): boolean {
   return (settings?.network?.torrentEngine || settings?.torrentEngineAutomatic) === 'torrent';
+}
+
+/** The engine that a plain web link added now would use. */
+export function directEngineInUse(settings?: AppSettings | null): DirectEngine {
+  return settings?.network?.directEngine || settings?.directEngineAutomatic || 'native_http';
 }
 
 export function engineLabel(job: Job): string {

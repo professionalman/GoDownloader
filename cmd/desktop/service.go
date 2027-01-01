@@ -272,6 +272,7 @@ func (s *DesktopService) CreateJob(
 	networkPolicyJSON string,
 	seedingPolicyJSON string,
 	trackers []string,
+	engine string,
 ) (*job.Job, error) {
 	if source == "" {
 		return nil, makeIPCError(job.ErrInvalidRequest, "source URL is required")
@@ -283,6 +284,7 @@ func (s *DesktopService) CreateJob(
 		DestinationDir: destinationDir,
 		ConflictPolicy: job.FilenameConflictPolicy(conflictPolicy),
 		Trackers:       trackers,
+		Engine:         engine,
 	}
 
 	if priority != "" {
@@ -540,7 +542,7 @@ func (s *DesktopService) GetCapabilities() map[string]any {
 	return map[string]any{"profiles": s.app.Manager().CapabilityProfiles()}
 }
 
-func (s *DesktopService) ResolveCapabilities(sourceJSON string) (networkpolicy.JobCapabilities, error) {
+func (s *DesktopService) ResolveCapabilities(sourceJSON string, engine string) (networkpolicy.JobCapabilities, error) {
 	var sources []string
 	if err := json.Unmarshal([]byte(sourceJSON), &sources); err != nil {
 		var single string
@@ -552,7 +554,8 @@ func (s *DesktopService) ResolveCapabilities(sourceJSON string) (networkpolicy.J
 	if len(sources) == 0 {
 		return networkpolicy.JobCapabilities{}, makeIPCError(job.ErrInvalidRequest, "at least one source is required")
 	}
-	return s.app.Manager().ResolveCapabilities(sources), nil
+	caps, err := s.app.Manager().ResolveCapabilities(sources, engine)
+	return caps, toIPCError(err)
 }
 
 // ListSharedFolder lists the files of a folder that is shared on Google Drive.

@@ -4,6 +4,7 @@
 export type {
     AppSettings,
     ApplicationResult,
+    EngineContact,
     QBitSettings,
     QueueSettings,
     StorageOverrides,

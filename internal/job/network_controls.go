@@ -38,15 +38,49 @@ func (m *Manager) directEngineName() string {
 	return "aria2"
 }
 
-func (m *Manager) ResolveCapabilities(sources []string) networkpolicy.JobCapabilities {
+// checkEngineChoice refuses an unknown engine for a download. "" leaves the choice to the settings.
+func checkEngineChoice(choice string) error {
+	if !networkpolicy.ValidDirectEngine(choice) {
+		return &AppError{Code: ErrInvalidRequest, Message: fmt.Sprintf("unknown download engine %q: use %q or %q",
+			choice, networkpolicy.DirectEngineNative, networkpolicy.DirectEngineAria2)}
+	}
+	return nil
+}
+
+// engineFor is the engine for a new download of source. The choice counts only for plain web links.
+func (m *Manager) engineFor(source, choice string) string {
+	if chooser, ok := m.engines.(directEngineChooser); ok && choice != "" {
+		return chooser.DetectWith(source, choice)
+	}
+	return m.engines.Detect(source)
+}
+
+func (m *Manager) engineCanBeChosen(source string) bool {
+	if _, err := parseLink(strings.TrimSpace(source)); err != nil {
+		return false
+	}
+	return m.engineFor(source, networkpolicy.DirectEngineAria2) != m.engineFor(source, networkpolicy.DirectEngineNative)
+}
+
+// ResolveCapabilities returns what all sources support together when they are added with the chosen engine.
+func (m *Manager) ResolveCapabilities(sources []string, engineChoice string) (networkpolicy.JobCapabilities, error) {
+	if err := checkEngineChoice(engineChoice); err != nil {
+		return networkpolicy.JobCapabilities{}, err
+	}
 	items := make([]networkpolicy.JobCapabilities, 0, len(sources))
+	directLinks := 0
 	for _, source := range sources {
-		engineName := m.engines.Detect(source)
+		if m.engineCanBeChosen(source) {
+			directLinks++
+		}
+		engineName := m.engineFor(source, engineChoice)
 		if engine, ok := m.engines.Get(engineName); ok {
 			items = append(items, networkpolicy.ProjectCapabilities(engine.Capabilities(), true))
 		}
 	}
-	return networkpolicy.IntersectCapabilities(items)
+	result := networkpolicy.IntersectCapabilities(items)
+	result.DirectLinks = directLinks
+	return result, nil
 }
 
 func (m *Manager) JobCapabilities(ctx context.Context, id string) (networkpolicy.JobCapabilities, error) {
@@ -97,6 +131,20 @@ func checkProxySupport(engineName string, engine IEngine, proxy networkpolicy.Pr
 	}
 	return &AppError{Code: ErrInvalidProxyConfiguration, Message: engineDisplayName(engineName) +
 		" supports only HTTP proxies. Choose the built-in engine in Settings > Direct Downloads, or use an HTTP proxy."}
+}
+
+// checkProxyOfChosenEngine is checkProxySupport for a download whose engine was chosen when it was added. aria2 would
+// silently connect without the proxy that is set in Windows.
+func checkProxyOfChosenEngine(engineName string, engine IEngine, proxy networkpolicy.ProxyPolicy) error {
+	if engineName == string(EngineFamilyAria2) {
+		if proxy.Mode == networkpolicy.ProxyModeSystem {
+			return &AppError{Code: ErrInvalidProxyConfiguration, Message: "aria2 does not use the proxy that is set in Windows. Choose the built-in engine for this download, or another proxy."}
+		}
+		if checkProxySupport(engineName, engine, proxy) != nil {
+			return &AppError{Code: ErrInvalidProxyConfiguration, Message: "aria2 supports only HTTP proxies. Choose the built-in engine for this download, or use an HTTP proxy."}
+		}
+	}
+	return checkProxySupport(engineName, engine, proxy)
 }
 
 // globalDownloadLimit is the limit for all downloads together, 0 when there is none or Settings cannot be read.
@@ -416,6 +464,7 @@ func (m *Manager) ReconcileNetworkPoliciesWithResults(ctx context.Context) []app
 	}
 	// aria2 matters only to someone who uses it.
 	if m.directEngineName() == "aria2" || slices.ContainsFunc(jobs, func(j Job) bool { return j.Engine == "aria2" && !isTerminalStatus(j.Status) }) {
+		m.forgetGlobalLimit("aria2") // so that the answer below says whether aria2 runs now
 		if engine, ok := m.engines.Get("aria2"); !ok {
 			results = append(results, appsettings.ApplicationResult{Target: "aria2", Status: "unavailable", Message: "aria2 is not available. Your settings are saved."})
 		} else if _, supported := engine.(IGlobalDownloadLimitController); !supported || !engine.Capabilities().GlobalDownloadLimit {

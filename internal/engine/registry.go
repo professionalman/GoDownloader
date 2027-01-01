@@ -95,6 +95,14 @@ func (r *Registry) DirectEngineName() string {
 	return "aria2"
 }
 
+// AutomaticDirectEngine is the engine new plain HTTP(S) Jobs get while no choice is made in Settings.
+func (r *Registry) AutomaticDirectEngine() string {
+	if name, _ := r.defaultDirect.Load().(string); name != "" {
+		return name
+	}
+	return "aria2"
+}
+
 // SetDefaultTorrentEngine sets the engine that new torrents get while no choice is made in Settings.
 func (r *Registry) SetDefaultTorrentEngine(name string) {
 	r.defaultTorrent.Store(name)
@@ -137,6 +145,11 @@ func (r *Registry) Get(name string) (job.IEngine, bool) {
 
 // Detect determines which engine should handle the given URL.
 func (r *Registry) Detect(rawURL string) string {
+	return r.DetectWith(rawURL, r.DirectEngineName())
+}
+
+// DetectWith is Detect with the given engine for plain HTTP(S) links. All other links get the engine that they need.
+func (r *Registry) DetectWith(rawURL, direct string) string {
 	lower := strings.ToLower(rawURL)
 	// Check for magnet URI, torrent scheme, or .torrent file extension
 	if strings.HasPrefix(lower, "magnet:") ||
@@ -177,10 +190,10 @@ func (r *Registry) Detect(rawURL string) string {
 	path := strings.ToLower(u.Path)
 	for _, ext := range directExtensions {
 		if strings.HasSuffix(path, ext) {
-			return r.DirectEngineName()
+			return direct
 		}
 	}
 
-	// Default: normal HTTP/HTTPS URLs route to the direct engine (aria2 unless the built-in engine is selected)
-	return r.DirectEngineName()
+	// Default: normal HTTP/HTTPS URLs route to the direct engine
+	return direct
 }

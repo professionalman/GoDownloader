@@ -16,6 +16,7 @@ import type {
   AddDownloadsResult,
   SharedFile,
   AppSettings,
+  DirectEngine,
   BulkAction,
   BulkItemResult,
   FilenameConflictPolicy,
@@ -232,6 +233,7 @@ function App() {
       seedingPolicy?: SeedingPolicy,
       trackers?: string[],
       files?: SharedFile[],
+      engine?: DirectEngine,
     ): Promise<AddDownloadsResult> => {
       setSubmitting(true);
       try {
@@ -245,6 +247,7 @@ function App() {
             networkPolicy,
             seedingPolicy,
             trackers,
+            engine,
           );
           updateJobs((current) => upsertJob(current, job));
           refreshQueue();
@@ -269,6 +272,7 @@ function App() {
                 networkPolicy,
                 seedingPolicy,
                 trackers,
+                engine,
               })),
             );
             answered = true;

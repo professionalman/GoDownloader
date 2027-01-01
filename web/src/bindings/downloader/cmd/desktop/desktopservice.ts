@@ -82,8 +82,8 @@ export function CreateCategory(name: string, directory: string): $CancellablePro
     return $Call.ByID(1406001193, name, directory);
 }
 
-export function CreateJob(source: string, priority: string, categoryID: string, destinationDir: string, conflictPolicy: string, networkPolicyJSON: string, seedingPolicyJSON: string, trackers: string[] | null): $CancellablePromise<job$0.Job | null> {
-    return $Call.ByID(2010946212, source, priority, categoryID, destinationDir, conflictPolicy, networkPolicyJSON, seedingPolicyJSON, trackers);
+export function CreateJob(source: string, priority: string, categoryID: string, destinationDir: string, conflictPolicy: string, networkPolicyJSON: string, seedingPolicyJSON: string, trackers: string[] | null, engine: string): $CancellablePromise<job$0.Job | null> {
+    return $Call.ByID(2010946212, source, priority, categoryID, destinationDir, conflictPolicy, networkPolicyJSON, seedingPolicyJSON, trackers, engine);
 }
 
 export function CreateTrackerSource(name: string, url: string, enabled: boolean, refreshIntervalSeconds: number): $CancellablePromise<networkpolicy$0.TrackerSource | null> {
@@ -350,8 +350,8 @@ export function ReplaceJobLink(id: string, link: string): $CancellablePromise<jo
     return $Call.ByID(2650387458, id, link);
 }
 
-export function ResolveCapabilities(sourceJSON: string): $CancellablePromise<networkpolicy$0.JobCapabilities> {
-    return $Call.ByID(3255059649, sourceJSON);
+export function ResolveCapabilities(sourceJSON: string, engine: string): $CancellablePromise<networkpolicy$0.JobCapabilities> {
+    return $Call.ByID(3255059649, sourceJSON, engine);
 }
 
 export function ResumeJob(id: string): $CancellablePromise<job$0.Job | null> {

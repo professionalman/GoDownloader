@@ -281,6 +281,8 @@ type BatchInput struct {
 	NetworkPolicy  *networkpolicy.JobNetworkPolicyOverride `json:"networkPolicy,omitempty"`
 	SeedingPolicy  *networkpolicy.SeedingPolicy            `json:"seedingPolicy,omitempty"`
 	Trackers       []string                                `json:"trackers,omitempty"`
+	// Engine is the engine for plain web links, "" for the one in Settings.
+	Engine string `json:"engine,omitempty"`
 }
 
 // CreateBatchRequest represents the POST /jobs/batch body.
@@ -294,6 +296,8 @@ type CreateBatchRequest struct {
 	NetworkPolicy  *networkpolicy.JobNetworkPolicyOverride `json:"networkPolicy,omitempty"`
 	SeedingPolicy  *networkpolicy.SeedingPolicy            `json:"seedingPolicy,omitempty"`
 	Trackers       []string                                `json:"trackers,omitempty"`
+	// Engine is the engine for plain web links, "" for the one in Settings.
+	Engine string `json:"engine,omitempty"`
 }
 
 // BatchItemResult represents the outcome for one item in a batch request.
