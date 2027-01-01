@@ -281,10 +281,19 @@ func TestServerThatSendsShortRanges(t *testing.T) {
 			defer srv.Close()
 			e, _ := testEngine()
 			e.defaultRetryWait = time.Second // once, after the first request broke
-			began := time.Now()
-			mustComplete(t, download(t, e, multiJob("job_short", srv.URL+"/f.bin", connections), t.TempDir()), content)
-			if took := time.Since(began); took > 4*time.Second {
-				t.Fatalf("took %s for %d requests", took, requests.Load())
+			j := multiJob("job_short", srv.URL+"/f.bin", connections)
+			if _, err := e.Start(context.Background(), j, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			waited := map[int64]bool{} // how much was there during each wait
+			mustComplete(t, waitStatus(t, e, j, func(s *job.EngineStatus) bool {
+				if strings.HasSuffix(s.Notice, retryingNotice) {
+					waited[s.CompletedBytes] = true
+				}
+				return isDone(s)
+			}), content)
+			if len(waited) > 1 {
+				t.Fatalf("waited %d times for %d requests", len(waited), requests.Load())
 			}
 		})
 	}
