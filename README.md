@@ -160,7 +160,7 @@ running. The logs are in `%APPDATA%\GoDownloader\logs`: `godownloader.log`, and 
 
 ## For developers
 
-GoDownloader is written in Go, with a [Wails](https://v3.wails.io/) window and pages in React. You need Go, Node.js 20, a C
+GoDownloader is written in Go, with a [Wails](https://v3.wails.io/) window and pages in React. You need Go, Node.js 24, a C
 compiler (MSYS2, with `mingw64\bin` first on PATH), and the Wails CLI in the version of `go.mod`.
 
 ```powershell

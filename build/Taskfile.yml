@@ -13,7 +13,8 @@ tasks:
     run: once
     dir: web
     cmds:
-      - npm install
+      # The lock file stays as it is: another version of npm would write it in its own way, and the build would not be clean.
+      - npm install --no-save
 
   generate:bindings:
     summary: Generates bindings for the frontend
