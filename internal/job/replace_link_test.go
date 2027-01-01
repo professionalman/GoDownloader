@@ -246,7 +246,7 @@ func TestWrongNewLink(t *testing.T) {
 func TestNewLinkThatIsRefused(t *testing.T) {
 	ctx := context.Background()
 	const (
-		direct = "Only a download from a direct link can get a new link."
+		direct = "Only a download with the built-in engine can get a new link."
 		pause  = "Pause the download before you give it a new link."
 		link   = "https://files.example.com/new.bin"
 	)

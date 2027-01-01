@@ -80,7 +80,7 @@ func TestNewLinkContinuesTheDownload(t *testing.T) {
 				if h.Get("Range") == "" {
 					t.Errorf("request %d asks for the whole file", i)
 				}
-				if proof := h.Get("If-Range"); (i < 2) != (proof == "") || i >= 2 && proof != `"new"` {
+				if proof := h.Get("If-Range"); (i < 1) != (proof == "") || i >= 1 && proof != `"new"` {
 					t.Errorf("request %d for %s has If-Range %q", i, h.Get("Range"), proof)
 				}
 			}
@@ -88,8 +88,17 @@ func TestNewLinkContinuesTheDownload(t *testing.T) {
 				t.Errorf("the beginning is not compared: %v", asked[1])
 			}
 			if connections == 1 {
-				want := []string{fmt.Sprintf("bytes=%d-%d", here-comparedBytes, here-1), "bytes=0-65535", fmt.Sprintf("bytes=%d-", here)}
-				if got := []string{asked[0].Get("Range"), asked[1].Get("Range"), asked[len(asked)-1].Get("Range")}; len(asked) != 3 || !slices.Equal(got, want) {
+				want := []string{fmt.Sprintf("bytes=%d-%d", here-comparedBytes, here-1), "bytes=0-65535"}
+				for i := int64(1); i <= spreadPieces; i++ {
+					at := here * i / (spreadPieces + 1)
+					want = append(want, fmt.Sprintf("bytes=%d-%d", at, at+comparedBytes-1))
+				}
+				want = append(want, fmt.Sprintf("bytes=%d-", here))
+				var got []string
+				for _, h := range asked {
+					got = append(got, h.Get("Range"))
+				}
+				if !slices.Equal(got, want) {
 					t.Errorf("asked for %v, want %v", got, want)
 				}
 			}
@@ -124,7 +133,10 @@ func TestWrongNewLinkCostsNothing(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			end := downloadedPieces(before, rows, int64(len(part)))[0]
+			pieces := downloadedPieces(before, rows, int64(len(part)), spreadPieces)
+			if len(pieces) != 2+spreadPieces {
+				t.Fatalf("compared are %v", pieces)
+			}
 			for _, c := range []struct {
 				name   string
 				server http.Handler
@@ -132,7 +144,8 @@ func TestWrongNewLinkCostsNothing(t *testing.T) {
 			}{
 				{"another file", &fileServer{content: randomBytes(t, len(content)), etag: `"new"`}, different},
 				{"another beginning", &fileServer{content: changed(0), etag: `"new"`}, different},
-				{"another end of the part", &fileServer{content: changed(int(end.to) - 1), etag: `"new"`}, different},
+				{"another end of the part", &fileServer{content: changed(int(pieces[0].to) - 1), etag: `"new"`}, different},
+				{"another middle", &fileServer{content: changed(int(pieces[3].from)), etag: `"new"`}, different},
 				{"the old ETag for another file", &fileServer{content: changed(0), etag: `"old"`}, different},
 				{"a longer file", &fileServer{content: append(bytes.Clone(content), 1), etag: `"new"`}, different},
 				{"a shorter file", &fileServer{content: content[:1000], etag: `"new"`}, different},
@@ -154,6 +167,83 @@ func TestWrongNewLinkCostsNothing(t *testing.T) {
 			}
 			mustComplete(t, d.with(t, &fileServer{content: content, etag: `"new"`}), content)
 		})
+	}
+}
+
+// A server can send pieces for the comparison and still not let the download continue. That costs nothing either.
+func TestNewLinkToAServerThatDoesNotContinue(t *testing.T) {
+	content := randomBytes(t, 8<<20)
+	answer := func(w http.ResponseWriter, r *http.Request, etag string) {
+		(&fileServer{content: content, etag: etag}).ServeHTTP(w, r)
+	}
+	compares := func(r *http.Request) bool {
+		from, to, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Range"), "bytes="), "-")
+		first, _ := strconv.ParseInt(from, 10, 64)
+		last, err := strconv.ParseInt(to, 10, 64)
+		return err == nil && last-first < comparedBytes
+	}
+	for name, server := range map[string]http.HandlerFunc{
+		"everything when it has to make sure of the version": func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("If-Range") != "" {
+				r.Header.Del("Range")
+			}
+			answer(w, r, `"new"`)
+		},
+		"everything instead of the rest": func(w http.ResponseWriter, r *http.Request) {
+			if !compares(r) {
+				r.Header.Del("Range")
+			}
+			answer(w, r, `"new"`)
+		},
+		"the rest from a server with its own ETag": func(w http.ResponseWriter, r *http.Request) {
+			if compares(r) {
+				answer(w, r, `"new"`)
+				return
+			}
+			r.Header.Del("If-Range")
+			answer(w, r, `"another"`)
+		},
+		"no rest": func(w http.ResponseWriter, r *http.Request) {
+			if compares(r) {
+				answer(w, r, `"new"`)
+				return
+			}
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+		},
+	} {
+		for _, connections := range []int{1, 3} {
+			t.Run(fmt.Sprintf("%s, %d", name, connections), func(t *testing.T) {
+				t.Parallel()
+				d := beginDownload(t, content, connections, 3<<20)
+				before := d.store.get(d.j.ID)
+				part, err := os.ReadFile(before.StagingPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv := httptest.NewServer(server)
+				defer srv.Close()
+				d.j.Source = srv.URL + "/file.bin?until=midnight"
+				if err := d.e.LinkReplaced(context.Background(), d.j.ID); err != nil {
+					t.Fatal(err)
+				}
+				for try := range 2 { // the second time without a new link
+					if s := download(t, d.e, d.j, d.dir); s.Status != job.StatusFailed || s.Error != newLinkStops+keptNotice {
+						t.Fatalf("try %d: %+v", try, s)
+					}
+					if here := d.store.get(d.j.ID).VerifiedBytes; here != before.VerifiedBytes {
+						t.Fatalf("try %d: %d bytes are here, before %d", try, here, before.VerifiedBytes)
+					}
+					assertFile(t, before.StagingPath, part)
+				}
+				right := &fileServer{content: content, etag: `"right"`}
+				mustComplete(t, d.with(t, right), content)
+				for i, h := range right.headers() {
+					if h.Get("Range") == "" {
+						t.Errorf("request %d asks for the whole file", i)
+					}
+				}
+			})
+		}
 	}
 }
 
@@ -373,8 +463,15 @@ func TestDownloadedPieces(t *testing.T) {
 		"damaged":               {3 * k, 20 * k, []job.HTTPCheckpointSegment{row(0, 0, k, 10*k), row(1, 11*k, 13*k, 20*k)}, nil},
 	} {
 		cp := &job.HTTPCheckpoint{ContentLength: 20 * k, VerifiedBytes: c.verified}
-		if got := downloadedPieces(cp, c.rows, c.onDisk); !reflect.DeepEqual(got, c.want) {
+		if got := downloadedPieces(cp, c.rows, c.onDisk, 0); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: %v, want %v", name, got, c.want)
 		}
+	}
+
+	cp := &job.HTTPCheckpoint{ContentLength: 40 * k, VerifiedBytes: 20 * k}
+	rows := []job.HTTPCheckpointSegment{row(0, 0, 12*k, 20*k), row(1, 20*k, 28*k, 40*k)}
+	want := []piece{{11 * k, 12 * k}, {0, k}, {5 * k, 6 * k}, {10 * k, 11 * k}, {23 * k, 24 * k}}
+	if got := downloadedPieces(cp, rows, 40*k, 3); !reflect.DeepEqual(got, want) {
+		t.Errorf("spread: %v, want %v", got, want)
 	}
 }

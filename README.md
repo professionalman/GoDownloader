@@ -48,8 +48,8 @@ arrives instead of the file, it tells you instead of saving the page. If a link 
 can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads**; you install and start aria2 yourself.
 
 **Expired links.** Some sites make links that work only for a while. If a download stops because of that, get a new link for
-the same file from the site, choose **Use a new link** at the download and paste it. GoDownloader makes sure that it is the
-same file and continues where it stopped.
+the same file from the site, choose **Use a new link** at the download and paste it. GoDownloader compares parts of the file
+and continues where it stopped. This works with the built-in engine, not with aria2.
 
 **Checksums.** Some sites publish a checksum of their files, for example SHA-256. Open the details of the finished download and
 paste it there: GoDownloader tells you whether the file arrived unchanged.

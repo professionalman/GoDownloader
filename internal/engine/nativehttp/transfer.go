@@ -75,6 +75,7 @@ type transfer struct {
 	// Used by the goroutine that runs the transfer only.
 	received  bool // some data arrived, now or before the application was restarted
 	viaSource bool // the next request goes to the original link
+	keepPart  bool // a new link was given for what is here (see restart)
 }
 
 func newTransfer(j *job.Job, dir string) *transfer {
@@ -496,8 +497,7 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 	case offset > 0 && resp.StatusCode == http.StatusPartialContent:
 		start, end, size, ok := parseContentRange(resp.Header.Get("Content-Range"))
 		if !ok || start != offset || (cp.ContentLength >= 0 && size >= 0 && size != cp.ContentLength) || otherVersionPart(cp, resp) {
-			e.resetCheckpoint(ctx, cp)
-			return false, false, errRestart
+			return false, false, e.restart(ctx, t, cp)
 		}
 		cp.ContentLength = max(cp.ContentLength, size)
 		total, until, resuming = cp.ContentLength, end+1, true
@@ -510,8 +510,7 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			e.saveCheckpoint(ctx, cp)
 			return false, true, e.finish(t, cp)
 		}
-		e.resetCheckpoint(ctx, cp)
-		return false, false, errRestart
+		return false, false, e.restart(ctx, t, cp)
 	case resp.StatusCode == http.StatusOK:
 		// Fresh download, or a resume the server answered with the whole (possibly changed) file: start over.
 		total = max(resp.ContentLength, unknownLength)
@@ -534,6 +533,9 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 		}
 		if unexpectedPage(contentType, resp.Header, t.source, continued) {
 			return false, false, pageError(t.source) // what is already downloaded stays, for the next try
+		}
+		if offset > 0 && t.keepPart {
+			return false, false, e.restart(ctx, t, cp)
 		}
 		if offset > 0 {
 			offset = 0

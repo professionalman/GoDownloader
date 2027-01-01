@@ -67,6 +67,9 @@ export const LINK_TEXTS: readonly string[] = [
   'The server asks for a sign-in (401)',
   'The server sent a web page instead of the file',
   'The server did not accept the user name and password (',
+  'The server asks for a user name and password (',
+  'The server allows only encrypted connections (',
+  'The server did not find the file, or it does not allow to download it (',
   'The new link leads to a different file',
   'The server of the new link does not let a download continue',
 ];

@@ -42,7 +42,7 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 | `DELETE` | `/api/v1/jobs/{id}` | Delete a job (with optional file removal) |
 | `POST` | `/api/v1/jobs/{id}/run-now` | Start a waiting job before the others |
 | `PUT` | `/api/v1/jobs/{id}/priority` | Change priority lane |
-| `PUT` | `/api/v1/jobs/{id}/link` | Continue a paused or failed file download with another link to the same file: `{"source": "https://…"}` |
+| `PUT` | `/api/v1/jobs/{id}/link` | Continue a paused or failed download of the built-in engine with another link to the same file: `{"source": "https://…"}` |
 | `POST` | `/api/v1/jobs/{id}/checksum` | Compare a finished file with an MD5, SHA-1 or SHA-2 checksum, or with the line for it in a list: `{"checksum": "…"}` |
 | `GET` | `/api/v1/jobs/recovery-summary` | What was recovered at the last start |
 

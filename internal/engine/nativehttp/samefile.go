@@ -22,13 +22,19 @@ import (
 //     and the link can be a wrong one. What is already here is never given up for it.
 //   - The server tells neither an ETag nor a date.
 
-// comparedBytes is the size of a compared piece.
-const comparedBytes = 64 << 10
+const (
+	// comparedBytes is the size of a compared piece.
+	comparedBytes = 64 << 10
+	// spreadPieces is how many pieces are compared for a new link besides the beginning and the end of what is here.
+	spreadPieces = 3
+)
 
 var (
 	errDifferent = errors.New("the server has a different file")
 	errNoPieces  = errors.New("the server does not send a part of the file")
 )
+
+const newLinkStops = "The server of the new link does not let a download continue."
 
 // LinkReplaced prepares a download that does not run for its new link.
 func (e *Engine) LinkReplaced(ctx context.Context, jobID string) error {
@@ -63,7 +69,11 @@ func (e *Engine) sameFile(ctx context.Context, t *transfer, s *requestSettings, 
 	if err != nil {
 		return false, fileError("opened", err)
 	}
-	pieces := downloadedPieces(cp, rows, fi.Size())
+	spread := 0
+	if newLink {
+		spread = spreadPieces
+	}
+	pieces := downloadedPieces(cp, rows, fi.Size(), spread)
 	if len(pieces) == 0 {
 		return false, nil
 	}
@@ -81,6 +91,7 @@ func (e *Engine) sameFile(ctx context.Context, t *transfer, s *requestSettings, 
 	case err == nil:
 		log.Printf("native_http: job %s: the server has the same file", t.jobID)
 		*cp = now
+		t.keepPart = newLink && cp.VerifiedBytes >= worthwhile
 		if err := e.store.SaveHTTPCheckpoint(ctx, cp, nil); err != nil {
 			log.Printf("native_http: job %s checkpoint not saved: %v", t.jobID, err)
 		}
@@ -88,7 +99,7 @@ func (e *Engine) sameFile(ctx context.Context, t *transfer, s *requestSettings, 
 	case newLink && errors.Is(err, errDifferent):
 		return false, permanent("The new link leads to a different file.", err)
 	case newLink && errors.Is(err, errNoPieces) && cp.VerifiedBytes >= worthwhile:
-		return false, permanent("The server of the new link does not let a download continue.", err)
+		return false, permanent(newLinkStops, err)
 	case errors.Is(err, errDifferent), errors.Is(err, errNoPieces):
 		log.Printf("native_http: job %s starts over: %v", t.jobID, err)
 		t.startedOver.Store(true)
@@ -97,12 +108,28 @@ func (e *Engine) sameFile(ctx context.Context, t *transfer, s *requestSettings, 
 	return false, err
 }
 
+// restart gives up what is here because the server does not continue it. What a new link was given for is not given up:
+// the next try compares again, with this link or another one.
+func (e *Engine) restart(ctx context.Context, t *transfer, cp *job.HTTPCheckpoint) error {
+	if !t.keepPart {
+		e.resetCheckpoint(ctx, cp)
+		return errRestart
+	}
+	cp.EffectiveURL = "" // the sign for sameFile
+	cp.UpdatedAt = time.Now()
+	if err := e.store.SaveHTTPCheckpoint(ctx, cp, nil); err != nil {
+		log.Printf("native_http: job %s checkpoint not saved: %v", t.jobID, err)
+	}
+	return permanent(newLinkStops, errNoPieces)
+}
+
 // piece is a part of the file: the bytes [from, to).
 type piece struct{ from, to int64 }
 
-// downloadedPieces returns what is compared: the end of the largest part that is here, and the beginning of the file, in
-// which two versions of a file differ most likely.
-func downloadedPieces(cp *job.HTTPCheckpoint, rows []job.HTTPCheckpointSegment, onDisk int64) []piece {
+// downloadedPieces returns what is compared: the end of the largest part that is here, the beginning of the file, in which
+// two versions of a file differ most likely, and more pieces that are spread over what is here. Two versions of a disk image,
+// for example, can have the same size, the same beginning and the same empty places.
+func downloadedPieces(cp *job.HTTPCheckpoint, rows []job.HTTPCheckpointSegment, onDisk int64, spread int) []piece {
 	parts := []piece{{0, min(cp.VerifiedBytes, onDisk)}}
 	if len(rows) > 1 {
 		parts = nil
@@ -111,7 +138,9 @@ func downloadedPieces(cp *job.HTTPCheckpoint, rows []job.HTTPCheckpointSegment, 
 		}
 	}
 	var largest, first piece
+	var here int64
 	for _, p := range parts {
+		here += p.to - p.from
 		if p.to-p.from > largest.to-largest.from {
 			largest = p
 		}
@@ -126,13 +155,29 @@ func downloadedPieces(cp *job.HTTPCheckpoint, rows []job.HTTPCheckpointSegment, 
 	if first.to > 0 && pieces[0].from > 0 {
 		pieces = append(pieces, piece{0, min(first.to, comparedBytes)})
 	}
+	for i := 1; i <= spread && here >= worthwhile; i++ {
+		at := here * int64(i) / int64(spread+1)
+		for _, p := range parts {
+			if at < p.to-p.from {
+				pieces = append(pieces, piece{p.from + at, min(p.from+at+comparedBytes, p.to)})
+				break
+			}
+			at -= p.to - p.from
+		}
+	}
 	return pieces
 }
 
 // compare asks the server for p and compares it with the staging file. When it is the same, cp describes the file as this
 // server does.
 func (e *Engine) compare(ctx context.Context, t *transfer, s *requestSettings, cp *job.HTTPCheckpoint, f *os.File, p piece) error {
-	resp, err := s.doGet(ctx, t.source, t.rangeAddress(cp), fmt.Sprintf("bytes=%d-%d", p.from, p.to-1), "")
+	// From the second piece on, the server is asked as it is when the download continues: some send the whole file as soon as
+	// they have to make sure of the version.
+	version := ""
+	if cp.EffectiveURL != "" {
+		version = validatorFor(cp)
+	}
+	resp, err := s.doGet(ctx, t.source, t.rangeAddress(cp), fmt.Sprintf("bytes=%d-%d", p.from, p.to-1), version)
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()

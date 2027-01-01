@@ -248,6 +248,8 @@ func (e *Engine) runSegments(ctx context.Context, t *transfer, s *requestSetting
 		switch {
 		case err == nil: // stopped from outside: pause, cancel or shutdown
 			return progressed, context.Canceled
+		case t.keepPart && (errors.Is(err, errRangesIgnored) || errors.Is(err, errRestart)):
+			return progressed, e.restart(context.Background(), t, cp)
 		case errors.Is(err, errRangesIgnored):
 			// Forget the ranges: their bytes cannot be trusted as one stream position.
 			log.Printf("native_http: job %s: the server ignores range requests; continuing with one connection", t.jobID)

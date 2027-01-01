@@ -18,6 +18,9 @@ type ILinkReplacer interface {
 // ReplaceLink gives a paused or failed download another link to the same file, for example because the old one has expired,
 // and lets it continue.
 func (m *Manager) ReplaceLink(ctx context.Context, id, link string) (*Job, error) {
+	// One after the other: of two links for the same download, each must see which server the one before has left.
+	m.newLinks.Lock()
+	defer m.newLinks.Unlock()
 	j, err := m.getJobOrError(ctx, id)
 	if err != nil {
 		return nil, err
@@ -25,7 +28,7 @@ func (m *Manager) ReplaceLink(ctx context.Context, id, link string) (*Job, error
 	engine, _ := m.engines.Get(j.Engine)
 	replacer, ok := engine.(ILinkReplacer)
 	if j.Type != TypeDownload || !ok {
-		return nil, &AppError{Code: ErrInvalidJobState, Message: "Only a download from a direct link can get a new link."}
+		return nil, &AppError{Code: ErrInvalidJobState, Message: "Only a download with the built-in engine can get a new link."}
 	}
 	if !waitsForLink(j) {
 		return nil, &AppError{Code: ErrInvalidJobState, Message: "Pause the download before you give it a new link."}

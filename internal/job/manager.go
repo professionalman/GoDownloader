@@ -45,6 +45,7 @@ type Manager struct {
 	// retryChoices holds the confirmed file selection and seeding policy of torrent jobs being retried (OBS-11),
 	// keyed by job ID, until their metadata is acquired again.
 	retryChoices     sync.Map
+	newLinks         sync.Mutex // see ReplaceLink
 	scheduler        *Scheduler
 	resourceGovernor *ResourceGovernor
 
