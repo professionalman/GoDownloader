@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run",
+    "test:browser": "node e2e/smoke.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

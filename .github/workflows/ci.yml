@@ -281,3 +281,12 @@ jobs:
             git status --short
             throw 'The build changed tracked files or left new ones, so it could not be released.'
           }
+
+      # Everything above can pass while the pages stay blank. This opens the built pages in the Edge of the hosted image.
+      # -trimpath as for the program above, so that Go has most packages in its cache.
+      - name: Build the headless program
+        run: go build -trimpath -o "$RUNNER_TEMP/godownloader-server.exe" ./cmd/server
+
+      - name: Check the pages in Microsoft Edge
+        working-directory: web
+        run: npm run test:browser -- "$RUNNER_TEMP/godownloader-server.exe"

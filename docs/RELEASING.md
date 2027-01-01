@@ -95,6 +95,17 @@ Test builds can use their own key and release server, so that an update can be t
 
 `go run ./tools/soak` downloads for a minute from a local server that breaks connections, refuses requests and changes files, while it pauses, resumes, cancels, retries and deletes at random. Run it for ten minutes (`-duration 10m`) before a release. It uses a folder and a key of its own and needs about 1 GB of free disk space.
 
+## Pages in a real browser
+
+`npm run test:browser -- <program>` opens the built pages in Microsoft Edge, without a window, and uses them like a person: it starts a download from a local server and compares its checksum, opens every section of the settings, changes a setting and makes the window narrow. It takes about five seconds. It does not build anything, so build the headless program and the pages first:
+
+```powershell
+go build -o "$env:TEMP\godownloader-server.exe" ./cmd/server
+cd web; npm run build; npm run test:browser -- "$env:TEMP\godownloader-server.exe"; cd ..
+```
+
+Each check prints one line. When one fails, the line names the reason and a picture of the page. It uses folders and a key of its own and needs no internet.
+
 ## Speed and memory
 
 `go run ./tools/perf -compare <file>` measures the start with a long list, downloads from a local server, memory and processor time in about a minute, and says which values are clearly worse than the saved ones. `-out <file>` saves new values. Values of different PCs cannot be compared, so keep a file for each PC, close other programs first, and measure the last release and the new version one after the other. It needs about 1 GB of free disk space.
@@ -103,7 +114,7 @@ With `-aria2 <path of aria2c.exe>` it compares GoDownloader with aria2 instead, 
 
 ## Checks on GitHub
 
-- **Windows Product Build** (`ci.yml`) builds the program and the installer of every change like step 4 and compares the generated bindings. It signs and uploads nothing.
+- **Windows Product Build** (`ci.yml`) builds the program and the installer of every change like step 4, compares the generated bindings and opens the pages in Microsoft Edge. It signs and uploads nothing.
 - **Known Vulnerabilities** (`audit.yml`) runs once a week and blocks nothing. GitHub starts it only from the branch `main`.
 
 ## Not covered yet
