@@ -381,7 +381,7 @@ func TestRangeMismatchRestarts(t *testing.T) {
 	staging := filepath.Join(dir, "m.bin"+partSuffix)
 	_ = os.WriteFile(staging, []byte(strings.Repeat("a", 1000)), 0o644)
 	st := newMemStore()
-	_ = st.SaveHTTPCheckpoint(context.Background(), &job.HTTPCheckpoint{JobID: "job_m", ContentLength: 4000, VerifiedBytes: 1000, StagingPath: staging, RangeSupported: true, ETag: `"e"`}, nil)
+	_ = st.SaveHTTPCheckpoint(context.Background(), &job.HTTPCheckpoint{JobID: "job_m", EffectiveURL: srv.URL + "/m.bin", ContentLength: 4000, VerifiedBytes: 1000, StagingPath: staging, RangeSupported: true, ETag: `"e"`}, nil)
 	e := New(st)
 	j := testJob("job_m", srv.URL+"/m.bin")
 	if _, err := e.Start(context.Background(), j, dir); err != nil {

@@ -243,7 +243,7 @@ func TestInterruptedDownloadContinuesWithMoreConnections(t *testing.T) {
 	}
 	e, st := testEngine()
 	_ = st.SaveHTTPCheckpoint(context.Background(),
-		&job.HTTPCheckpoint{JobID: "job_more", ContentLength: 6 << 20, VerifiedBytes: 1 << 20, StagingPath: staging, RangeSupported: true, ETag: `"content"`},
+		&job.HTTPCheckpoint{JobID: "job_more", EffectiveURL: srv.URL + "/f.bin", ContentLength: 6 << 20, VerifiedBytes: 1 << 20, StagingPath: staging, RangeSupported: true, ETag: `"content"`},
 		[]job.HTTPCheckpointSegment{{JobID: "job_more", CurrentOffset: 1 << 20, VerifiedBytes: 1 << 20, EndOffset: 6<<20 - 1}})
 	mustComplete(t, download(t, e, multiJob("job_more", srv.URL+"/f.bin", 4), dir), content)
 	if len(ranges) < 2 || ranges[0] != fmt.Sprintf("bytes=%d-%d", 1<<20, 6<<20-1) {
@@ -1302,8 +1302,8 @@ func TestPauseLosesProgress(t *testing.T) {
 		want   bool
 	}{
 		"can continue":          {&fileServer{etag: `"v1"`}, false},
+		"version is not known":  {&fileServer{}, false}, // pieces of the file are compared
 		"no ranges":             {&fileServer{etag: `"v1"`, noRanges: true}, true},
-		"version is not known":  {&fileServer{}, true},
 		"only says that it can": {&fileServer{etag: `"v1"`, fakeRanges: true}, true},
 	} {
 		t.Run(name, func(t *testing.T) {

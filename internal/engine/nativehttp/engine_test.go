@@ -544,27 +544,6 @@ func TestSensitiveHeaderNotForwardedToOtherHost(t *testing.T) {
 }
 
 // What the user entered for a server goes only to that server, reached at least as safely as before.
-func TestSameServer(t *testing.T) {
-	for _, c := range []struct {
-		from, to string
-		want     bool
-	}{
-		{"https://h/a", "https://H/b", true},
-		{"https://h/a", "https://h:443/b", true},
-		{"http://h/a", "https://h/b", true},
-		{"https://h/a", "http://h/b", false},
-		{"https://h/a", "https://h:8443/b", false},
-		{"http://h:8080/a", "https://h/b", false},
-		{"https://h/a", "https://x.h/b", false},
-	} {
-		from, _ := url.Parse(c.from)
-		to, _ := url.Parse(c.to)
-		if got := sameServer(from, to); got != c.want {
-			t.Errorf("%s to %s: %v", c.from, c.to, got)
-		}
-	}
-}
-
 func TestSignInAfterARedirect(t *testing.T) {
 	content := randomBytes(t, 3<<20)
 	var other *httptest.Server

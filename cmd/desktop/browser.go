@@ -5,10 +5,8 @@ import (
 	"errors"
 	"io"
 	"log"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"downloader/internal/browserhost"
@@ -114,31 +112,10 @@ func (s *DesktopService) TakeFolderLink() string {
 func (s *DesktopService) addFromBrowser(req browserhost.Request, engine string) (*job.Job, error) {
 	options := job.CreateOptions{}
 	// Only the built-in engine keeps a header away from other servers after a redirect.
-	if referrer := referrerFor(req.Referrer, req.URL); referrer != "" && engine == string(job.EngineFamilyNativeHTTP) {
+	if referrer := networkpolicy.Referrer(req.Referrer, req.URL); referrer != "" && engine == string(job.EngineFamilyNativeHTTP) {
 		options.NetworkPolicy = &networkpolicy.JobNetworkPolicyOverride{Referrer: referrer}
 	}
 	return s.app.Manager().CreateWithOptions(context.Background(), req.URL, options)
-}
-
-// maxReferrer is the length up to which browsers send a whole address as Referer.
-const maxReferrer = 4096
-
-// referrerFor returns what a browser tells the server of target about the page: the whole address on the same server,
-// otherwise only the name of the site, and nothing when the page was encrypted and the target is not
-// ("strict-origin-when-cross-origin", the default of browsers).
-func referrerFor(page, target string) string {
-	from, err := url.Parse(page)
-	if err != nil || from.Host == "" {
-		return ""
-	}
-	to, err := url.Parse(target)
-	if err != nil || (from.Scheme == "https" && to.Scheme != "https") {
-		return ""
-	}
-	if from.Scheme == to.Scheme && strings.EqualFold(from.Host, to.Host) && len(page) <= maxReferrer {
-		return page
-	}
-	return from.Scheme + "://" + from.Host + "/"
 }
 
 // =========================================================================

@@ -570,6 +570,25 @@ func (h *Handler) SetJobPriority(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, j)
 }
 
+// ReplaceJobLink handles PUT /api/v1/jobs/{id}/link
+func (h *Handler) ReplaceJobLink(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Source string `json:"source"`
+	}
+	if err := decodeStrictJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, job.ErrInvalidRequest, "invalid request body")
+		return
+	}
+
+	j, err := h.manager.ReplaceLink(r.Context(), mux.Vars(r)["id"], req.Source)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, j)
+}
+
 // GetQueueSnapshot handles GET /api/v1/queue
 func (h *Handler) GetQueueSnapshot(w http.ResponseWriter, r *http.Request) {
 	snapshot, err := h.manager.GetQueueSnapshot(r.Context())

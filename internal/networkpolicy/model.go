@@ -83,6 +83,9 @@ type JobNetworkPolicy struct {
 	// HasReferrer says that the address of the page the download was started from is stored with the secrets of the job. It
 	// is sent as Referer in addition to the headers above, unless they contain one.
 	HasReferrer bool `json:"hasReferrer,omitempty"`
+	// HasSignIn says that the user name and password of the link are stored with the secrets of the job. They are sent as
+	// Authorization, instead of one in the headers above.
+	HasSignIn bool `json:"hasSignIn,omitempty"`
 }
 
 // Parts of a job's network policy that can come from Settings, as named in JobNetworkPolicy.Inherited.
@@ -125,6 +128,7 @@ type JobNetworkPolicyOverride struct {
 	TimeoutPolicy               *TimeoutPolicy          `json:"timeoutPolicy,omitempty"`
 	DirectConnections           *DirectConnectionPolicy `json:"directConnections,omitempty"`
 	Referrer                    string                  `json:"-"` // page the download was started from (browser extension)
+	SignIn                      string                  `json:"-"` // Authorization with the user name and password of the link
 }
 
 type SeedingMode string

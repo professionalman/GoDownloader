@@ -278,7 +278,7 @@ func TestUntrustedMultiCheckpointRestartsFromZero(t *testing.T) {
 	staging := filepath.Join(dir, "q.bin"+partSuffix)
 	_ = os.WriteFile(staging, make([]byte, 3000), 0o644) // zeros: nothing real was written at the start
 	st := newMemStore()
-	_ = st.SaveHTTPCheckpoint(context.Background(), &job.HTTPCheckpoint{JobID: "job_q", ContentLength: 3000, VerifiedBytes: 1000, StagingPath: staging, RangeSupported: true, ETag: `"q"`},
+	_ = st.SaveHTTPCheckpoint(context.Background(), &job.HTTPCheckpoint{JobID: "job_q", EffectiveURL: srv.URL + "/q.bin", ContentLength: 3000, VerifiedBytes: 1000, StagingPath: staging, RangeSupported: true, ETag: `"q"`},
 		[]job.HTTPCheckpointSegment{
 			{SegmentIndex: 0, StartOffset: 0, CurrentOffset: 0, EndOffset: 1499},
 			{SegmentIndex: 1, StartOffset: 1500, CurrentOffset: 2500, EndOffset: 2999},
@@ -335,7 +335,7 @@ func TestPlanIsSavedBeforeTheFileGetsItsFullSize(t *testing.T) {
 	}
 	st = &sizeStore{memStore: newMemStore()}
 	_ = st.memStore.SaveHTTPCheckpoint(context.Background(), &job.HTTPCheckpoint{
-		JobID: "job_cut", ContentLength: 4 << 20, VerifiedBytes: 3 << 20, StagingPath: staging, RangeSupported: true, ETag: `"g"`,
+		JobID: "job_cut", EffectiveURL: srv.URL + "/cut.bin", ContentLength: 4 << 20, VerifiedBytes: 3 << 20, StagingPath: staging, RangeSupported: true, ETag: `"g"`,
 	}, []job.HTTPCheckpointSegment{
 		{SegmentIndex: 0, StartOffset: 0, CurrentOffset: 1 << 20, EndOffset: 2<<20 - 1},
 		{SegmentIndex: 1, StartOffset: 2 << 20, CurrentOffset: 4 << 20, EndOffset: 4<<20 - 1},

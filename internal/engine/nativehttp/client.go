@@ -119,7 +119,7 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 			}
 			// Sensitive custom headers belong to the original host only (net/http already drops Authorization and
 			// Cookie on cross-host redirects, but not arbitrary headers).
-			if !sameServer(via[0].URL, req.URL) {
+			if !networkpolicy.SameServer(via[0].URL, req.URL) {
 				for name := range s.sensitive {
 					req.Header.Del(name)
 				}
@@ -150,21 +150,6 @@ func newRequestSettings(runtime *networkpolicy.RuntimePolicy) (*requestSettings,
 func (s *requestSettings) close() {
 	s.client.CloseIdleConnections()
 	s.ftp.close()
-}
-
-// sameServer reports whether what the user entered for a may be sent to b: the same origin, or the same host with
-// encryption instead of without.
-func sameServer(a, b *url.URL) bool {
-	port := func(u *url.URL) string {
-		if p := u.Port(); p != "" {
-			return p
-		}
-		return map[string]string{"http": "80", "https": "443", "ftp": ftpPort, "ftps": ftpsPort}[u.Scheme]
-	}
-	if !strings.EqualFold(a.Hostname(), b.Hostname()) {
-		return false
-	}
-	return (a.Scheme == b.Scheme && port(a) == port(b)) || (a.Scheme == "http" && port(a) == "80" && b.Scheme == "https" && port(b) == "443")
 }
 
 // doGet sends one GET for a transfer. A ranged request goes to effective (the post-redirect URL recorded with the
@@ -199,7 +184,7 @@ func (s *requestSettings) get(ctx context.Context, source, target, byteRange, if
 	if err != nil {
 		return nil, err
 	}
-	same := sameServer(from, req.URL)
+	same := networkpolicy.SameServer(from, req.URL)
 	for name, values := range s.headers {
 		if !same && (s.sensitive[name] || name == "Authorization" || name == "Cookie") {
 			continue

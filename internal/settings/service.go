@@ -1033,9 +1033,15 @@ func (s *SettingsService) resolveJobPolicy(ctx context.Context, jobID, jobType s
 			h.Value = ""
 		}
 	}
+	if override.SignIn != "" {
+		if err := s.SetJobSignIn(ctx, jobID, override.SignIn); err != nil {
+			return p, nil, err
+		}
+		p.HasSignIn = true
+	}
 	// Most downloads work without it, so a problem with storing it does not stop the download.
 	if override.Referrer != "" && s.secrets != nil && s.secrets.Available() {
-		if err := s.secrets.Put(ctx, "job", jobID, "referrer", override.Referrer); err != nil {
+		if err := s.secrets.Put(ctx, "job", jobID, secretReferrer, override.Referrer); err != nil {
 			log.Printf("settings: the page of job %s is not stored: %v", jobID, err)
 		} else {
 			p.HasReferrer = true
@@ -1046,6 +1052,72 @@ func (s *SettingsService) resolveJobPolicy(ctx context.Context, jobID, jobType s
 		return p, nil, err
 	}
 	return p, runtime, nil
+}
+
+// Secrets of a job that are neither a header nor a proxy password.
+const (
+	secretReferrer = "referrer"
+	secretSignIn   = "sign_in"
+)
+
+func isAuthorization(h networkpolicy.HTTPHeader) bool {
+	return strings.EqualFold(strings.TrimSpace(h.Name), "Authorization")
+}
+
+// CanStoreSecrets reports whether passwords can be stored on this PC.
+func (s *SettingsService) CanStoreSecrets() bool {
+	return s.secrets != nil && s.secrets.Available()
+}
+
+// SetJobSignIn stores the Authorization that is made from the user name and password in the link of a job. It is used when
+// the policy of the job has HasSignIn.
+func (s *SettingsService) SetJobSignIn(ctx context.Context, jobID, authorization string) error {
+	if !s.CanStoreSecrets() {
+		return securestore.ErrUnavailable
+	}
+	return s.secrets.Put(ctx, "job", jobID, secretSignIn, authorization)
+}
+
+// PolicyForNewLink adapts the network policy of a job to its new link. When it leads to another server, the sign-in and the
+// secret headers that the user entered for the old one are forgotten, and of the page the download came from only the
+// site remains.
+func (s *SettingsService) PolicyForNewLink(ctx context.Context, jobID string, p networkpolicy.JobNetworkPolicy, from, to *url.URL) (networkpolicy.JobNetworkPolicy, error) {
+	if networkpolicy.SameServer(from, to) {
+		return p, nil
+	}
+	var forgotten []string
+	if p.HasSignIn {
+		p.HasSignIn, forgotten = false, append(forgotten, secretSignIn)
+	}
+	if !p.Inherits(networkpolicy.PartHTTPHeaders) {
+		p.HTTPHeaders = slices.DeleteFunc(slices.Clone(p.HTTPHeaders), func(h networkpolicy.HTTPHeader) bool {
+			secret := h.Sensitive || networkpolicy.IsSensitiveHeader(h.Name)
+			if secret {
+				forgotten = append(forgotten, "header:"+strings.ToLower(h.Name))
+			}
+			return secret
+		})
+	}
+	if p.HasReferrer {
+		page := s.readSecret(ctx, "job", jobID, secretReferrer)
+		site := networkpolicy.Referrer(page, to.String())
+		if site == "" {
+			p.HasReferrer, forgotten = false, append(forgotten, secretReferrer)
+		} else if site != page {
+			if err := s.secrets.Put(ctx, "job", jobID, secretReferrer, site); err != nil {
+				return p, err
+			}
+		}
+	}
+	for _, field := range forgotten {
+		if s.secrets == nil {
+			break
+		}
+		if err := s.secrets.Delete(ctx, "job", jobID, field); err != nil {
+			return p, err
+		}
+	}
+	return p, nil
 }
 
 // RuntimePolicyForJob makes the policy an engine starts or continues a job with: the parts the user chose for the job,
@@ -1081,9 +1153,15 @@ func (s *SettingsService) RuntimePolicyForJob(ctx context.Context, jobID string,
 	}
 	isReferer := func(h networkpolicy.HTTPHeader) bool { return strings.EqualFold(h.Name, "Referer") }
 	if p.HasReferrer && !slices.ContainsFunc(p.HTTPHeaders, isReferer) {
-		if value := s.readSecret(ctx, "job", jobID, "referrer"); value != "" {
+		if value := s.readSecret(ctx, "job", jobID, secretReferrer); value != "" {
 			p.HTTPHeaders = append(slices.Clone(p.HTTPHeaders), networkpolicy.HTTPHeader{Name: "Referer", Sensitive: true, HasValue: true})
 			runtime.HeaderValues["referer"] = value
+		}
+	}
+	if p.HasSignIn {
+		if value := s.readSecret(ctx, "job", jobID, secretSignIn); value != "" {
+			p.HTTPHeaders = append(slices.DeleteFunc(slices.Clone(p.HTTPHeaders), isAuthorization), networkpolicy.HTTPHeader{Name: "Authorization", Sensitive: true, HasValue: true})
+			runtime.HeaderValues["authorization"] = value
 		}
 	}
 	if p.Inherits(networkpolicy.PartRetryPolicy) {

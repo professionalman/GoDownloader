@@ -611,27 +611,9 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 		return m.createTorrentJobWithOptions(ctx, source, "", opts)
 	}
 
-	// Validate URL
-	u, err := url.ParseRequestURI(source)
+	u, err := parseLink(source)
 	if err != nil {
-		// The reason would repeat the link, which can contain a password.
-		return nil, &AppError{Code: ErrInvalidURL, Message: "The link is not valid. Check it and try again."}
-	}
-	switch u.Scheme {
-	case "http", "https":
-	case "ftp", "ftps":
-		if u.Path == "" || strings.HasSuffix(u.Path, "/") {
-			return nil, &AppError{Code: ErrInvalidURL, Message: "This link leads to a folder, not to a file."}
-		}
-	default:
-		return nil, &AppError{Code: ErrInvalidURL, Message: "GoDownloader can download only web addresses (http and https), FTP addresses (ftp and ftps) and magnet links."}
-	}
-	if isTorrentFileLink(source, u) {
-		return nil, &AppError{Code: ErrInvalidURL, Message: "This link points to a .torrent file. Download the file in your browser, then add it with the paperclip button next to the link box."}
-	}
-
-	if problem := sharelink.Problem(source); problem != "" {
-		return nil, &AppError{Code: ErrInvalidURL, Message: problem}
+		return nil, err
 	}
 
 	// Detect engine
@@ -641,19 +623,13 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 		// From here on only the link without name and password exists: in the job, its events, the log and the
 		// resume data. The built-in engine sends them as a header.
 		source = withoutLinkCredentials(source)
-		var settingsHeaders []networkpolicy.HTTPHeader
-		if m.settings != nil {
-			current, settingsErr := m.settings.GetSettings(ctx)
-			if settingsErr != nil {
-				return nil, &AppError{Code: ErrInternalError, Message: "the network settings could not be read: " + settingsErr.Error()}
+		if signIn := signInOf(u); signIn != "" {
+			extended := withSignIn(opts.NetworkPolicy, signIn)
+			linkHasPassword = extended != opts.NetworkPolicy
+			opts.NetworkPolicy = extended
+			if linkHasPassword && m.settings == nil {
+				return nil, &AppError{Code: ErrSecretStorageUnavailable, Message: linkPasswordNotStorable}
 			}
-			settingsHeaders = current.Network.HTTPHeaders
-		}
-		extended := withLinkCredentials(opts.NetworkPolicy, u.User, settingsHeaders)
-		linkHasPassword = extended != opts.NetworkPolicy
-		opts.NetworkPolicy = extended
-		if linkHasPassword && m.settings == nil {
-			return nil, &AppError{Code: ErrSecretStorageUnavailable, Message: linkPasswordNotStorable}
 		}
 	}
 

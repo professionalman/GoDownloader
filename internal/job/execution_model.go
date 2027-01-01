@@ -55,7 +55,7 @@ type HTTPCheckpoint struct {
 	JobID             string    `json:"jobId"`
 	ExecutionID       string    `json:"executionId,omitempty"`
 	CheckpointVersion int       `json:"checkpointVersion"`
-	EffectiveURL      string    `json:"effectiveUrl"`
+	EffectiveURL      string    `json:"effectiveUrl"` // the address the file came from, or "" after the user gave another link
 	ETag              string    `json:"etag,omitempty"`
 	LastModified      string    `json:"lastModified,omitempty"`
 	ContentLength     int64     `json:"contentLength"`

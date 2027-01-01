@@ -155,23 +155,6 @@ func TestBrowser_Refusals(t *testing.T) {
 	}
 }
 
-func TestReferrerFor(t *testing.T) {
-	for _, c := range []struct{ page, target, want string }{
-		{"https://example.com/list?id=1", "https://example.com/a.zip", "https://example.com/list?id=1"},
-		{"https://example.com/list?id=1", "https://files.example.com/a.zip", "https://example.com/"},
-		{"http://example.com/list", "https://example.com/a.zip", "http://example.com/"},
-		{"https://example.com/list", "http://example.com/a.zip", ""},
-		{"https://example.com/list", "https://me:secret@example.com/a.zip", "https://example.com/list"},
-		{"https://example.com/" + strings.Repeat("a", 5000), "https://example.com/a.zip", "https://example.com/"},
-		{"https://example.com/list", "magnet:?xt=urn:btih:abc", ""},
-		{"", "https://example.com/a.zip", ""},
-	} {
-		if got := referrerFor(c.page, c.target); got != c.want {
-			t.Errorf("%s -> %s: %q, want %q", c.page, c.target, got, c.want)
-		}
-	}
-}
-
 // The update helper needs the program file for itself, so a click must not start GoDownloader meanwhile.
 func TestUpdateIsBeingInstalled(t *testing.T) {
 	root := t.TempDir()

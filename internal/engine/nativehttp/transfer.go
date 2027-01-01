@@ -226,9 +226,9 @@ func (t *transfer) setDoneLocked(n int64, now time.Time) {
 	t.done = n
 }
 
-// canContinue reports whether the server has let this download continue so far, and would notice another version.
+// canContinue reports whether the server has let this download continue so far.
 func (t *transfer) canContinue(cp *job.HTTPCheckpoint) bool {
-	return cp.RangeSupported && validatorFor(cp) != "" && !t.startedOver.Load() && !t.rangesIgnored.Load()
+	return cp.RangeSupported && !t.startedOver.Load() && !t.rangesIgnored.Load()
 }
 
 // PauseLosesProgress reports that the download would begin again after a pause, because of its server.
@@ -249,7 +249,7 @@ func (e *Engine) fail(t *transfer, err error) {
 		msg = te.Msg
 	}
 	if cp, _, cpErr := e.store.GetHTTPCheckpoint(context.Background(), t.jobID); cpErr == nil && cp != nil &&
-		cp.VerifiedBytes > 0 && t.canContinue(cp) {
+		cp.VerifiedBytes > 0 && (t.canContinue(cp) || cp.EffectiveURL == "") { // nothing is given up for a new link
 		msg += keptNotice
 	}
 	t.mu.Lock()
@@ -451,11 +451,15 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 		if done, err := e.finishDownloaded(t, cp); done || err != nil {
 			return false, false, err
 		}
-		if fi, statErr := os.Stat(cp.StagingPath); statErr == nil && cp.VerifiedBytes > 0 && cp.RangeSupported && validatorFor(cp) != "" {
+		same, err := e.sameFile(ctx, t, s, cp, rows)
+		if err != nil {
+			return false, false, err
+		}
+		if fi, statErr := os.Stat(cp.StagingPath); same && statErr == nil && cp.VerifiedBytes > 0 {
 			t.received = true
 			if cp.ContentLength > 0 {
 				segs := segmentsFromCheckpoint(rows, cp.ContentLength, fi.Size())
-				if len(segs) > 1 || (len(segs) == 1 && connections > 1 && !t.rangesIgnored.Load()) {
+				if len(segs) > 1 || (len(segs) == 1 && connections > 1 && validatorFor(cp) != "" && !t.rangesIgnored.Load()) {
 					got, err := e.resumeSegments(ctx, t, s, cp, segs, connections)
 					return got, true, err
 				}
@@ -548,11 +552,12 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			ETag:              resp.Header.Get("ETag"),
 			LastModified:      lastModified(resp.Header),
 			ContentLength:     total,
-			// Servers may support ranges without announcing it. Asking is safe: If-Range makes a server that cannot
-			// continue send the whole file, and the download starts over.
-			RangeSupported: strings.TrimSpace(acceptRanges) != "none",
-			StagingPath:    staging,
+			StagingPath:       staging,
 		}
+		// Servers may support ranges without announcing it. Asking is safe: If-Range makes a server that cannot
+		// continue send the whole file, and the download starts over. Without an ETag and a date this takes one more
+		// request (sameFile), so the server has to announce them.
+		cp.RangeSupported = strings.Contains(acceptRanges, "bytes") || (validatorFor(cp) != "" && strings.TrimSpace(acceptRanges) != "none")
 	}
 	kept = resuming || t.canContinue(cp)
 	t.setIdentity(total, trimPart(cp.StagingPath))
@@ -775,7 +780,7 @@ func (e *Engine) resetCheckpoint(ctx context.Context, cp *job.HTTPCheckpoint) {
 	e.saveCheckpoint(ctx, cp)
 }
 
-// validatorFor returns the If-Range validator: a strong ETag, else Last-Modified, else "" (cannot resume safely).
+// validatorFor returns the If-Range validator: a strong ETag, else Last-Modified, else "" (see sameFile).
 func validatorFor(cp *job.HTTPCheckpoint) string {
 	if cp == nil {
 		return ""

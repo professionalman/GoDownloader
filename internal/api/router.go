@@ -73,6 +73,7 @@ func NewRouter(cfg *config.Config, manager *job.Manager, sseHandler *events.SSEH
 	api.HandleFunc("/jobs/{id}/network", h.UpdateJobNetwork).Methods("PUT")
 	api.HandleFunc("/jobs/{id}/capabilities", h.GetJobCapabilities).Methods("GET")
 	api.HandleFunc("/jobs/{id}/priority", h.SetJobPriority).Methods("PUT")
+	api.HandleFunc("/jobs/{id}/link", h.ReplaceJobLink).Methods("PUT")
 	api.HandleFunc("/jobs/{id}", h.GetJob).Methods("GET")
 	api.HandleFunc("/jobs/{id}/pause", h.PauseJob).Methods("POST")
 	api.HandleFunc("/jobs/{id}/resume", h.ResumeJob).Methods("POST")
