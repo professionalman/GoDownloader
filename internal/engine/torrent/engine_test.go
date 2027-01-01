@@ -128,7 +128,7 @@ func newSwarm(t *testing.T, kind string, sizes map[string]int) *swarm {
 	cfg.ListenPort, cfg.Seed, cfg.NoDefaultPortForwarding, cfg.DisableTrackers = 0, true, true, true
 	cfg.DisablePEX = true // it does not look for others by itself
 	cfg.DefaultStorage = nothing{}
-	if s.seeder, err = lib.NewClient(cfg); err != nil {
+	if s.seeder, err = (connection{}).open(cfg); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.seeder.Close() })
@@ -867,7 +867,7 @@ func (s *swarm) connectOther(t *testing.T) *lib.Torrent {
 	local(cfg)
 	cfg.ListenPort, cfg.Seed, cfg.NoDefaultPortForwarding, cfg.DisableTrackers, cfg.DisablePEX = 0, true, true, true, true
 	cfg.DefaultStorage = storage.NewFileWithCompletion(t.TempDir(), storage.NewMapPieceCompletion())
-	client, err := lib.NewClient(cfg)
+	client, err := (connection{}).open(cfg)
 	must(t, err)
 	t.Cleanup(func() { client.Close() })
 	mi, err := metainfo.LoadFromFile(s.file)
