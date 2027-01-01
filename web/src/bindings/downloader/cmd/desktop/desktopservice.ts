@@ -205,6 +205,13 @@ export function GetSettings(): $CancellablePromise<settings$0.AppSettings | null
     return $Call.ByID(682518218);
 }
 
+/**
+ * GetShutdownPlan returns whether the PC shuts down when all downloads are finished.
+ */
+export function GetShutdownPlan(): $CancellablePromise<$models.ShutdownPlan | null> {
+    return $Call.ByID(2049108634);
+}
+
 export function GetSingleInstanceStatus(): $CancellablePromise<$models.SingleInstanceStatus | null> {
     return $Call.ByID(2874737574);
 }
@@ -373,6 +380,20 @@ export function SetJobPriority(id: string, priority: string): $CancellablePromis
 }
 
 /**
+ * SetKeepAwake stores whether the PC stays awake while something is downloaded, and applies it at once.
+ */
+export function SetKeepAwake(enabled: boolean): $CancellablePromise<$models.DesktopPreferences | null> {
+    return $Call.ByID(1676501841, enabled);
+}
+
+/**
+ * SetShutdownPlan says whether the PC shuts down, one time, when all downloads are finished.
+ */
+export function SetShutdownPlan(enabled: boolean): $CancellablePromise<$models.ShutdownPlan | null> {
+    return $Call.ByID(335622566, enabled);
+}
+
+/**
  * ShowJobFile opens the folder of a download in Explorer with the finished file selected. A torrent, or a download
  * without a finished file, opens its folder.
  */
@@ -382,6 +403,13 @@ export function ShowJobFile(id: string): $CancellablePromise<void> {
 
 export function ShowNativeDialog(title: string, message: string): $CancellablePromise<void> {
     return $Call.ByID(3514873491, title, message);
+}
+
+/**
+ * ShutDownNow ends the time in which the user can stop the shutdown. Without such a time it does nothing.
+ */
+export function ShutDownNow(): $CancellablePromise<void> {
+    return $Call.ByID(2665017093);
 }
 
 export function StartTorrent(id: string, filesJSON: string, seedingPolicyJSON: string): $CancellablePromise<job$0.Job | null> {

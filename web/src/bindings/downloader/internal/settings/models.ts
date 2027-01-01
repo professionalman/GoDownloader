@@ -3,6 +3,9 @@
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as hours$0 from "../hours/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as networkpolicy$0 from "../networkpolicy/models.js";
 
 /**
@@ -14,6 +17,11 @@ export interface AppSettings {
     "network": networkpolicy$0.NetworkSettings;
     "torrent": networkpolicy$0.TorrentSettings;
     "qbittorrent": QBitSettings;
+
+    /**
+     * DownloadHours are the times at which downloads may run.
+     */
+    "downloadHours": hours$0.Hours;
 
     /**
      * TorrentEngineAutomatic is the engine that new torrents get while network.torrentEngine is "". Read-only.

@@ -209,6 +209,11 @@ export interface QueueSnapshot {
     "queuedDownloads": number;
     "pausedDownloads": number;
     "items": QueuedJob[] | null;
+
+    /**
+     * HoursBeginAt is when the downloads that wait for the download times begin.
+     */
+    "hoursBeginAt"?: string | null;
 }
 
 /**

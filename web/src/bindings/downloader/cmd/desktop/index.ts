@@ -12,6 +12,7 @@ export type {
     DataRootInfo,
     DesktopPreferences,
     EventsReplayResult,
+    ShutdownPlan,
     SingleInstanceStatus,
     TrackerRefreshSummary,
     TrackersResult

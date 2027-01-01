@@ -1,6 +1,23 @@
 package settings
 
-import "context"
+import (
+	"context"
+	"strconv"
+)
+
+// KeyKeepAwake stores whether the PC stays awake while something is downloaded.
+const KeyKeepAwake = "desktop_keep_awake"
+
+// KeepAwake reports whether the PC stays awake while something is downloaded. It does unless the user switched it off.
+func (s *SettingsService) KeepAwake(ctx context.Context) (bool, error) {
+	val, err := s.repo.Get(ctx, KeyKeepAwake)
+	return val != "false", err
+}
+
+// SetKeepAwake stores whether the PC stays awake while something is downloaded.
+func (s *SettingsService) SetKeepAwake(ctx context.Context, enabled bool) error {
+	return s.repo.Set(ctx, KeyKeepAwake, strconv.FormatBool(enabled))
+}
 
 // KeyTrayHintShown marks that the user was told once that closing the window keeps GoDownloader running.
 const KeyTrayHintShown = "desktop_tray_hint_shown"

@@ -48,6 +48,8 @@ type bundleBuilder func(ctx context.Context, destPath string, host supportbundle
 type DesktopPreferences struct {
 	CloseToTray      bool `json:"closeToTray"`
 	AutostartEnabled bool `json:"autostartEnabled"`
+	// KeepAwake keeps the PC awake while something is downloaded.
+	KeepAwake bool `json:"keepAwake"`
 }
 
 // SingleInstanceStatus holds status information about the primary instance and secondary launches.
@@ -113,6 +115,8 @@ type DesktopService struct {
 	updates            *updater.Service
 	browsers           *browserhost.Integration
 	folderLink         string // from a browser, until the window takes it
+	awake              *awakeKeeper
+	shutdown           *shutdownPlanner
 }
 
 // NewDesktopService constructs a DesktopService wrapping the primary App instance.
@@ -656,6 +660,16 @@ func (s *DesktopService) UpdateSettings(settingsJSON string) (*settings.AppSetti
 		}
 	}
 
+	if req.DownloadHours != nil {
+		st, err = s.app.Settings().UpdateDownloadHours(ctx, *req.DownloadHours)
+		if err != nil {
+			return nil, toIPCError(err)
+		}
+		if s.app.Manager() != nil {
+			s.app.Manager().HoursChanged()
+		}
+	}
+
 	if req.Storage != nil {
 		st, err = s.app.Settings().UpdateStorageSettings(ctx, &req)
 		if err != nil {
@@ -722,10 +736,35 @@ func (s *DesktopService) GetDesktopPreferences() (*DesktopPreferences, error) {
 		}
 	}
 
+	keepAwake := true
+	if appInst != nil && appInst.Settings() != nil {
+		if val, err := appInst.Settings().KeepAwake(context.Background()); err == nil {
+			keepAwake = val
+		}
+	}
+
 	return &DesktopPreferences{
 		CloseToTray:      closeToTray,
 		AutostartEnabled: autostart,
+		KeepAwake:        keepAwake,
 	}, nil
+}
+
+// SetKeepAwake stores whether the PC stays awake while something is downloaded, and applies it at once.
+func (s *DesktopService) SetKeepAwake(enabled bool) (*DesktopPreferences, error) {
+	s.mu.Lock()
+	appInst, awake := s.app, s.awake
+	s.mu.Unlock()
+	if appInst == nil || appInst.Settings() == nil {
+		return nil, makeIPCError(job.ErrInvalidRequest, "settings service unavailable")
+	}
+	if err := appInst.Settings().SetKeepAwake(context.Background(), enabled); err != nil {
+		return nil, toIPCError(err)
+	}
+	if awake != nil {
+		awake.Want(enabled)
+	}
+	return s.GetDesktopPreferences()
 }
 
 // SetCloseToTray persists the close_to_tray preference to the settings database
@@ -750,6 +789,34 @@ func (s *DesktopService) SetCloseToTray(enabled bool) (*DesktopPreferences, erro
 
 	s.persistStatus()
 	return s.GetDesktopPreferences()
+}
+
+// GetShutdownPlan returns whether the PC shuts down when all downloads are finished.
+func (s *DesktopService) GetShutdownPlan() (*ShutdownPlan, error) {
+	if s.shutdown == nil {
+		return nil, makeIPCError(job.ErrInvalidRequest, "not available")
+	}
+	plan := s.shutdown.Plan()
+	return &plan, nil
+}
+
+// SetShutdownPlan says whether the PC shuts down, one time, when all downloads are finished.
+func (s *DesktopService) SetShutdownPlan(enabled bool) (*ShutdownPlan, error) {
+	if s.shutdown == nil {
+		return nil, makeIPCError(job.ErrInvalidRequest, "not available")
+	}
+	plan, err := s.shutdown.Set(context.Background(), enabled)
+	if err != nil {
+		return nil, toIPCError(err)
+	}
+	return &plan, nil
+}
+
+// ShutDownNow ends the time in which the user can stop the shutdown. Without such a time it does nothing.
+func (s *DesktopService) ShutDownNow() {
+	if s.shutdown != nil {
+		s.shutdown.Now()
+	}
 }
 
 // SetAutostart enables or disables Windows login startup via Wails AutostartManager.

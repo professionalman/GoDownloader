@@ -41,6 +41,11 @@ export interface DataRootInfo {
 export interface DesktopPreferences {
     "closeToTray": boolean;
     "autostartEnabled": boolean;
+
+    /**
+     * KeepAwake keeps the PC awake while something is downloaded.
+     */
+    "keepAwake": boolean;
 }
 
 /**
@@ -50,6 +55,23 @@ export interface EventsReplayResult {
     "events": job$0.Event[] | null;
     "currentCursor": number;
     "gapDetected": boolean;
+}
+
+/**
+ * ShutdownPlan is whether the PC shuts down when all downloads are finished.
+ */
+export interface ShutdownPlan {
+    "enabled": boolean;
+
+    /**
+     * SecondsLeft is how long the user can still stop it. 0 while something is still downloaded.
+     */
+    "secondsLeft": number;
+
+    /**
+     * Problem is why the last shutdown did not work.
+     */
+    "problem"?: string;
 }
 
 /**
