@@ -340,6 +340,8 @@ type QueueSnapshot struct {
 	QueuedDownloads        int         `json:"queuedDownloads"`
 	PausedDownloads        int         `json:"pausedDownloads"`
 	Items                  []QueuedJob `json:"items"`
+	// HoursBeginAt is when the downloads that wait for the download times begin.
+	HoursBeginAt *time.Time `json:"hoursBeginAt,omitempty"`
 }
 
 // QueueReorderRequest represents the body for PUT /queue/reorder.

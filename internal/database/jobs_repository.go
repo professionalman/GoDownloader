@@ -435,6 +435,16 @@ func (r *SQLiteJobRepository) CountDownloading(ctx context.Context) (int, error)
 	return count, nil
 }
 
+// CountQueued returns the number of jobs that wait in the queue.
+func (r *SQLiteJobRepository) CountQueued(ctx context.Context) (int, error) {
+	var count int
+	err := r.db.conn.QueryRowContext(ctx, `SELECT count(*) FROM jobs WHERE status = 'queued'`).Scan(&count)
+	if err != nil {
+		return 0, fmt.Errorf("count queued jobs: %w", err)
+	}
+	return count, nil
+}
+
 // ListPendingEngineCleanups returns all completed torrent jobs requiring engine cleanup.
 func (r *SQLiteJobRepository) ListPendingEngineCleanups(ctx context.Context) ([]job.Job, error) {
 	query := fmt.Sprintf(`SELECT %s FROM jobs WHERE status = 'completed' AND type = 'torrent' AND engine_cleanup_pending = 1 ORDER BY created_at ASC`, jobColumns)

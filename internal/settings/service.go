@@ -12,8 +12,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"downloader/internal/config"
+	"downloader/internal/hours"
 	"downloader/internal/networkpolicy"
 	"downloader/internal/securestore"
 )
@@ -82,6 +84,9 @@ type SettingsService struct {
 	fallbackDataDir     string
 	secrets             *securestore.Store
 	automaticTorrent    func() string // see SetAutomaticTorrentEngine
+
+	hoursMu sync.Mutex
+	hours   *hours.Hours // what DownloadHours returns; nil until it was read
 }
 
 // NewSettingsService creates a new SettingsService.
@@ -544,6 +549,7 @@ func (s *SettingsService) GetSettings(ctx context.Context) (*AppSettings, error)
 		Network:            nw,
 		Torrent:            torrent,
 		QBittorrent:        qbSettings,
+		DownloadHours:      s.DownloadHours(ctx),
 		Overrides:          overrides,
 		ApplicationResults: applicationResults,
 	}, nil
@@ -743,6 +749,11 @@ func (s *SettingsService) ValidateUpdate(ctx context.Context, req *UpdateSetting
 	}
 	if req.Queue != nil && (req.Queue.MaxConcurrentDownloads < MinMaxConcurrent || req.Queue.MaxConcurrentDownloads > MaxMaxConcurrent) {
 		return fmt.Errorf("maxConcurrentDownloads must be between %d and %d", MinMaxConcurrent, MaxMaxConcurrent)
+	}
+	if req.DownloadHours != nil {
+		if err := req.DownloadHours.Validate(); err != nil {
+			return fmt.Errorf("download times: %w", err)
+		}
 	}
 	if req.Storage != nil {
 		storage := req.Storage

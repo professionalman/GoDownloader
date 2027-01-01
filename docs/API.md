@@ -109,6 +109,11 @@ theirs.
 |---|---|
 | `network.directEngine` | `""` (default: built-in, or `DIRECT_ENGINE`), `"native_http"` (built-in), `"aria2"` |
 | `network.torrentEngine` | `""` (automatic), `"torrent"` (built-in), `"qbittorrent"` |
+| `downloadHours` | The times at which downloads may run: `{"enabled": true, "from": "23:00", "to": "07:00", "days": [0, 1, 2, 3, 4, 5, 6]}` |
+
+The times are in the time zone of the server. `days` are those on which `from` is, and 0 is Sunday. When `to` is not later than
+`from`, it is on the next day. While downloads wait for these times, the queue snapshot gives `waiting_for_hours` as their
+`waitingReason`, and `hoursBeginAt`. The bulk action `run_now` lets a download ignore the times until it is finished.
 
 Automatic means the built-in torrent engine, except when qBittorrent is already used with GoDownloader: a `QBIT_*` variable
 is set, a qBittorrent connection is saved, or a torrent in the list was added with qBittorrent. This is checked at the start.

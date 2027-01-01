@@ -209,6 +209,7 @@ func TestCov_RepositoryFaultInjection(t *testing.T) {
 		{name: "job List", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error { return discard(jobs(db).List(ctx)) }},
 		{name: "job ListRecoverable", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error { return discard(jobs(db).ListRecoverable(ctx)) }},
 		{name: "job CountDownloading", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error { return discard(jobs(db).CountDownloading(ctx)) }},
+		{name: "job CountQueued", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error { return discard(jobs(db).CountQueued(ctx)) }},
 		{name: "job ListPendingEngineCleanups", seed: covSeedJobs, run: func(ctx context.Context, db *DB) error {
 			return discard(jobs(db).ListPendingEngineCleanups(ctx))
 		}},

@@ -69,11 +69,12 @@ type transfer struct {
 	// rangesIgnored is set when the server advertised ranges but answered a range request with the whole file:
 	// this transfer then uses one connection only.
 	rangesIgnored atomic.Bool
+	// startedOver is set when the server answered an attempt to continue with the whole file.
+	startedOver atomic.Bool
 
 	// Used by the goroutine that runs the transfer only.
-	received    bool // some data arrived, now or before the application was restarted
-	viaSource   bool // the next request goes to the original link
-	startedOver bool // the server answered an attempt to continue with the whole file
+	received  bool // some data arrived, now or before the application was restarted
+	viaSource bool // the next request goes to the original link
 }
 
 func newTransfer(j *job.Job, dir string) *transfer {
@@ -225,6 +226,21 @@ func (t *transfer) setDoneLocked(n int64, now time.Time) {
 	t.done = n
 }
 
+// canContinue reports whether the server has let this download continue so far, and would notice another version.
+func (t *transfer) canContinue(cp *job.HTTPCheckpoint) bool {
+	return cp.RangeSupported && validatorFor(cp) != "" && !t.startedOver.Load() && !t.rangesIgnored.Load()
+}
+
+// PauseLosesProgress reports that the download would begin again after a pause, because of its server.
+func (e *Engine) PauseLosesProgress(j *job.Job) bool {
+	t := e.get(j.ID)
+	if t == nil || !t.running() {
+		return false
+	}
+	cp, _, err := e.store.GetHTTPCheckpoint(context.Background(), j.ID)
+	return err == nil && cp != nil && !t.canContinue(cp)
+}
+
 // fail ends t with err. The user is told when Retry can continue where the download stopped.
 func (e *Engine) fail(t *transfer, err error) {
 	msg := err.Error()
@@ -233,7 +249,7 @@ func (e *Engine) fail(t *transfer, err error) {
 		msg = te.Msg
 	}
 	if cp, _, cpErr := e.store.GetHTTPCheckpoint(context.Background(), t.jobID); cpErr == nil && cp != nil &&
-		cp.VerifiedBytes > 0 && cp.RangeSupported && validatorFor(cp) != "" && !t.startedOver && !t.rangesIgnored.Load() {
+		cp.VerifiedBytes > 0 && t.canContinue(cp) {
 		msg += keptNotice
 	}
 	t.mu.Lock()
@@ -516,7 +532,8 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			return false, false, pageError(t.source) // what is already downloaded stays, for the next try
 		}
 		if offset > 0 {
-			offset, t.startedOver = 0, true
+			offset = 0
+			t.startedOver.Store(true)
 			log.Printf("native_http: job %s starts over: the server sent the whole file instead of the rest", t.jobID)
 		}
 		name := fileNameFor(resp.Header, contentType, resp.Request.URL, t.source)
@@ -537,7 +554,7 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			StagingPath:    staging,
 		}
 	}
-	kept = resuming || (cp.RangeSupported && validatorFor(cp) != "" && !t.startedOver && !t.rangesIgnored.Load())
+	kept = resuming || t.canContinue(cp)
 	t.setIdentity(total, trimPart(cp.StagingPath))
 
 	// A fresh download of a file whose server announces ranges and proves its identity may use several connections.

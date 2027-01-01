@@ -204,6 +204,9 @@ func TestCov_JobPriorityQueuePositionAndCounts(t *testing.T) {
 	if n, err := jobs.CountDownloading(ctx); err != nil || n != 2 {
 		t.Fatalf("CountDownloading = %d, %v", n, err)
 	}
+	if n, err := jobs.CountQueued(ctx); err != nil || n != 1 {
+		t.Fatalf("CountQueued = %d, %v", n, err)
+	}
 
 	if pos, err := queue.NextPosition(ctx, job.JobPriorityNormal); err != nil || pos != 1 {
 		t.Fatalf("NextPosition empty = %d, %v", pos, err)

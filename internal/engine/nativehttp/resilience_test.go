@@ -1293,3 +1293,55 @@ func TestKeptPartIsKnownUntilTheServerAnswers(t *testing.T) {
 	close(answer)
 	mustComplete(t, waitStatus(t, e, j, isDone), content)
 }
+
+// The download times do not pause what would begin again afterwards.
+func TestPauseLosesProgress(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		server *fileServer
+		want   bool
+	}{
+		"can continue":          {&fileServer{etag: `"v1"`}, false},
+		"no ranges":             {&fileServer{etag: `"v1"`, noRanges: true}, true},
+		"version is not known":  {&fileServer{}, true},
+		"only says that it can": {&fileServer{etag: `"v1"`, fakeRanges: true}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			tc.server.content = randomBytes(t, 1<<20)
+			tc.server.hold = 256 << 10
+			srv := httptest.NewServer(tc.server)
+			defer srv.Close()
+			e, _ := testEngine()
+			j := multiJob("job_lossy", srv.URL+"/f.bin", 1)
+			if e.PauseLosesProgress(j) {
+				t.Error("before it was started")
+			}
+			if _, err := e.Start(context.Background(), j, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			loaded := func(s *job.EngineStatus) bool { return s.CompletedBytes >= 256<<10 }
+			waitStatus(t, e, j, loaded)
+			if tc.server.fakeRanges { // it shows at the first attempt to continue
+				if err := e.Pause(context.Background(), j); err != nil {
+					t.Fatal(err)
+				}
+				if err := e.Resume(context.Background(), j); err != nil {
+					t.Fatal(err)
+				}
+				for end := time.Now().Add(20 * time.Second); !e.PauseLosesProgress(j) && time.Now().Before(end); {
+					time.Sleep(5 * time.Millisecond)
+				}
+			}
+			if got := e.PauseLosesProgress(j); got != tc.want {
+				t.Errorf("a pause loses the progress: %v, want %v", got, tc.want)
+			}
+			if err := e.Pause(context.Background(), j); err != nil {
+				t.Fatal(err)
+			}
+			if e.PauseLosesProgress(j) {
+				t.Error("while it is paused")
+			}
+		})
+	}
+}

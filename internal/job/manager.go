@@ -81,6 +81,13 @@ type Manager struct {
 	checkNow chan struct{}
 
 	fallbackCursor int64
+
+	// Download times, see hours.go.
+	hoursMu        sync.Mutex // held while running downloads are paused because of them
+	hoursClosed    atomic.Bool
+	hoursChanged   chan struct{}
+	hoursIgnoredBy sync.Map // the IDs of the downloads that are not held back
+
 	// saveLater collects, during the start only, the files whose copy to another drive goes on after the start, by job.
 	saveLater       map[string]interruptedSaving
 	recoverySummary RecoverySummary
@@ -108,6 +115,7 @@ func NewManager(repo IJobRepository, engines IEngineRegistry, bus IEventBus, dow
 		appliedLimits:                   make(map[string]int64),
 		terminalLocks:                   make(map[string]*sync.Mutex),
 		checkNow:                        make(chan struct{}, 1),
+		hoursChanged:                    make(chan struct{}, 1),
 	}
 	return m
 }
@@ -204,6 +212,7 @@ func (m *Manager) SetScheduler(s *Scheduler) {
 		s.SetAddActiveFunc(m.addActiveIfLive)
 		s.SetSaveFunc(m.saveIfStatus)
 		s.SetPrepareActiveJobFunc(m.prepareJobForActivation)
+		s.SetHoldFunc(m.heldByHours)
 		if gov != nil {
 			s.SetResourceGovernor(gov)
 		}
@@ -239,6 +248,7 @@ func (m *Manager) GetRecoverySummary() RecoverySummary {
 // Call this after creating the Manager.
 func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 	m.listenForFinishes() // before the recovery, which starts downloads
+	m.loadHoursIgnoredBy(ctx)
 	// 1. Run recovery first
 	m.completeSavedDownloads(ctx)
 	m.saveLater = make(map[string]interruptedSaving)
@@ -305,6 +315,9 @@ func (m *Manager) StartBackgroundTasks(ctx context.Context) {
 	m.saveLater = nil // before the saving goes on, which reads it
 	m.monitor.continueSaving(ctx, unfinished)
 	m.monitor.Start(ctx)
+
+	// 6. Watch the download times, after the recovery has put every download in its place
+	go m.runHours(reconcileCtx)
 }
 
 // SetSharedDataCleanupAllowed controls whether startup removes stale work directories in the shared data
@@ -3848,6 +3861,7 @@ func (m *Manager) GetQueueSnapshot(ctx context.Context) (*QueueSnapshot, error) 
 	}
 	queuedCount := 0
 	pausedCount := 0
+	held := false
 	items := make([]QueuedJob, 0, len(queuedItems))
 
 	for _, item := range queuedItems {
@@ -3859,7 +3873,10 @@ func (m *Manager) GetQueueSnapshot(ctx context.Context) (*QueueSnapshot, error) 
 		if j.Status == StatusQueued {
 			queuedCount++
 			item.WaitingReason = "waiting_for_slot"
-			if m.scheduler != nil && m.scheduler.EngineHoldReason(j.Engine) != "" {
+			if m.scheduler != nil && m.heldByHours(&item, m.scheduler.now()) {
+				item.WaitingReason = "waiting_for_hours"
+				held = true
+			} else if m.scheduler != nil && m.scheduler.EngineHoldReason(j.Engine) != "" {
 				// OBS-1: the job's engine is in an outage hold; it is retried automatically.
 				item.WaitingReason = "waiting_for_engine"
 			}
@@ -3871,13 +3888,19 @@ func (m *Manager) GetQueueSnapshot(ctx context.Context) (*QueueSnapshot, error) 
 		}
 	}
 
-	return &QueueSnapshot{
+	snapshot := &QueueSnapshot{
 		MaxConcurrentDownloads: effectiveMax,
 		RunningDownloads:       runningCount,
 		QueuedDownloads:        queuedCount,
 		PausedDownloads:        pausedCount,
 		Items:                  items,
-	}, nil
+	}
+	if held {
+		if next := m.settings.DownloadHours(ctx).Next(m.scheduler.now()); !next.IsZero() {
+			snapshot.HoursBeginAt = &next
+		}
+	}
+	return snapshot, nil
 }
 
 // jobsOfQueue reads the jobs of all queue entries, in one go when the repository can.
@@ -4059,6 +4082,7 @@ func (m *Manager) RunNow(ctx context.Context, id string) (*Job, error) {
 	if m.queueRepo == nil {
 		return j, nil
 	}
+	m.ignoreHours(ctx, id)
 
 	entry, err := m.queueRepo.Get(ctx, id)
 	if err != nil {

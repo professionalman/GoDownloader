@@ -383,6 +383,18 @@ func (f *fakeJobRepository) CountDownloading(ctx context.Context) (int, error) {
 	return count, nil
 }
 
+func (f *fakeJobRepository) CountQueued(ctx context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, j := range f.jobs {
+		if j.Status == StatusQueued {
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (f *fakeJobRepository) ListPendingEngineCleanups(ctx context.Context) ([]Job, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -2485,6 +2497,17 @@ func (f *failingUpdateJobRepo) ListRecoverable(ctx context.Context) ([]Job, erro
 }
 func (f *failingUpdateJobRepo) CountDownloading(ctx context.Context) (int, error) {
 	return 0, nil
+}
+func (f *failingUpdateJobRepo) CountQueued(ctx context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, j := range f.jobs {
+		if j.Status == StatusQueued {
+			count++
+		}
+	}
+	return count, nil
 }
 func (f *failingUpdateJobRepo) ListPendingEngineCleanups(ctx context.Context) ([]Job, error) {
 	return nil, nil

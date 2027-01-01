@@ -647,6 +647,17 @@ func (h *Handler) UpdateSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.DownloadHours != nil {
+		st, err = h.settings.UpdateDownloadHours(r.Context(), *req.DownloadHours)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, job.ErrInternalError, err.Error())
+			return
+		}
+		if h.manager != nil {
+			h.manager.HoursChanged()
+		}
+	}
+
 	if req.Storage != nil {
 		st, err = h.settings.UpdateStorageSettings(r.Context(), &req)
 		if err != nil {

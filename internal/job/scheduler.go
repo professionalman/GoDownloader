@@ -65,6 +65,7 @@ type Scheduler struct {
 	prepareActiveJobFn PrepareActiveJobFunc
 	saveIfStatusFn     func(ctx context.Context, j *Job, expected JobStatus) (bool, error)
 	governor           *ResourceGovernor
+	holdFn             func(qj *QueuedJob, now time.Time) bool
 
 	mu                         sync.Mutex
 	inFlight                   map[string]*DispatchReservation
@@ -147,6 +148,20 @@ func (s *Scheduler) saveIfStatus(ctx context.Context, j *Job, expected JobStatus
 // SetPublishFunc injects the sequenced event publisher from Manager.
 func (s *Scheduler) SetPublishFunc(fn PublishFunc) {
 	s.publishFn = fn
+}
+
+// SetHoldFunc sets what keeps queued downloads from starting for now. They are looked at again after the next Kick.
+func (s *Scheduler) SetHoldFunc(fn func(qj *QueuedJob, now time.Time) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.holdFn = fn
+}
+
+func (s *Scheduler) held(qj *QueuedJob, now time.Time) bool {
+	s.mu.Lock()
+	fn := s.holdFn
+	s.mu.Unlock()
+	return fn != nil && fn(qj, now)
 }
 
 // SetResourceGovernor injects the resource governor for multi-dimensional capacity management.
@@ -485,7 +500,7 @@ func (s *Scheduler) schedule() {
 					continue
 				}
 				// OBS-1: the engine is in an outage hold; its jobs stay queued until the hold expires.
-				if s.engineHeld(candidate.Job.Engine) {
+				if s.engineHeld(candidate.Job.Engine) || s.held(candidate, now) {
 					continue
 				}
 
@@ -565,6 +580,9 @@ func (s *Scheduler) schedule() {
 		}
 		if s.engineMaintenancePending(next.Job.Engine) {
 			// Head job's engine awaits restart after a tool update; stop filling rather than spin on it.
+			return
+		}
+		if s.held(next, now) {
 			return
 		}
 		if s.engineHeld(next.Job.Engine) {

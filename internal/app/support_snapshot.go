@@ -43,6 +43,7 @@ func (p *SupportSnapshotProvider) Snapshot(ctx context.Context) (supportbundle.C
 					MaxConcurrentDownloads:          appSettings.Queue.MaxConcurrentDownloads,
 					EffectiveMaxConcurrentDownloads: appSettings.Queue.EffectiveMaxConcurrentDownloads,
 					EnvironmentOverride:             appSettings.Queue.EnvironmentOverride,
+					DownloadTimes:                   appSettings.DownloadHours.String(),
 				},
 				Storage: supportbundle.SafeStorageSettings{
 					MinimumFreeSpaceBytes: appSettings.Storage.MinimumFreeSpaceBytes,

@@ -1,8 +1,11 @@
 package settings
 
-import "context"
+import (
+	"context"
 
-import "downloader/internal/networkpolicy"
+	"downloader/internal/hours"
+	"downloader/internal/networkpolicy"
+)
 
 // ISettingsRepository defines the persistence interface for application settings.
 type ISettingsRepository interface {
@@ -56,6 +59,8 @@ type AppSettings struct {
 	Network     networkpolicy.NetworkSettings `json:"network"`
 	Torrent     networkpolicy.TorrentSettings `json:"torrent"`
 	QBittorrent QBitSettings                  `json:"qbittorrent"`
+	// DownloadHours are the times at which downloads may run.
+	DownloadHours hours.Hours `json:"downloadHours"`
 	// TorrentEngineAutomatic is the engine that new torrents get while network.torrentEngine is "". Read-only.
 	TorrentEngineAutomatic string              `json:"torrentEngineAutomatic,omitempty"`
 	Overrides              map[string]bool     `json:"overrides,omitempty"`
@@ -113,4 +118,5 @@ type UpdateSettingsRequest struct {
 		Password      *string `json:"password,omitempty"`
 		ClearPassword bool    `json:"clearPassword,omitempty"`
 	} `json:"qbittorrent,omitempty"`
+	DownloadHours *hours.Hours `json:"downloadHours,omitempty"`
 }

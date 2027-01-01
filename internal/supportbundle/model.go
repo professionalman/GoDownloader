@@ -237,9 +237,11 @@ type SafeSettingsDTO struct {
 }
 
 type SafeQueueSettings struct {
-	MaxConcurrentDownloads          int  `json:"maxConcurrentDownloads"`
-	EffectiveMaxConcurrentDownloads int  `json:"effectiveMaxConcurrentDownloads"`
-	EnvironmentOverride             bool `json:"environmentOverride"`
+	MaxConcurrentDownloads          int `json:"maxConcurrentDownloads"`
+	EffectiveMaxConcurrentDownloads int `json:"effectiveMaxConcurrentDownloads"`
+	// DownloadTimes is "always", or the times at which downloads may run.
+	DownloadTimes       string `json:"downloadTimes"`
+	EnvironmentOverride bool   `json:"environmentOverride"`
 }
 
 type SafeStorageSettings struct {
