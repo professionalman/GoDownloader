@@ -19,6 +19,20 @@ func (s *SettingsService) SetKeepAwake(ctx context.Context, enabled bool) error 
 	return s.repo.Set(ctx, KeyKeepAwake, strconv.FormatBool(enabled))
 }
 
+// KeyNotifications stores whether notifications of Windows tell how downloads ended.
+const KeyNotifications = "desktop_notifications"
+
+// Notifications reports whether notifications of Windows tell how downloads ended. They do unless the user switched them off.
+func (s *SettingsService) Notifications(ctx context.Context) (bool, error) {
+	val, err := s.repo.Get(ctx, KeyNotifications)
+	return val != "false", err
+}
+
+// SetNotifications stores whether notifications of Windows tell how downloads ended.
+func (s *SettingsService) SetNotifications(ctx context.Context, enabled bool) error {
+	return s.repo.Set(ctx, KeyNotifications, strconv.FormatBool(enabled))
+}
+
 // KeyTrayHintShown marks that the user was told once that closing the window keeps GoDownloader running.
 const KeyTrayHintShown = "desktop_tray_hint_shown"
 

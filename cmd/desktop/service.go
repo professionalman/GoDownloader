@@ -50,6 +50,8 @@ type DesktopPreferences struct {
 	AutostartEnabled bool `json:"autostartEnabled"`
 	// KeepAwake keeps the PC awake while something is downloaded.
 	KeepAwake bool `json:"keepAwake"`
+	// Notifications tell how downloads ended while the window is not in front.
+	Notifications bool `json:"notifications"`
 }
 
 // SingleInstanceStatus holds status information about the primary instance and secondary launches.
@@ -117,6 +119,7 @@ type DesktopService struct {
 	folderLink         string // from a browser, until the window takes it
 	awake              *awakeKeeper
 	shutdown           *shutdownPlanner
+	notifier           *notifier
 }
 
 // NewDesktopService constructs a DesktopService wrapping the primary App instance.
@@ -380,6 +383,15 @@ func (s *DesktopService) SetJobPriority(id string, priority string) (*job.Job, e
 		return nil, makeIPCError(job.ErrInvalidPriority, "invalid priority: "+priority)
 	}
 	j, err := s.app.Manager().SetJobPriority(context.Background(), id, p)
+	if err != nil {
+		return nil, toIPCError(err)
+	}
+	return j, nil
+}
+
+// ReplaceJobLink gives a paused or failed download another link to the same file and lets it continue.
+func (s *DesktopService) ReplaceJobLink(id, link string) (*job.Job, error) {
+	j, err := s.app.Manager().ReplaceLink(context.Background(), id, link)
 	if err != nil {
 		return nil, toIPCError(err)
 	}
@@ -743,11 +755,36 @@ func (s *DesktopService) GetDesktopPreferences() (*DesktopPreferences, error) {
 		}
 	}
 
+	notifications := true
+	if appInst != nil && appInst.Settings() != nil {
+		if val, err := appInst.Settings().Notifications(context.Background()); err == nil {
+			notifications = val
+		}
+	}
+
 	return &DesktopPreferences{
 		CloseToTray:      closeToTray,
 		AutostartEnabled: autostart,
 		KeepAwake:        keepAwake,
+		Notifications:    notifications,
 	}, nil
+}
+
+// SetNotifications stores whether notifications tell how downloads ended, and applies it at once.
+func (s *DesktopService) SetNotifications(enabled bool) (*DesktopPreferences, error) {
+	s.mu.Lock()
+	appInst, notifier := s.app, s.notifier
+	s.mu.Unlock()
+	if appInst == nil || appInst.Settings() == nil {
+		return nil, makeIPCError(job.ErrInvalidRequest, "settings service unavailable")
+	}
+	if err := appInst.Settings().SetNotifications(context.Background(), enabled); err != nil {
+		return nil, toIPCError(err)
+	}
+	if notifier != nil {
+		notifier.wanted.Store(enabled)
+	}
+	return s.GetDesktopPreferences()
 }
 
 // SetKeepAwake stores whether the PC stays awake while something is downloaded, and applies it at once.

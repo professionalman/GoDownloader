@@ -146,6 +146,7 @@ func runDesktop(args []string) int {
 	service.setLifecycle(lifecycle)
 	service.awake = keepAwakeForDownloads(appInstance)
 	service.shutdown = newShutdownPlanner(appInstance, lifecycle)
+	service.notifier = notifyAboutDownloads(appInstance, dataRoot, lifecycle, service.ShowJobFile)
 	service.updates = newUpdateService(dataRoot, dbPath, lifecycle.RequestQuit)
 	go service.updates.Run(context.Background(), time.Minute, 24*time.Hour) // notify only; installing needs a click
 	if self, err := os.Executable(); err == nil {

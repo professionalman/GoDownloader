@@ -46,6 +46,11 @@ export interface DesktopPreferences {
      * KeepAwake keeps the PC awake while something is downloaded.
      */
     "keepAwake": boolean;
+
+    /**
+     * Notifications tell how downloads ended while the window is not in front.
+     */
+    "notifications": boolean;
 }
 
 /**

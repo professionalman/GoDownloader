@@ -146,6 +146,14 @@ func (l *DesktopLifecycle) ShowMainWindow() {
 	showMainWindow(win)
 }
 
+// UserLooks reports whether the main window is in front of all others.
+func (l *DesktopLifecycle) UserLooks() bool {
+	l.mu.Lock()
+	win := l.mainWindow
+	l.mu.Unlock()
+	return win != nil && win.IsFocused() && win.IsVisible() && !win.IsMinimised()
+}
+
 // Emit sends an event without data to the window.
 func (l *DesktopLifecycle) Emit(name string) {
 	l.mu.Lock()

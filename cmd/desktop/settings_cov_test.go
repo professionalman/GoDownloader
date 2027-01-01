@@ -52,6 +52,19 @@ func TestDesktopKeepAwake(t *testing.T) {
 	}
 }
 
+func TestDesktopNotifications(t *testing.T) {
+	svc, _, _ := newCovService(t, false)
+	svc.notifier = newNotifier(nil, nil, nil, nil)
+	if prefs, err := svc.GetDesktopPreferences(); err != nil || !prefs.Notifications {
+		t.Fatalf("at first: %+v, %v", prefs, err)
+	}
+	for _, on := range []bool{true, false} {
+		if prefs, err := svc.SetNotifications(on); err != nil || prefs.Notifications != on || svc.notifier.wanted.Load() != on {
+			t.Errorf("switched on %v: %+v, %v", on, prefs, err)
+		}
+	}
+}
+
 func TestDesktopShutdownPlan(t *testing.T) {
 	svc, a, _ := newCovService(t, false)
 	_, err := svc.GetShutdownPlan()

@@ -270,7 +270,10 @@ Section "Uninstall"
     !insertmacro un.DisconnectBrowser "Software\Chromium\NativeMessagingHosts"
     Delete "$APPDATA\GoDownloader\browser\com.godownloader.browser.json"
 
-    ; 5. Remove uninstall registry entry
+    ; 5. Remove the sender of notifications (internal/toast)
+    DeleteRegKey HKCU "Software\Classes\AppUserModelId\GoDownloader"
+
+    ; 6. Remove uninstall registry entry
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader"
 
     ; NOTE: %APPDATA%\GoDownloader and user download destinations are strictly PRESERVED!

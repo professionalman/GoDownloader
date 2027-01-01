@@ -335,6 +335,13 @@ export function ReorderQueue(priority: string, jobIDs: string[] | null): $Cancel
     return $Call.ByID(1536549095, priority, jobIDs);
 }
 
+/**
+ * ReplaceJobLink gives a paused or failed download another link to the same file and lets it continue.
+ */
+export function ReplaceJobLink(id: string, link: string): $CancellablePromise<job$0.Job | null> {
+    return $Call.ByID(2650387458, id, link);
+}
+
 export function ResolveCapabilities(sourceJSON: string): $CancellablePromise<networkpolicy$0.JobCapabilities> {
     return $Call.ByID(3255059649, sourceJSON);
 }
@@ -384,6 +391,13 @@ export function SetJobPriority(id: string, priority: string): $CancellablePromis
  */
 export function SetKeepAwake(enabled: boolean): $CancellablePromise<$models.DesktopPreferences | null> {
     return $Call.ByID(1676501841, enabled);
+}
+
+/**
+ * SetNotifications stores whether notifications tell how downloads ended, and applies it at once.
+ */
+export function SetNotifications(enabled: boolean): $CancellablePromise<$models.DesktopPreferences | null> {
+    return $Call.ByID(2772718301, enabled);
 }
 
 /**

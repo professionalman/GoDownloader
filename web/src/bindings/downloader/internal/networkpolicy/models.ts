@@ -64,6 +64,12 @@ export interface JobNetworkPolicy {
      * is sent as Referer in addition to the headers above, unless they contain one.
      */
     "hasReferrer"?: boolean;
+
+    /**
+     * HasSignIn says that the user name and password of the link are stored with the secrets of the job. They are sent as
+     * Authorization, instead of one in the headers above.
+     */
+    "hasSignIn"?: boolean;
 }
 
 export interface NetworkSettings {

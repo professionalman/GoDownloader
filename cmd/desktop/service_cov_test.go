@@ -155,6 +155,8 @@ func TestCovDesktopJobIPC(t *testing.T) {
 		wantIPCCode(t, err, job.ErrInvalidJobState)
 		_, err = svc.StopSeeding("missing")
 		wantIPCCode(t, err, job.ErrJobNotFound)
+		_, err = svc.ReplaceJobLink("missing", "https://example.com/new.bin")
+		wantIPCCode(t, err, job.ErrJobNotFound)
 
 		resumed, err := svc.ResumeJob("paused")
 		if err != nil || resumed.Status == job.StatusPaused {
@@ -698,6 +700,16 @@ func TestCovDesktopSuccessPathsOnSeededJobs(t *testing.T) {
 	}
 	if limited.NetworkPolicy.DownloadLimitBytesPerSecond != 1024 {
 		t.Fatalf("limit not applied: %+v", limited.NetworkPolicy)
+	}
+	link := &job.Job{ID: "l1", Source: "https://example.com/old.bin", Status: job.StatusPaused, Type: job.TypeDownload, Engine: "native_http",
+		Priority: job.JobPriorityNormal, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := a.Repo().Create(ctx, link); err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.NotFoundHandler())
+	defer server.Close()
+	if got, err := svc.ReplaceJobLink("l1", server.URL+"/new.bin"); err != nil || got.Source != server.URL+"/new.bin" || got.Status == job.StatusPaused {
+		t.Fatalf("new link: %v %+v", err, got)
 	}
 	if toIPCError(nil) != nil {
 		t.Fatal("toIPCError(nil) must be nil")
