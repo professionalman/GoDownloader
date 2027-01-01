@@ -25,6 +25,8 @@ const (
 	minSplit  = 20 << 20 // for both: no part is smaller at the start
 	patience  = 30 * time.Minute
 	duelPause = 2 * time.Second // lets the PC finish writing the files of the run before
+	// seldom is how often this looks at a download. Every look costs GoDownloader processor time, which would count.
+	seldom = 50 * time.Millisecond
 )
 
 // duel is one download, or several at the same time.
@@ -161,7 +163,7 @@ func (c *running) load(urls []string, d duel) (loaded, error) {
 	peak, cpu, begin := watchMemory(privateMemory), cpuTime(), time.Now()
 	ids, err := c.add(ctx, d.connections, urls...)
 	if err == nil {
-		err = c.finish(ctx, ids, d.size, patience)
+		err = c.finish(ctx, ids, d.size, patience, seldom)
 	}
 	l := loaded{outcome: outcome{time.Since(begin).Seconds(), (cpuTime() - cpu).Seconds(), peak() / (1 << 20)}}
 	if err != nil {

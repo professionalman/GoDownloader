@@ -261,7 +261,7 @@ func measure(runs int) (*report, error) {
 			cpu, begin := cpuTime(), time.Now()
 			ids, err := c.add(ctx, connections, fmt.Sprintf("%s/%d/large-%d-%d.bin", url, largeSize, connections, i))
 			if err == nil {
-				err = c.finish(ctx, ids, largeSize, giveUp)
+				err = c.finish(ctx, ids, largeSize, giveUp, 5*time.Millisecond)
 			}
 			peaks = append(peaks, peak()/(1<<20))
 			if err != nil {
@@ -294,7 +294,7 @@ func measure(runs int) (*report, error) {
 			return nil, err
 		}
 		adds = append(adds, ms(time.Since(begin))/smallFiles)
-		if err := c.finish(ctx, ids, smallSize, giveUp); err != nil {
+		if err := c.finish(ctx, ids, smallSize, giveUp, 5*time.Millisecond); err != nil {
 			return nil, err
 		}
 		times = append(times, time.Since(begin).Seconds())
@@ -354,7 +354,7 @@ func (c *running) add(ctx context.Context, connections int, urls ...string) ([]s
 
 // finish waits for the downloads and checks the size of the files, unless it is negative. Their content is the subject of
 // tools/soak.
-func (c *running) finish(ctx context.Context, ids []string, size int64, limit time.Duration) error {
+func (c *running) finish(ctx context.Context, ids []string, size int64, limit, look time.Duration) error {
 	deadline := time.Now().Add(limit)
 	for _, id := range ids {
 		for {
@@ -371,7 +371,7 @@ func (c *running) finish(ctx context.Context, ids []string, size int64, limit ti
 			if j.Status == job.StatusFailed || time.Now().After(deadline) {
 				return fmt.Errorf("%s is %s: %s", j.Source, j.Status, j.Error)
 			}
-			time.Sleep(5 * time.Millisecond)
+			time.Sleep(look)
 		}
 	}
 	return nil
