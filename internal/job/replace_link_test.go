@@ -150,6 +150,17 @@ func TestNewLinkForADownload(t *testing.T) {
 			if want := server.link("", "midnight"); j.Source != want {
 				t.Errorf("the link is now %q, want %q", j.Source, want)
 			}
+			wantHeaders := []string{"X-Api-Key", "X-Plain"}
+			if c.elsewhere {
+				wantHeaders = wantHeaders[1:]
+			}
+			var names []string
+			for _, h := range j.NetworkPolicy.HTTPHeaders {
+				names = append(names, h.Name)
+			}
+			if !slices.Equal(names, wantHeaders) {
+				t.Errorf("the headers are now %v, want %v", names, wantHeaders)
+			}
 			done := e.waitCompleted(t, j.ID)
 			if got, err := os.ReadFile(done.FinalPath); err != nil || !bytes.Equal(got, content) {
 				t.Fatalf("the file is wrong (%v)", err)

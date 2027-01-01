@@ -24,6 +24,8 @@ export interface JobCardProps {
   onPause?: (id: string) => void;
   onResume?: (id: string) => void;
   onRetry?: (id: string) => void;
+  /** Asks for another link to the same file. */
+  onNewLink?: (id: string) => void;
   onDelete?: (id: string) => void;
   onOpenFolder?: () => void;
   onSelectFormat?: (id: string) => void;
@@ -51,6 +53,7 @@ function JobCardView({
   onPause,
   onResume,
   onRetry,
+  onNewLink,
   onDelete,
   onOpenFolder,
   onSelectFormat,
@@ -123,6 +126,7 @@ function JobCardView({
                 onToggleDetails={() => setDetailsOpen((prev) => !prev)}
                 onCancel={onCancel}
                 onRetry={onRetry}
+                onNewLink={onNewLink}
                 onDelete={onDelete}
                 onOpenFolder={onOpenFolder}
                 onShowFile={onShowFile}
@@ -131,7 +135,7 @@ function JobCardView({
             </div>
           </div>
 
-          <JobProgress job={job} onOpenSettings={onOpenSettings} />
+          <JobProgress job={job} onOpenSettings={onOpenSettings} onNewLink={onNewLink} />
           <JobQueueStatus
             job={job}
             queueEntry={queueEntry}

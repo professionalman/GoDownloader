@@ -14,6 +14,7 @@ interface JobListProps {
   onPause: (id: string) => void;
   onResume: (id: string) => void;
   onRetry: (id: string) => void;
+  onNewLink?: (id: string) => void;
   onDelete?: (id: string) => void;
   onOpenFolder: () => void;
   onShowFile?: (id: string) => void;
@@ -42,6 +43,7 @@ export function JobList(props: JobListProps) {
           onPause={props.onPause}
           onResume={props.onResume}
           onRetry={props.onRetry}
+          onNewLink={props.onNewLink}
           onDelete={props.onDelete}
           onOpenFolder={props.onOpenFolder}
           onShowFile={props.onShowFile}

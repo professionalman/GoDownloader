@@ -6,6 +6,7 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { FormatSelector } from './components/FormatSelector';
 import { TorrentFileSelector } from './components/TorrentFileSelector';
 import { DeleteConfirmDialog } from './components/DeleteConfirmDialog';
+import { NewLinkDialog } from './components/NewLinkDialog';
 import { ConfirmDialog, type ConfirmAction } from './components/ConfirmDialog';
 import { ShutdownDialog } from './components/ShutdownDialog';
 import { RecoveryBanner, hasRecoveryInterventions } from './components/RecoveryBanner';
@@ -28,7 +29,7 @@ import type {
 } from './types';
 import type { SettingsSection } from './settingsSections';
 import { formatBytes } from './downloadUi';
-import { canCancel, canPause, isEnded, removeJobs, upsertJob, upsertJobs } from './jobState';
+import { canCancel, canPause, canReplaceLink, isEnded, removeJobs, upsertJob, upsertJobs } from './jobState';
 import { useJobSelection } from './hooks/useJobSelection';
 import { useJobSync } from './hooks/useJobSync';
 import { useQueueRefresh } from './hooks/useQueueRefresh';
@@ -50,6 +51,7 @@ import {
   pauseJob,
   pickFolder,
   reorderQueue,
+  replaceJobLink,
   resumeJob,
   retryJob,
   selectFormat,
@@ -124,6 +126,7 @@ function App() {
   const [formatJobId, setFormatJobId] = useState<string | null>(null);
   const [torrentJobId, setTorrentJobId] = useState<string | null>(null);
   const [deleteJobId, setDeleteJobId] = useState<string | null>(null);
+  const [newLinkJobId, setNewLinkJobId] = useState<string | null>(null);
   const [browserFolder, setBrowserFolder] = useState('');
   const settingsLoadedRef = useRef(false);
   const { shutdownPlan, planShutdown } = useShutdownPlan(setError);
@@ -464,6 +467,14 @@ function App() {
     },
     [refreshQueue, updateJobs],
   );
+  const handleNewLink = useCallback(
+    async (id: string, link: string) => {
+      const updated = await replaceJobLink(id, link);
+      updateJobs((current) => upsertJob(current, updated));
+      refreshQueue();
+    },
+    [refreshQueue, updateJobs],
+  );
   const handleFormatSelected = useCallback(
     async (jobId: string, formatId: string, subtitleOptions?: SubtitleOptions) => {
       const updated = await selectFormat(jobId, formatId, subtitleOptions);
@@ -486,6 +497,11 @@ function App() {
   const formatJob = formatJobId ? jobs.find((j) => j.id === formatJobId) : null;
   const torrentJob = torrentJobId ? jobs.find((j) => j.id === torrentJobId) : null;
   const jobToDelete = deleteJobId ? jobs.find((j) => j.id === deleteJobId) : null;
+  const newLinkJob = newLinkJobId ? jobs.find((j) => j.id === newLinkJobId && canReplaceLink(j)) : null;
+  const newLinkSettled = newLinkJobId !== null && !newLinkJob;
+  useEffect(() => {
+    if (newLinkSettled) setNewLinkJobId(null); // otherwise the dialog would open again after the next failure
+  }, [newLinkSettled]);
 
   const shownError = error || (loadFailed && !loadFailureDismissed ? LOAD_FAILED : '');
   const dismissError = () => {
@@ -523,7 +539,7 @@ function App() {
 
   const secondsToShutdown = shutdownPlan?.secondsLeft ?? 0;
   const dialogOpen = Boolean(
-    settingsSection || question || formatJobId || torrentJobId || deleteJobId || secondsToShutdown > 0,
+    settingsSection || question || formatJobId || torrentJobId || deleteJobId || newLinkJob || secondsToShutdown > 0,
   );
 
   return (
@@ -581,6 +597,7 @@ function App() {
               onPause={handlePause}
               onResume={handleResume}
               onRetry={handleRetry}
+              onNewLink={setNewLinkJobId}
               onDelete={setDeleteJobId}
               onOpenFolder={handleOpenFolder}
               onShowFile={hasDesktopFiles() ? handleShowFile : undefined}
@@ -625,6 +642,8 @@ function App() {
       {jobToDelete && (
         <DeleteConfirmDialog job={jobToDelete} onConfirm={handleDelete} onClose={() => setDeleteJobId(null)} />
       )}
+
+      {newLinkJob && <NewLinkDialog job={newLinkJob} onConfirm={handleNewLink} onClose={() => setNewLinkJobId(null)} />}
 
       {confirmation && (
         <ConfirmDialog

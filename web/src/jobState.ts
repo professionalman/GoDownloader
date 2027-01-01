@@ -95,6 +95,11 @@ export function canPause(job: Job): boolean {
   return job.status === 'queued' || (job.status === 'downloading' && !job.mediaInfo?.isLive);
 }
 
+/** Only the built-in engine can continue a download from another link. */
+export function canReplaceLink(job: Job): boolean {
+  return job.type === 'download' && job.engine === 'native_http' && (job.status === 'paused' || job.status === 'failed');
+}
+
 export function isEnded(job: Job): boolean {
   return job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled';
 }

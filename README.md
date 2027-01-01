@@ -47,6 +47,10 @@ connection, a restart of the PC or a pause it continues where it stopped, when t
 arrives instead of the file, it tells you instead of saving the page. If a link does not work with the built-in engine, you
 can choose [aria2](https://aria2.github.io/) in **Settings → Direct Downloads**; you install and start aria2 yourself.
 
+**Expired links.** Some sites make links that work only for a while. If a download stops because of that, get a new link for
+the same file from the site, choose **Use a new link** at the download and paste it. GoDownloader makes sure that it is the
+same file and continues where it stopped.
+
 **FTP.** Links that begin with `ftp://` or `ftps://` work like web links, with several connections, pause and continue. If the
 server wants a user name and password, write them into the link: `ftp://name:password@server/file.zip`. GoDownloader stores
 them encrypted. Only `ftps://` is encrypted on the way: with `ftp://`, others in the same network could read the password and
@@ -81,6 +85,8 @@ torrents that it added itself.
 - **Order.** Downloads wait in a queue with three priorities. You decide how many run at the same time.
 - **Download times.** In **Settings → General** you can let GoDownloader download only at certain times, for example at night.
   Outside of them, downloads wait; **Start now** lets a single one run anyway.
+- **Notifications.** When a download is finished or has stopped, Windows tells you, unless you are looking at GoDownloader. You
+  can switch this off in **Settings → General**.
 - **Sleep and shutdown.** While something is downloaded and the PC is plugged in, it does not fall asleep. With **Shut down
   when finished** above the list, it shuts down after the last download. You have one minute to stop that.
 - **Speed and proxy.** You can limit the speed and set a proxy, for everything or for one download. GoDownloader can use the

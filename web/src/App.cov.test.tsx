@@ -99,7 +99,7 @@ vi.mock('./components/RecoveryBanner', async (orig) => {
 vi.mock('./api', () => {
   const names = [
     'getJobs', 'getSyncSnapshot', 'getAppVersion', 'getRecoverySummary', 'createJob', 'createBatchJobs', 'bulkAction',
-    'cancelJob', 'deleteJob', 'pauseJob', 'resumeJob', 'retryJob', 'getSettings', 'updateSettings', 'getQueueSnapshot',
+    'cancelJob', 'deleteJob', 'pauseJob', 'resumeJob', 'retryJob', 'replaceJobLink', 'getSettings', 'updateSettings', 'getQueueSnapshot',
     'reorderQueue', 'startTorrent', 'stopSeeding', 'openFolder', 'selectFormat', 'uploadTorrent', 'setJobPriority',
     'subscribeEvents', 'getCategories', 'hasDesktopFiles', 'pickFolder', 'showJobFile', 'hasAppUpdates',
     'getAppUpdateStatus', 'onFolderLink', 'hasShutdown', 'getShutdownPlan', 'setShutdownPlan', 'shutDownNow',
@@ -533,6 +533,38 @@ describe('App job actions', () => {
       expect(screen.queryByRole('alert')).toBeNull();
     }
     expect(screen.getByTestId('job-b')).toBeInTheDocument();
+  });
+
+  it('gives a download a new link, and closes the dialog when the download goes on without one', async () => {
+    const failed = { ...job('a', 'failed'), type: 'download', engine: 'native_http', updatedAt: '2027-01-02T10:00:00Z' };
+    m.getSyncSnapshot.mockResolvedValue(snapshot([failed, { ...failed, id: 'b', engine: 'aria2' }], 0));
+    await renderApp();
+    const dialog = () => screen.queryByRole('dialog', { name: 'Use a new link' });
+
+    act(() => props.DownloadsPanel.onNewLink('b')); // aria2 cannot do it
+    expect(dialog()).toBeNull();
+
+    act(() => props.DownloadsPanel.onNewLink('a'));
+    m.replaceJobLink.mockRejectedValueOnce(new Error('The link is not valid. Check it and try again.'));
+    m.replaceJobLink.mockResolvedValueOnce({ ...failed, status: 'queued', updatedAt: '2027-01-02T10:00:01Z' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'New link' }), { target: { value: 'https://e/new' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Continue download' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The link is not valid. Check it and try again.');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue download' }));
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(m.replaceJobLink.mock.calls).toEqual([['a', 'https://e/new'], ['a', 'https://e/new']]);
+    expect(screen.getByTestId('job-a')).toHaveTextContent('a:queued');
+
+    const event = (status: string, second: number) =>
+      act(() => latestSub().options.onEvent('job.updated', { ...failed, status, updatedAt: `2027-01-02T10:00:0${second}Z` } as Job, second));
+    event('failed', 2);
+    act(() => props.DownloadsPanel.onNewLink('a'));
+    expect(dialog()).not.toBeNull();
+    event('downloading', 3);
+    await waitFor(() => expect(dialog()).toBeNull());
+    event('failed', 4);
+    expect(screen.getByTestId('job-a')).toHaveTextContent('a:failed');
+    expect(dialog()).toBeNull();
   });
 
   it('selects a format through the format selector and handles failures', async () => {

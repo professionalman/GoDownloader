@@ -135,6 +135,10 @@ export async function retryJob(id: string): Promise<Job> {
   return getBackendClient().jobs.retryJob(id);
 }
 
+export async function replaceJobLink(id: string, link: string): Promise<Job> {
+  return getBackendClient().jobs.replaceJobLink(id, link);
+}
+
 export async function cancelJob(id: string): Promise<Job> {
   return getBackendClient().jobs.cancelJob(id);
 }
@@ -489,6 +493,11 @@ export async function setAutostart(enabled: boolean): Promise<DesktopPreferences
 export async function setKeepAwake(enabled: boolean): Promise<DesktopPreferences | null> {
   const ops = getBackendClient().desktopPreferences;
   return ops ? ops.setKeepAwake(enabled) : null;
+}
+
+export async function setNotifications(enabled: boolean): Promise<DesktopPreferences | null> {
+  const ops = getBackendClient().desktopPreferences;
+  return ops ? ops.setNotifications(enabled) : null;
 }
 
 // ----------------------------------------------------------------------------

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Check, Copy, MoreVertical } from 'lucide-react';
 import type { Job } from '../../types';
+import { canReplaceLink } from '../../jobState';
 
 interface JobActionsMenuProps {
   job: Job;
@@ -8,6 +9,8 @@ interface JobActionsMenuProps {
   onToggleDetails: () => void;
   onCancel?: (id: string) => void;
   onRetry?: (id: string) => void;
+  /** Asks for another link to the same file. */
+  onNewLink?: (id: string) => void;
   onDelete?: (id: string) => void;
   onOpenFolder?: () => void;
   onShowFile?: (id: string) => void;
@@ -20,6 +23,7 @@ export function JobActionsMenu({
   onToggleDetails,
   onCancel,
   onRetry,
+  onNewLink,
   onDelete,
   onOpenFolder,
   onShowFile,
@@ -148,6 +152,20 @@ export function JobActionsMenu({
               }}
             >
               Retry
+            </button>
+          )}
+
+          {onNewLink && canReplaceLink(job) && (
+            <button
+              type="button"
+              role="menuitem"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-foreground hover:bg-surface focus-visible:bg-surface focus-visible:outline-none"
+              onClick={() => {
+                closeMenu();
+                onNewLink(job.id);
+              }}
+            >
+              Use a new link
             </button>
           )}
 

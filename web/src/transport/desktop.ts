@@ -278,6 +278,11 @@ class DesktopJobsOperations implements JobsOperations {
     return res as unknown as Job;
   }
 
+  async replaceJobLink(id: string, link: string): Promise<Job> {
+    const res = await DesktopService.ReplaceJobLink(id, link).catch(wrapIpcError);
+    return res as unknown as Job;
+  }
+
   async cancelJob(id: string): Promise<Job> {
     const res = await DesktopService.CancelJob(id).catch(wrapIpcError);
     return res as unknown as Job;
@@ -601,6 +606,11 @@ class DesktopPreferencesOperationsImpl implements DesktopPreferencesOperations {
 
   async setKeepAwake(enabled: boolean): Promise<DesktopPreferences> {
     const res = await DesktopService.SetKeepAwake(enabled).catch(wrapIpcError);
+    return res as unknown as DesktopPreferences;
+  }
+
+  async setNotifications(enabled: boolean): Promise<DesktopPreferences> {
+    const res = await DesktopService.SetNotifications(enabled).catch(wrapIpcError);
     return res as unknown as DesktopPreferences;
   }
 }

@@ -11,6 +11,7 @@ vi.mock('@wailsio/runtime', () => ({
 vi.mock('../bindings/downloader/cmd/desktop/desktopservice', () => {
   const names = [
     'GetJobs', 'GetJob', 'GetRecoverySummary', 'CreateJob', 'CreateBatchJobs', 'PauseJob', 'ResumeJob', 'RetryJob',
+    'ReplaceJobLink', 'SetNotifications',
     'CancelJob', 'DeleteJob', 'BulkAction', 'SetJobPriority', 'SelectFormat', 'UploadTorrent', 'GetTorrentFiles',
     'StartTorrent', 'StopSeeding', 'GetCapabilities', 'ResolveCapabilities', 'GetJobCapabilities', 'UpdateJobNetwork',
     'AddTorrentTrackers', 'UpdateSeedingPolicy', 'OpenFolder', 'GetQueueSnapshot', 'ReorderQueue', 'GetSettings',
@@ -74,12 +75,14 @@ describe('DesktopBackendClient IPC mapping', () => {
     { name: 'browsers.setConnected', ipc: 'SetBrowserConnected', call: () => client.browsers.setConnected('edge', true), args: ['edge', true] },
     { name: 'browsers.openExtensionFolder', ipc: 'OpenExtensionFolder', call: () => client.browsers.openExtensionFolder(), args: [] },
     { name: 'desktopPreferences.setKeepAwake', ipc: 'SetKeepAwake', call: () => client.desktopPreferences.setKeepAwake(true), args: [true] },
+    { name: 'desktopPreferences.setNotifications', ipc: 'SetNotifications', call: () => client.desktopPreferences.setNotifications(false), args: [false] },
     { name: 'shutdown.getPlan', ipc: 'GetShutdownPlan', call: () => client.shutdown.getPlan(), args: [] },
     { name: 'shutdown.setPlan', ipc: 'SetShutdownPlan', call: () => client.shutdown.setPlan(true), args: [true] },
     { name: 'shutdown.shutDownNow', ipc: 'ShutDownNow', call: () => client.shutdown.shutDownNow(), args: [] },
     { name: 'jobs.pauseJob', ipc: 'PauseJob', call: () => client.jobs.pauseJob('j'), args: ['j'] },
     { name: 'jobs.resumeJob', ipc: 'ResumeJob', call: () => client.jobs.resumeJob('j'), args: ['j'] },
     { name: 'jobs.retryJob', ipc: 'RetryJob', call: () => client.jobs.retryJob('j'), args: ['j'] },
+    { name: 'jobs.replaceJobLink', ipc: 'ReplaceJobLink', call: () => client.jobs.replaceJobLink('j', 'https://e/new'), args: ['j', 'https://e/new'] },
     { name: 'jobs.cancelJob', ipc: 'CancelJob', call: () => client.jobs.cancelJob('j'), args: ['j'] },
     { name: 'jobs.deleteJob', ipc: 'DeleteJob', call: () => client.jobs.deleteJob('j', true), args: ['j', true] },
     {

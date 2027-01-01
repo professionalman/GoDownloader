@@ -54,6 +54,7 @@ describe('api facade delegation', () => {
     { fn: () => api.pauseJob('j'), domain: 'jobs', method: 'pauseJob', args: ['j'] },
     { fn: () => api.resumeJob('j'), domain: 'jobs', method: 'resumeJob', args: ['j'] },
     { fn: () => api.retryJob('j'), domain: 'jobs', method: 'retryJob', args: ['j'] },
+    { fn: () => api.replaceJobLink('j', 'l'), domain: 'jobs', method: 'replaceJobLink', args: ['j', 'l'] },
     { fn: () => api.cancelJob('j'), domain: 'jobs', method: 'cancelJob', args: ['j'] },
     { fn: () => api.deleteJob('j', true), domain: 'jobs', method: 'deleteJob', args: ['j', true] },
     { fn: () => api.selectFormat('j', 'f'), domain: 'jobs', method: 'selectFormat', args: ['j', 'f', undefined] },
@@ -104,6 +105,7 @@ describe('api facade delegation', () => {
     { fn: () => api.setCloseToTray(true), domain: 'desktopPreferences', method: 'setCloseToTray', args: [true] },
     { fn: () => api.setAutostart(false), domain: 'desktopPreferences', method: 'setAutostart', args: [false] },
     { fn: () => api.setKeepAwake(false), domain: 'desktopPreferences', method: 'setKeepAwake', args: [false] },
+    { fn: () => api.setNotifications(false), domain: 'desktopPreferences', method: 'setNotifications', args: [false] },
     { fn: () => api.getShutdownPlan(), domain: 'shutdown', method: 'getPlan', args: [] },
     { fn: () => api.setShutdownPlan(true), domain: 'shutdown', method: 'setPlan', args: [true] },
     { fn: () => api.shutDownNow(), domain: 'shutdown', method: 'shutDownNow', args: [] },
@@ -161,6 +163,7 @@ describe('api optional capabilities', () => {
     await expect(api.setCloseToTray(true)).resolves.toBeNull();
     await expect(api.setAutostart(true)).resolves.toBeNull();
     await expect(api.setKeepAwake(true)).resolves.toBeNull();
+    await expect(api.setNotifications(true)).resolves.toBeNull();
     await expect(api.exportSupportBundle()).resolves.toBeNull();
   });
 

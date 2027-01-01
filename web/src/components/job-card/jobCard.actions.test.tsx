@@ -89,6 +89,19 @@ describe('what a card says', () => {
     expect(onOpenSettings).toHaveBeenCalledWith('storage');
   });
 
+  it('offers a new link when the old one has expired', async () => {
+    const error = 'The server refused access to the file (403). The link may have expired or may need a sign-in.';
+    const onNewLink = vi.fn();
+    const { rerender } = render(card({ status: 'failed', error }, { onNewLink }));
+    await userEvent.click(screen.getByRole('button', { name: 'Use a new link' }));
+    expect(onNewLink.mock.calls).toEqual([['job-1']]);
+
+    rerender(card({ status: 'failed', error, engine: 'aria2' }, { onNewLink }));
+    expect(screen.queryByRole('button', { name: 'Use a new link' })).not.toBeInTheDocument();
+    rerender(card({ status: 'failed', error: 'The server reported an error (503).' }, { onNewLink }));
+    expect(screen.queryByRole('button', { name: 'Use a new link' })).not.toBeInTheDocument();
+  });
+
   it('offers to set up qBittorrent on a queued torrent that waits for it', () => {
     const onOpenSettings = vi.fn();
     const error = 'Waiting for qBittorrent: qBittorrent is not reachable at http://localhost:8081. GoDownloader retries automatically.';
@@ -216,6 +229,26 @@ describe('the menu', () => {
     await user.keyboard('{Enter}{Enter}');
     await waitFor(() => expect(onCancel).toHaveBeenCalledWith('job-1'));
     expect(trigger).toHaveFocus();
+  });
+
+  it.each([
+    ['a paused download', { status: 'paused' as const }, true],
+    ['a failed download', { status: 'failed' as const }, true],
+    ['a running download', { status: 'downloading' as const }, false],
+    ['a waiting download', { status: 'queued' as const }, false],
+    ['a download of aria2', { status: 'paused' as const, engine: 'aria2' }, false],
+    ['a video', { status: 'failed' as const, type: 'media', engine: 'ytdlp' }, false],
+    ['a torrent', { status: 'paused' as const, type: 'torrent', engine: 'torrent' }, false],
+  ])('offers a new link for %s: %o %s', async (_, job, offered) => {
+    const onNewLink = vi.fn();
+    render(card(job, { onNewLink }));
+    await userEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const item = screen.queryByRole('menuitem', { name: 'Use a new link' });
+    expect(item !== null).toBe(offered);
+    if (!item) return;
+    await userEvent.click(item);
+    expect(onNewLink.mock.calls).toEqual([['job-1']]);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
 
   it('names the step before Delete', () => {

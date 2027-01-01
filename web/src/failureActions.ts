@@ -60,6 +60,17 @@ const RULES: readonly Rule[] = [
   },
 ];
 
+/** Problems of a link that has expired, or of the new link that was given for one. */
+export const LINK_TEXTS: readonly string[] = [
+  'The server refused access to the file (403)',
+  'The file was not found on the server (',
+  'The server asks for a sign-in (401)',
+  'The server sent a web page instead of the file',
+  'The server did not accept the user name and password (',
+  'The new link leads to a different file',
+  'The server of the new link does not let a download continue',
+];
+
 export const FAILURE_TEXTS: readonly string[] = RULES.flatMap((rule) => rule.texts);
 export const FAILURE_CODES: readonly string[] = RULES.flatMap((rule) => rule.codes ?? []);
 
@@ -69,4 +80,9 @@ export function failureAction(text: string, code?: string): FailureAction | null
     RULES.find(({ codes }) => code !== undefined && codes?.includes(code)) ??
     RULES.find(({ texts }) => texts.some((part) => text.includes(part)));
   return rule ? { label: rule.label, section: rule.section } : null;
+}
+
+/** Whether another link to the same file can help a download that stopped with this text. */
+export function newLinkHelps(text: string): boolean {
+  return LINK_TEXTS.some((part) => text.includes(part));
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { errorText } from './downloadUi';
-import { FAILURE_CODES, FAILURE_TEXTS, failureAction } from './failureActions';
+import { FAILURE_CODES, FAILURE_TEXTS, LINK_TEXTS, failureAction, newLinkHelps } from './failureActions';
 
 const { readFileSync } = await vi.importActual<{ readFileSync: (path: string, encoding: 'utf8') => string }>('node:fs');
 
@@ -13,13 +13,15 @@ const goSources = [
   'engine/qbittorrent/client.go',
   'engine/ytdlp/analyzer.go',
   'engine/nativehttp/errors.go',
+  'engine/nativehttp/ftp.go',
+  'engine/nativehttp/samefile.go',
   'storage/user_text.go',
 ]
   .map((file) => readFileSync(`../internal/${file}`, 'utf8'))
   .join('\n');
 
 describe('failureActions', () => {
-  it.each([...FAILURE_TEXTS])('the backend still says: %s', (text) => {
+  it.each([...FAILURE_TEXTS, ...LINK_TEXTS])('the backend still says: %s', (text) => {
     expect(goSources).toContain(text);
   });
 
@@ -54,6 +56,24 @@ describe('failureActions', () => {
     'No network connection. GoDownloader continues as soon as it is back.',
   ])('offers no button for: %s', (text) => {
     expect(failureAction(text)).toBeNull();
+  });
+
+  it.each([
+    'The server refused access to the file (403). The link may have expired or may need a sign-in. The part already downloaded is kept.',
+    'The file was not found on the server (410).',
+    'The server sent a web page instead of the file. The link may have expired or may need you to sign in.',
+    'The new link leads to a different file. The part already downloaded is kept.',
+  ])('another link helps after: %s', (text) => {
+    expect(newLinkHelps(text)).toBe(true);
+    expect(failureAction(text)).toBeNull();
+  });
+
+  it.each([
+    'The server reported an error (503).',
+    'The proxy did not accept the user name and password. Check Settings > Network.',
+    'There is not enough space on the drive.',
+  ])('another link does not help after: %s', (text) => {
+    expect(newLinkHelps(text)).toBe(false);
   });
 
   it('prefers the code of an error to its text', () => {

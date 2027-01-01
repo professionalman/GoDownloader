@@ -242,6 +242,15 @@ class HttpJobsOperations implements JobsOperations {
     return handleResponse<Job>(res);
   }
 
+  async replaceJobLink(id: string, link: string): Promise<Job> {
+    const res = await authFetch(`${API_BASE}/jobs/${id}/link`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source: link }),
+    });
+    return handleResponse<Job>(res);
+  }
+
   async cancelJob(id: string): Promise<Job> {
     const res = await authFetch(`${API_BASE}/jobs/${id}/cancel`, { method: 'POST' });
     return handleResponse<Job>(res);

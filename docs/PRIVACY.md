@@ -69,6 +69,10 @@ you sign out of Windows (a "roaming" profile).
 - **Unfinished downloads**, and the installers of updates. When a file will be saved to another drive, its unfinished part can
   also be there, in a hidden folder `.godownloader` next to your downloads.
 
+Notifications about downloads contain their names. Windows keeps them in its notification centre until you remove them; you can
+switch them off in Settings → General. For them, GoDownloader is entered in the registry of Windows with its name and icon.
+Uninstalling removes this entry.
+
 Finished files get the Windows mark "from the internet" with the name of the server they came from (not the whole link).
 
 WebView2, which draws the window, keeps its own files in `%APPDATA%\GoDownloader.exe`.

@@ -169,6 +169,13 @@ describe('HttpBackendClient request mapping', () => {
     { name: 'jobs.pauseJob', call: () => client.jobs.pauseJob('j1'), url: '/api/v1/jobs/j1/pause', method: 'POST' },
     { name: 'jobs.resumeJob', call: () => client.jobs.resumeJob('j1'), url: '/api/v1/jobs/j1/resume', method: 'POST' },
     { name: 'jobs.retryJob', call: () => client.jobs.retryJob('j1'), url: '/api/v1/jobs/j1/retry', method: 'POST' },
+    {
+      name: 'jobs.replaceJobLink',
+      call: () => client.jobs.replaceJobLink('j1', 'https://e/new?a=1&b=2'),
+      url: '/api/v1/jobs/j1/link',
+      method: 'PUT',
+      body: { source: 'https://e/new?a=1&b=2' },
+    },
     { name: 'jobs.cancelJob', call: () => client.jobs.cancelJob('j1'), url: '/api/v1/jobs/j1/cancel', method: 'POST' },
     {
       name: 'jobs.deleteJob encodes the id',

@@ -29,6 +29,7 @@ import {
   setCloseToTray,
   setAutostart,
   setKeepAwake,
+  setNotifications,
   hasSupportBundle,
   exportSupportBundle,
   hasManagedToolSupport,
@@ -399,7 +400,7 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
                   <div className="space-y-4 pt-3 border-t border-border">
                     <div>
                       <h4 className="text-sm font-semibold tracking-tight">Desktop Integration</h4>
-                      <p className="mt-0.5 text-xs text-muted-foreground">Manage window close behavior, system startup and sleep.</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">Manage window close behavior, system startup, sleep and notifications.</p>
                     </div>
 
                     {desktopError && (
@@ -429,6 +430,13 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
                         checked={desktopPrefs.keepAwake}
                         disabled={desktopLoading || saving}
                         onChange={(on) => void changeDesktopPrefs(() => setKeepAwake(on), 'Failed to update the setting that keeps the PC awake')}
+                      />
+                      <SettingSwitch
+                        label="Show a notification when a download ends"
+                        hint="Windows tells you when a download is finished or has stopped, unless you are looking at GoDownloader."
+                        checked={desktopPrefs.notifications}
+                        disabled={desktopLoading || saving}
+                        onChange={(on) => void changeDesktopPrefs(() => setNotifications(on), 'Failed to update the notification setting')}
                       />
                     </div>
                   </div>

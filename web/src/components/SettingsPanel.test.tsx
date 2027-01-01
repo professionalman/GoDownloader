@@ -12,6 +12,7 @@ vi.mock('../api', () => ({
   setCloseToTray: vi.fn(),
   setAutostart: vi.fn(),
   setKeepAwake: vi.fn(),
+  setNotifications: vi.fn(),
   hasSupportBundle: vi.fn(),
   hasBrowserConnections: () => false,
   exportSupportBundle: vi.fn(),
@@ -97,6 +98,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
       closeToTray: true,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -117,11 +119,13 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
       closeToTray: true,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
     vi.mocked(api.setCloseToTray).mockResolvedValue({
       closeToTray: false,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -144,6 +148,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
       closeToTray: true,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
     vi.mocked(api.setCloseToTray).mockRejectedValue(new Error('Failed to persist setting to database'));
 
@@ -166,11 +171,13 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
       closeToTray: true,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
     vi.mocked(api.setAutostart).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: true,
       keepAwake: false,
+      notifications: true,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -193,11 +200,13 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
       closeToTray: true,
       autostartEnabled: true,
       keepAwake: false,
+      notifications: true,
     });
     vi.mocked(api.setAutostart).mockResolvedValue({
       closeToTray: true,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
 
     render(<SettingsPanel {...defaultProps} />);
@@ -221,6 +230,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
       closeToTray: true,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
     vi.mocked(api.setAutostart).mockRejectedValue(new Error('Access is denied to registry'));
 
@@ -240,7 +250,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
   });
 
   it('keeps the PC awake or not, saved at once', async () => {
-    const prefs = { closeToTray: true, autostartEnabled: false, keepAwake: true };
+    const prefs = { closeToTray: true, autostartEnabled: false, keepAwake: true, notifications: true };
     vi.mocked(api.getDesktopPreferences).mockResolvedValue(prefs);
     vi.mocked(api.setKeepAwake).mockResolvedValue({ ...prefs, keepAwake: false });
     render(<SettingsPanel {...defaultProps} />);
@@ -258,8 +268,27 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
     expect(screen.getByLabelText('Close to tray')).toBeChecked();
   });
 
+  it('switches the notifications off and on, saved at once', async () => {
+    const prefs = { closeToTray: true, autostartEnabled: false, keepAwake: true, notifications: true };
+    vi.mocked(api.getDesktopPreferences).mockResolvedValue(prefs);
+    vi.mocked(api.setNotifications).mockImplementation(async (notifications) => ({ ...prefs, notifications }));
+    render(<SettingsPanel {...defaultProps} />);
+
+    const notifications = await screen.findByRole('checkbox', { name: 'Show a notification when a download ends' });
+    expect(notifications).toBeChecked();
+    expect(notifications).toHaveAccessibleDescription(
+      'Windows tells you when a download is finished or has stopped, unless you are looking at GoDownloader.',
+    );
+    fireEvent.click(notifications);
+    await waitFor(() => expect(notifications).not.toBeChecked());
+    fireEvent.click(notifications);
+    await waitFor(() => expect(notifications).toBeChecked());
+    expect(vi.mocked(api.setNotifications).mock.calls).toEqual([[false], [true]]);
+    expect(defaultProps.onSave).not.toHaveBeenCalled();
+  });
+
   it('says why the PC cannot be kept awake and shows what is really set', async () => {
-    vi.mocked(api.getDesktopPreferences).mockResolvedValue({ closeToTray: true, autostartEnabled: false, keepAwake: false });
+    vi.mocked(api.getDesktopPreferences).mockResolvedValue({ closeToTray: true, autostartEnabled: false, keepAwake: false, notifications: true });
     vi.mocked(api.setKeepAwake).mockRejectedValue(new Error('The setting could not be stored.'));
     render(<SettingsPanel {...defaultProps} />);
 
@@ -274,6 +303,7 @@ describe('SettingsPanel Desktop Preferences Integration', () => {
       closeToTray: true,
       autostartEnabled: false,
       keepAwake: false,
+      notifications: true,
     });
 
     render(<SettingsPanel {...defaultProps} />);

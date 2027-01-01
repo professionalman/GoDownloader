@@ -29,7 +29,11 @@ type begunDownload struct {
 
 func beginDownload(t *testing.T, content []byte, connections int, part int64) *begunDownload {
 	t.Helper()
-	old := &fileServer{content: content, etag: `"old"`, slow: true}
+	return beginDownloadFrom(t, &fileServer{content: content, etag: `"old"`, slow: true}, connections, part)
+}
+
+func beginDownloadFrom(t *testing.T, old *fileServer, connections int, part int64) *begunDownload {
+	t.Helper()
 	srv := httptest.NewServer(old)
 	t.Cleanup(srv.Close)
 	d := &begunDownload{j: multiJob("job_link", srv.URL+"/file.bin?until=noon", connections), dir: t.TempDir()}
@@ -105,6 +109,11 @@ func TestWrongNewLinkCostsNothing(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html>This link has expired</html>"))
 	})
+	always := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { // the beginning, whatever it was asked for
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes 0-%d/%d", len(content)-1, len(content)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(content)
+	})
 	const different, stops = "The new link leads to a different file.", "The server of the new link does not let a download continue."
 	for _, connections := range []int{1, 3} {
 		t.Run(strconv.Itoa(connections), func(t *testing.T) {
@@ -129,6 +138,7 @@ func TestWrongNewLinkCostsNothing(t *testing.T) {
 				{"a shorter file", &fileServer{content: content[:1000], etag: `"new"`}, different},
 				{"a longer file without ranges", &fileServer{content: append(bytes.Clone(content), 1), etag: `"new"`, noRanges: true}, different},
 				{"no ranges", &fileServer{content: content, etag: `"new"`, noRanges: true}, stops},
+				{"ranges from another place", always, stops},
 				{"a page", page, errWebPage.Error()},
 				{"nothing", &fileServer{status: http.StatusNotFound}, "The file was not found on the server (404)."},
 			} {
@@ -144,6 +154,24 @@ func TestWrongNewLinkCostsNothing(t *testing.T) {
 			}
 			mustComplete(t, d.with(t, &fileServer{content: content, etag: `"new"`}), content)
 		})
+	}
+}
+
+// The old server could not continue the download. Another one can.
+func TestNewLinkAfterAServerWithoutRanges(t *testing.T) {
+	t.Parallel()
+	content := randomBytes(t, 8<<20)
+	d := beginDownloadFrom(t, &fileServer{content: content, etag: `"old"`, slow: true, noRanges: true}, 3, 3<<20)
+	wrong := &fileServer{content: randomBytes(t, len(content)), etag: `"new"`}
+	if s := d.with(t, wrong); s.Status != job.StatusFailed || s.Error != "The new link leads to a different file."+keptNotice {
+		t.Fatalf("%+v", s)
+	}
+	right := &fileServer{content: content, etag: `"new"`}
+	mustComplete(t, d.with(t, right), content)
+	for i, h := range right.headers() {
+		if h.Get("Range") == "" {
+			t.Errorf("request %d asks for the whole file", i)
+		}
 	}
 }
 

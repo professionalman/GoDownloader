@@ -76,6 +76,8 @@ export interface JobsOperations {
   pauseJob(id: string): Promise<Job>;
   resumeJob(id: string): Promise<Job>;
   retryJob(id: string): Promise<Job>;
+  /** Gives a paused or failed download another link to the same file and lets it continue. */
+  replaceJobLink(id: string, link: string): Promise<Job>;
   cancelJob(id: string): Promise<Job>;
   deleteJob(id: string, deleteFiles: boolean): Promise<void>;
   bulkAction(
@@ -195,6 +197,8 @@ export interface DesktopPreferences {
   autostartEnabled: boolean;
   /** The PC does not go to sleep while something is downloaded. */
   keepAwake: boolean;
+  /** Windows tells how downloads ended while the window is not in front. */
+  notifications: boolean;
 }
 
 /** Domain: Desktop OS and lifecycle preferences */
@@ -203,6 +207,7 @@ export interface DesktopPreferencesOperations {
   setCloseToTray(enabled: boolean): Promise<DesktopPreferences>;
   setAutostart(enabled: boolean): Promise<DesktopPreferences>;
   setKeepAwake(enabled: boolean): Promise<DesktopPreferences>;
+  setNotifications(enabled: boolean): Promise<DesktopPreferences>;
 }
 
 /** Whether the PC is shut down when all downloads are finished. */

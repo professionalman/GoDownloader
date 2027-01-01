@@ -42,6 +42,7 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 | `DELETE` | `/api/v1/jobs/{id}` | Delete a job (with optional file removal) |
 | `POST` | `/api/v1/jobs/{id}/run-now` | Start a waiting job before the others |
 | `PUT` | `/api/v1/jobs/{id}/priority` | Change priority lane |
+| `PUT` | `/api/v1/jobs/{id}/link` | Continue a paused or failed file download with another link to the same file: `{"source": "https://…"}` |
 | `GET` | `/api/v1/jobs/recovery-summary` | What was recovered at the last start |
 
 ### Torrents
@@ -101,6 +102,9 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 | `GET` | `/api/v1/settings` | Get current settings |
 | `PUT` | `/api/v1/settings` | Update settings |
 | `GET` | `/api/v1/config` | Default download folder of the server |
+| `POST` | `/api/v1/open-folder` | Open that folder on the PC of the server |
+| `GET` | `/api/v1/sync/snapshot` | Jobs, queue and event position in one answer |
+| `GET` | `/api/v1/events` | SSE stream for live updates |
 
 `network.directEngine` and `network.torrentEngine` in the settings choose the engine for new downloads; existing ones keep
 theirs.
@@ -120,9 +124,6 @@ Automatic means the built-in torrent engine, except when qBittorrent is already 
 is set, a qBittorrent connection is saved, or a torrent in the list was added with qBittorrent. This is checked at the start.
 The read-only field `torrentEngineAutomatic` says which one it is now. The built-in torrent engine uses the proxy of the
 settings or of the job (HTTP or SOCKS5); qBittorrent uses its own.
-| `POST` | `/api/v1/open-folder` | Open that folder on the PC of the server |
-| `GET` | `/api/v1/sync/snapshot` | Jobs, queue and event position in one answer |
-| `GET` | `/api/v1/events` | SSE stream for live updates |
 
 ---
 

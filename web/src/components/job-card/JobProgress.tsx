@@ -16,9 +16,10 @@ import { JobMessage } from './JobMessage';
 interface JobProgressProps {
   job: Job;
   onOpenSettings?: (section: SettingsSection) => void;
+  onNewLink?: (id: string) => void;
 }
 
-export function JobProgress({ job, onOpenSettings }: JobProgressProps) {
+export function JobProgress({ job, onOpenSettings, onNewLink }: JobProgressProps) {
   const isDownloading = job.status === 'downloading';
   const isPaused = job.status === 'paused';
   const continuesLater = job.status === 'queued' && job.completedBytes > 0;
@@ -133,7 +134,7 @@ export function JobProgress({ job, onOpenSettings }: JobProgressProps) {
 
       {/* A job that is not failed carries what it is waiting for in job.error. JobQueueStatus shows it for queued ones. */}
       {!isCompleted && job.status !== 'queued' && job.status !== 'cancelled' && (
-        <JobMessage job={job} onOpenSettings={onOpenSettings} />
+        <JobMessage job={job} onOpenSettings={onOpenSettings} onNewLink={onNewLink} />
       )}
     </div>
   );
