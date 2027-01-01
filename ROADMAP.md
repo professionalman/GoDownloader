@@ -288,7 +288,7 @@ Browser extension
   → existing GoDownloader instance
 ```
 
-The first scope is explicit user capture, with Chromium-family browsers first and Firefox as a separate integration path. Automatic interception is deferred.
+The first scope is explicit user capture, with Chromium-family browsers first and Firefox as a separate integration path. Since V0.9.12 the extension also takes over the downloads of the browser; the owner decided that this is on by default.
 
 ## Update and Release Track
 
@@ -394,7 +394,7 @@ No fixed semantic version is assigned until the corresponding capability or plat
 - **PARALLEL:** Linux Stable acceptance.
 - **CONDITIONAL:** Private qB on additional operating systems.
 - **CONDITIONAL:** Managed FFmpeg on additional operating systems.
-- **DEFERRED:** automatic browser interception.
+- **DONE EARLY:** taking over the downloads of Chromium browsers, with V0.9.12.
 
 ## Migration and Rollback Principles
 
@@ -450,7 +450,7 @@ The following remains outside the near-term roadmap:
 - portable mode;
 - HTTP/3;
 - native Digest/NTLM unless measured need justifies it;
-- automatic global browser interception;
+- taking over downloads without the browser extension;
 - cloud or Telegram automation;
 - advanced media-library/channel product work;
 - CPU-affinity work without profiling evidence; and

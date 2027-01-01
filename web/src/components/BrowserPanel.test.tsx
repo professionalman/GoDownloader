@@ -56,6 +56,7 @@ describe('Settings > Browser', () => {
     expect(screen.getByRole('checkbox', { name: 'Microsoft Edge' })).toBeChecked();
     expect(screen.queryByText('chrome://extensions')).not.toBeInTheDocument();
     expect(screen.getByText(folder)).toBeInTheDocument();
+    expect(screen.getByText(/takes over the files that you download in this browser.*To turn this off/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Microsoft Edge' }));
     await waitFor(() => expect(screen.queryByText('edge://extensions')).not.toBeInTheDocument());
