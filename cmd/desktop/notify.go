@@ -23,13 +23,17 @@ const notifyDelay = 3 * time.Second
 // namesShown is how many downloads one notification names.
 const namesShown = 3
 
+// clearLimit is how long the end of the program may wait for Windows to remove the notifications.
+const clearLimit = time.Second
+
 // notifier tells the user with notifications of Windows how downloads ended, while the user does not look at the window.
 type notifier struct {
 	wanted   atomic.Bool
 	looking  func() bool // the user looks at the window
 	show     func(toast.Toast) error
-	open     func()          // shows the window
-	showFile func(id string) // shows the file of a download in its folder
+	clear    func(limit time.Duration) error // removes what was shown
+	open     func()                          // shows the window
+	showFile func(id string)                 // shows the file of a download in its folder
 	delay    time.Duration
 
 	// Only used by Run.
@@ -48,7 +52,7 @@ func notifyAboutDownloads(core *app.App, dataRoot string, lifecycle *DesktopLife
 		log.Printf("Desktop: no notifications: %v", err)
 		return nil
 	}
-	n := newNotifier(lifecycle.UserLooks, windows.Show, lifecycle.ShowMainWindow, func(id string) {
+	n := newNotifier(lifecycle.UserLooks, windows.Show, windows.Clear, lifecycle.ShowMainWindow, func(id string) {
 		if err := showFile(id); err != nil {
 			lifecycle.ShowMainWindow() // it was moved or deleted
 		}
@@ -59,8 +63,19 @@ func notifyAboutDownloads(core *app.App, dataRoot string, lifecycle *DesktopLife
 	return n
 }
 
-func newNotifier(looking func() bool, show func(toast.Toast) error, open func(), showFile func(id string)) *notifier {
-	return &notifier{looking: looking, show: show, open: open, showFile: showFile, delay: notifyDelay, status: map[string]job.JobStatus{}}
+func newNotifier(looking func() bool, show func(toast.Toast) error, clear func(time.Duration) error, open func(), showFile func(id string)) *notifier {
+	return &notifier{looking: looking, show: show, clear: clear, open: open, showFile: showFile, delay: notifyDelay, status: map[string]job.JobStatus{}}
+}
+
+// Close removes the notifications when the program ends, because nothing would answer a click on them.
+func (n *notifier) Close() {
+	if n == nil {
+		return
+	}
+	n.wanted.Store(false)
+	if err := n.clear(clearLimit); err != nil {
+		log.Printf("Desktop: the notifications were not removed: %v", err)
+	}
 }
 
 // Run tells the user about events until ctx or events end.

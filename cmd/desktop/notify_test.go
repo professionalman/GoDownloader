@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ func newNotifierTest(t *testing.T) *notifierTest {
 	n := &notifierTest{events: make(chan job.Event), shown: make(chan toast.Toast, 10), actions: make(chan string, 10)}
 	n.notifier = newNotifier(func() bool { return n.looks },
 		func(t toast.Toast) error { n.shown <- t; return nil },
+		func(time.Duration) error { n.actions <- "clear"; return errors.New("Windows is busy") },
 		func() { n.actions <- "window" }, func(id string) { n.actions <- "file of " + id })
 	n.delay = 50 * time.Millisecond
 	n.wanted.Store(true)
@@ -114,4 +116,17 @@ func TestNoNotification(t *testing.T) {
 	n.looks = true
 	n.send("seen", job.StatusCompleted)
 	n.expect(t, "", "")
+}
+
+func TestNotificationsGoWithTheProgram(t *testing.T) {
+	n := newNotifierTest(t)
+	n.send("a", job.StatusCompleted)
+	n.expect(t, "Download finished", "a.zip")
+	n.Close()
+	n.send("b", job.StatusCompleted)
+	if got := <-n.actions; got != "clear" {
+		t.Errorf("the end of the program does %q", got)
+	}
+	n.expect(t, "", "")
+	(*notifier)(nil).Close() // Windows did not accept notifications
 }

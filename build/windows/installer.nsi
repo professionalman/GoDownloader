@@ -226,6 +226,19 @@ un_lock_held:
 un_lock_not_found:
 FunctionEnd
 
+; Removes the profile of WebView2, which draws the window. Wails names its folder after the program. WebView2 may still be
+; closing its files for a moment after the program has ended, so it is tried for five seconds.
+Function un.RemoveWebViewProfile
+    ${For} $R0 1 10
+        RMDir /r "$APPDATA\GoDownloader.exe\EBWebView"
+        ${IfNot} ${FileExists} "$APPDATA\GoDownloader.exe\EBWebView\*.*"
+            ${ExitFor}
+        ${EndIf}
+        Sleep 500
+    ${Next}
+    RMDir "$APPDATA\GoDownloader.exe" ; only when nothing else is in it
+FunctionEnd
+
 ; Removes the entry that tells a browser where GoDownloader is, unless it belongs to something else.
 !macro un.DisconnectBrowser KEY
     ReadRegStr $0 HKCU "${KEY}\com.godownloader.browser" ""
@@ -273,7 +286,10 @@ Section "Uninstall"
     ; 5. Remove the sender of notifications (internal/toast)
     DeleteRegKey HKCU "Software\Classes\AppUserModelId\GoDownloader"
 
-    ; 6. Remove uninstall registry entry
+    ; 6. Remove what the window stored. Setup never starts the uninstaller, so an update keeps it.
+    Call un.RemoveWebViewProfile
+
+    ; 7. Remove uninstall registry entry
     DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\GoDownloader"
 
     ; NOTE: %APPDATA%\GoDownloader and user download destinations are strictly PRESERVED!

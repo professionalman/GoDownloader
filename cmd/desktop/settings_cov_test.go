@@ -54,7 +54,7 @@ func TestDesktopKeepAwake(t *testing.T) {
 
 func TestDesktopNotifications(t *testing.T) {
 	svc, _, _ := newCovService(t, false)
-	svc.notifier = newNotifier(nil, nil, nil, nil)
+	svc.notifier = newNotifier(nil, nil, nil, nil, nil)
 	if prefs, err := svc.GetDesktopPreferences(); err != nil || !prefs.Notifications {
 		t.Fatalf("at first: %+v, %v", prefs, err)
 	}

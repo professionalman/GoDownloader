@@ -89,7 +89,8 @@ torrents that it added itself.
 - **Download times.** In **Settings → General** you can let GoDownloader download only at certain times, for example at night.
   Outside of them, downloads wait; **Start now** lets a single one run anyway.
 - **Notifications.** When a download is finished or has stopped, Windows tells you, unless you are looking at GoDownloader. You
-  can switch this off in **Settings → General**.
+  can switch this off in **Settings → General**. When you quit GoDownloader, its notifications disappear, because a click on
+  them would do nothing any more.
 - **Sleep and shutdown.** While something is downloaded and the PC is plugged in, it does not fall asleep. With **Shut down
   when finished** above the list, it shuts down after the last download. You have one minute to stop that.
 - **Speed and proxy.** You can limit the speed and set a proxy, for everything or for one download. GoDownloader can use the
