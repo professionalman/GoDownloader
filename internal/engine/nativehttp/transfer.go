@@ -27,6 +27,9 @@ const (
 	maxRestarts   = 3
 	// maxAttemptShare is how much of the outage limit one attempt can use up: the PC may have slept during it.
 	maxAttemptShare = 2 * time.Minute
+	// Many servers end every connection after a while. One that brought this much is opened again after atOnce.
+	worthwhile = 1 << 20
+	atOnce     = 100 * time.Millisecond
 	// maxRetryWait is the longest pause between two attempts of the same download.
 	maxRetryWait = time.Minute
 	// networkPoll is how often a download without any network looks whether there is one again.
@@ -270,6 +273,17 @@ func (e *Engine) retryWait(t *transfer) time.Duration {
 	return e.defaultRetryWait
 }
 
+// reconnectAfter is the pause of one of several connections that broke after it had brought got bytes.
+func (t *transfer) reconnectAfter(got int64) time.Duration {
+	if s := t.runtime.Policy.RetryPolicy.RetryWaitSeconds; s > 0 {
+		return time.Duration(s) * time.Second
+	}
+	if got >= worthwhile {
+		return atOnce
+	}
+	return reconnectWait
+}
+
 func doubled(wait time.Duration, times int) time.Duration {
 	return max(wait, min(wait<<min(times, 10), maxRetryWait))
 }
@@ -284,6 +298,8 @@ func doubled(wait time.Duration, times int) time.Duration {
 //     attempts that the user chose applies here too.
 //   - The server cannot continue a download, so every interruption throws the received bytes away. Those attempts are
 //     counted although data arrived, so that a bad connection does not download the same bytes over and over.
+//
+// A connection that broke while the download made good progress is none of them: the next attempt begins at once.
 func (e *Engine) run(ctx context.Context, t *transfer) {
 	settings, err := newRequestSettings(t.runtime)
 	if err != nil {
@@ -296,8 +312,10 @@ func (e *Engine) run(ctx context.Context, t *transfer) {
 	maxAttempts, firstWait := e.attemptsAllowed(t), e.retryWait(t)
 	waitsForNetwork := t.runtime.Policy.RetryPolicy.MaxAttempts == 0
 
+	hurry := maxAttempts > 1 && t.runtime.Policy.RetryPolicy.RetryWaitSeconds == 0
 	failures, restarts, lost, outages := 0, 0, 0, 0
 	var unreachable time.Duration
+	var saved int64 // bytes that were safe when an attempt last began at once
 	for {
 		began := time.Now()
 		got, kept, err := e.attempt(ctx, t, settings)
@@ -314,6 +332,7 @@ func (e *Engine) run(ctx context.Context, t *transfer) {
 			continue
 		}
 		if errors.Is(err, errRestart) {
+			saved = 0
 			restarts++
 			if restarts > maxRestarts {
 				e.fail(t, permanent("The server keeps changing the file, so the download cannot continue.", nil))
@@ -333,6 +352,16 @@ func (e *Engine) run(ctx context.Context, t *transfer) {
 		var te *transferError
 		if !errors.As(err, &te) {
 			te = &transferError{Msg: err.Error(), Retryable: true}
+		}
+		if broke := (brokenConnection{}); hurry && kept && te.Retryable && errors.As(err, &broke) {
+			if cp, _, err := e.store.GetHTTPCheckpoint(ctx, t.jobID); err == nil && cp != nil && cp.VerifiedBytes >= saved+worthwhile {
+				saved = cp.VerifiedBytes
+				log.Printf("native_http: job %s connects again after %d bytes (%v)", t.jobID, saved, te)
+				if !sleep(ctx, atOnce) {
+					return
+				}
+				continue
+			}
 		}
 		var wait time.Duration
 		offline := te.Connectivity && te.Retryable && e.offline()
@@ -552,6 +581,9 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 		}
 	}
 	if err != nil {
+		if got {
+			err = brokenConnection{err}
+		}
 		return got, kept, err
 	}
 	if err := f.Sync(); err != nil {

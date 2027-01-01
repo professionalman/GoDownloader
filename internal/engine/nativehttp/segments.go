@@ -152,8 +152,7 @@ type segmentRun struct {
 	host   string
 	cancel context.CancelFunc
 
-	brokenWait time.Duration // pause of a connection that broke while it was receiving data
-	limitedAt  atomic.Int64  // when a speed limit last held a connection back (Unix nanoseconds)
+	limitedAt atomic.Int64 // when a speed limit last held a connection back (Unix nanoseconds)
 
 	mu     sync.Mutex
 	remote job.HTTPCheckpoint // address the ranges are requested from, and the file as that server describes it
@@ -177,13 +176,9 @@ func (e *Engine) runSegments(ctx context.Context, t *transfer, s *requestSetting
 	defer cancel()
 	r := &segmentRun{
 		e: e, t: t, s: s, cp: cp, f: f, cancel: cancel,
-		plan:       newRangePlan(segs, cp.ContentLength),
-		host:       hostname(cp.EffectiveURL),
-		remote:     *cp,
-		brokenWait: reconnectWait,
-	}
-	if secs := t.runtime.Policy.RetryPolicy.RetryWaitSeconds; secs > 0 {
-		r.brokenWait = time.Duration(secs) * time.Second
+		plan:   newRangePlan(segs, cp.ContentLength),
+		host:   hostname(cp.EffectiveURL),
+		remote: *cp,
 	}
 	before := r.plan.done()
 	t.resetDone(before)
@@ -402,8 +397,10 @@ func (w *worker) run(ctx context.Context, body io.ReadCloser, seg *segment) {
 		if err == nil || ctx.Err() != nil {
 			continue
 		}
-		wait := r.brokenWait
-		if got == 0 {
+		var wait time.Duration
+		if got > 0 {
+			err, wait = brokenConnection{err}, r.t.reconnectAfter(got)
+		} else {
 			wait = w.away(err)
 		}
 		if !w.standBack(ctx, err, wait) {

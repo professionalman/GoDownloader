@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -23,9 +24,10 @@ import (
 
 // memStore is an in-memory CheckpointStore.
 type memStore struct {
-	mu  sync.Mutex
-	cps map[string]job.HTTPCheckpoint
-	seg map[string][]job.HTTPCheckpointSegment
+	mu   sync.Mutex
+	cps  map[string]job.HTTPCheckpoint
+	seg  map[string][]job.HTTPCheckpointSegment
+	full bool // nothing that was downloaded can be saved
 }
 
 func newMemStore() *memStore {
@@ -35,6 +37,9 @@ func newMemStore() *memStore {
 func (s *memStore) SaveHTTPCheckpoint(_ context.Context, cp *job.HTTPCheckpoint, segs []job.HTTPCheckpointSegment) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.full && cp.VerifiedBytes > 0 {
+		return errors.New("full")
+	}
 	s.cps[cp.JobID] = *cp
 	if len(segs) > 0 {
 		s.seg[cp.JobID] = append([]job.HTTPCheckpointSegment(nil), segs...)

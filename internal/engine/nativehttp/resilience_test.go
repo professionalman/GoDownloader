@@ -299,6 +299,70 @@ func TestServerThatSendsShortRanges(t *testing.T) {
 	}
 }
 
+// endsAfter is a server that ends every connection after some bytes.
+type endsAfter struct {
+	http.ResponseWriter
+	left int
+}
+
+func (w *endsAfter) Write(b []byte) (int, error) {
+	n, err := w.ResponseWriter.Write(b[:min(len(b), w.left)])
+	if w.left -= n; w.left == 0 {
+		panic(http.ErrAbortHandler)
+	}
+	return n, err
+}
+
+// Many servers end every connection after a while. A download that makes progress loses no time over it.
+func TestServerThatEndsEveryConnection(t *testing.T) {
+	content := randomBytes(t, 9<<20)
+	for _, c := range []struct {
+		name        string
+		connections int
+		most        int
+		change      func(*job.Job, *memStore)
+		want        job.JobStatus // "" = it waits
+	}{
+		{"one connection", 1, 2 << 20, nil, job.StatusCompleted},
+		{"four connections", 4, 1<<20 + 1000, nil, job.StatusCompleted},
+		{"little arrived", 1, 1<<20 - 1, nil, ""},
+		{"little arrived with four connections", 4, 200 << 10, nil, ""},
+		{"progress that is not saved", 4, 2 << 20, func(_ *job.Job, s *memStore) { s.full = true }, ""},
+		{"a wait chosen by the user", 1, 2 << 20, func(j *job.Job, _ *memStore) { j.NetworkPolicy.RetryPolicy.RetryWaitSeconds = 3600 }, ""},
+		{"only one attempt", 1, 2 << 20, func(j *job.Job, _ *memStore) { j.NetworkPolicy.RetryPolicy.MaxAttempts = 1 }, job.StatusFailed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("ETag", `"content"`)
+				http.ServeContent(&endsAfter{w, c.most}, r, "", time.Time{}, bytes.NewReader(content))
+			}))
+			defer srv.Close()
+			e, st := testEngine()
+			e.defaultRetryWait = time.Hour
+			j := multiJob("job_ends", srv.URL+"/f.bin", c.connections)
+			if c.change != nil {
+				c.change(j, st)
+			}
+			if _, err := e.Start(context.Background(), j, t.TempDir()); err != nil {
+				t.Fatal(err)
+			}
+			s := waitStatus(t, e, j, func(s *job.EngineStatus) bool {
+				return isDone(s) || strings.HasSuffix(s.Notice, retryingNotice)
+			})
+			switch {
+			case c.want == job.StatusCompleted:
+				mustComplete(t, s, content)
+			case c.want == "" && isDone(s), c.want != "" && s.Status != c.want:
+				t.Fatalf("%+v", s)
+			}
+			if err := e.Cancel(context.Background(), j); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 // Servers whose answers to further requests cannot be used while they send the file itself without problems.
 func TestUnusableAnswersToFurtherConnections(t *testing.T) {
 	content := randomBytes(t, 4<<20)

@@ -46,6 +46,11 @@ func (e *transferError) Error() string {
 
 func (e *transferError) Unwrap() error { return e.Err }
 
+// brokenConnection is the failure of a connection while it was receiving data.
+type brokenConnection struct{ error }
+
+func (b brokenConnection) Unwrap() error { return b.error }
+
 func permanent(msg string, err error) error { return &transferError{Msg: msg, Err: err} }
 func retryable(msg string, err error) error {
 	return &transferError{Msg: msg, Retryable: true, Err: err}
