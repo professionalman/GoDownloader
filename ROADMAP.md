@@ -22,6 +22,7 @@ Roadmap markers:
 | In V0.9.9 (published with V0.9.11) | FTP links in the built-in engine; no more waiting when a server ends every connection after a while ([V0.9.9](docs/implementation/V0.9.9_ACCEPTANCE.md)) |
 | In V0.9.10 (published with V0.9.11) | Download times; the PC stays awake while something is downloaded, and can shut down afterwards ([V0.9.10](docs/implementation/V0.9.10_ACCEPTANCE.md)) |
 | In V0.9.11 | A new link for a download whose link has expired; notifications when downloads end; comparison with a published checksum ([V0.9.11](docs/implementation/V0.9.11_ACCEPTANCE.md)) |
+| In V0.9.12 (not published) | The browser extension takes over downloads by itself; the built-in engine or aria2 for each download ([V0.9.12](docs/implementation/V0.9.12_RELEASE_NOTES.md)) |
 | Not reached | **RELEASE CANDIDATE** and **STABLE**: the gates below are still open |
 
 | Gate or milestone | State | Evidence and what is missing |
