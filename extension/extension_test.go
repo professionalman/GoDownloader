@@ -14,6 +14,7 @@ import (
 type manifest struct {
 	Key             string            `json:"key"`
 	ManifestVersion int               `json:"manifest_version"`
+	Version         string            `json:"version"`
 	Permissions     []string          `json:"permissions"`
 	Icons           map[string]string `json:"icons"`
 	Background      struct {
@@ -60,6 +61,21 @@ func TestIDBelongsToTheKeyOfTheManifest(t *testing.T) {
 	}
 	if id.String() != ID {
 		t.Fatalf("the key gives the ID %s, not %s", id.String(), ID)
+	}
+}
+
+// After an update, Edge went on with the old background script because the new one had the same name.
+func TestEveryVersionHasItsOwnWorker(t *testing.T) {
+	m, _ := readManifest(t)
+	if want := "worker-" + m.Version + ".js"; m.Background.ServiceWorker != want {
+		t.Fatalf("the background script is %s, not %s", m.Background.ServiceWorker, want)
+	}
+	script, err := Files.ReadFile(m.Background.ServiceWorker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(script), "import './background.js'") {
+		t.Fatalf("%s does not load background.js", m.Background.ServiceWorker)
 	}
 }
 

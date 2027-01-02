@@ -7,7 +7,7 @@
   "minimum_chrome_version": "120",
   "permissions": ["contextMenus", "downloads", "nativeMessaging", "storage"],
   "background": {
-    "service_worker": "background.js",
+    "service_worker": "worker-1.2.js",
     "type": "module"
   },
   "action": {
