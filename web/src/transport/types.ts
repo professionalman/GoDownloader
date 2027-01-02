@@ -273,6 +273,8 @@ export interface BackendClient {
 export interface BrowserSettings {
   browsers: { id: string; name: string; connected: boolean }[];
   extensionFolder: string;
+  /** A secret header in the network settings keeps all downloads in the browser. */
+  secretHeader?: boolean;
 }
 
 /** Domain: the browser extension (desktop only) */

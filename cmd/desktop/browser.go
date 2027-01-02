@@ -140,6 +140,8 @@ type BrowserConnection struct {
 type BrowserSettings struct {
 	Browsers        []BrowserConnection `json:"browsers"`
 	ExtensionFolder string              `json:"extensionFolder"`
+	// SecretHeader: the network settings contain a secret header, so downloads are not taken over.
+	SecretHeader bool `json:"secretHeader"`
 }
 
 func (s *DesktopService) browserIntegration() (*browserhost.Integration, error) {
@@ -161,6 +163,9 @@ func (s *DesktopService) GetBrowserSettings() (*BrowserSettings, error) {
 		return nil, makeIPCError("BROWSER_STATE_FAILED", "Windows did not say which browsers are connected.")
 	}
 	result := &BrowserSettings{ExtensionFolder: browsers.ExtensionFolder()}
+	if s.app != nil {
+		result.SecretHeader = s.app.Manager().SecretHeaderSet(context.Background())
+	}
 	for _, b := range browserhost.Browsers {
 		result.Browsers = append(result.Browsers, BrowserConnection{ID: b.ID, Name: b.Name, Connected: connected[b.ID]})
 	}

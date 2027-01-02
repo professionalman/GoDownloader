@@ -23,6 +23,11 @@ export interface BrowserConnection {
 export interface BrowserSettings {
     "browsers": BrowserConnection[] | null;
     "extensionFolder": string;
+
+    /**
+     * SecretHeader: the network settings contain a secret header, so downloads are not taken over.
+     */
+    "secretHeader": boolean;
 }
 
 /**

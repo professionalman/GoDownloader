@@ -228,6 +228,13 @@ func TestTakeover_KeepsSecretHeaders(t *testing.T) {
 		if requests := site.requests(); len(requests) != 0 {
 			t.Errorf("%s: the server got %v", headers, requests[0].Header)
 		}
+		if !service.app.Manager().SecretHeaderSet(t.Context()) {
+			t.Errorf("%s: Settings > Browser does not say why", headers)
+		}
+		changeNetwork(t, service, `{"httpHeaders":[{"name":"X-Plain","value":"1"}]}`)
+		if service.app.Manager().SecretHeaderSet(t.Context()) {
+			t.Error("a header that is not secret counts as one")
+		}
 	}
 }
 

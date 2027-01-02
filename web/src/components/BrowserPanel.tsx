@@ -100,6 +100,7 @@ export function BrowserPanel() {
             <li>Click the puzzle symbol of the browser and pin GoDownloader. Its icon then shows whether a download was added.</li>
           </ol>
           <p className="text-xs text-muted-foreground">From then on, GoDownloader takes over the files that you download in this browser. What only the browser can load, for example after a sign-in, stays there. To turn this off, click the icon of GoDownloader in the browser.</p>
+          {settings.secretHeader && <p role="status" className="rounded-md border border-warning/50 bg-warning/10 p-2.5 text-xs text-foreground">Downloads stay in the browser at the moment, because a secret header is set in Settings &gt; Network. A website could start a download by itself and would get it. A right-click still works.</p>}
           <p className="text-xs text-muted-foreground">You can also right-click a link, a picture, a video or a page and choose the entry that ends with “with GoDownloader”. If GoDownloader is closed, it starts by itself.</p>
           <p className="text-xs text-muted-foreground">Your browser may remind you that extensions in developer mode are installed. Keep this one on. To stop using it, switch the browser off above and remove the extension on the extensions page.</p>
         </section>

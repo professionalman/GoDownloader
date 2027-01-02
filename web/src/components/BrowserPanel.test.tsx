@@ -42,6 +42,18 @@ describe('Settings > Browser', () => {
     expect(screen.getByRole('heading', { name: 'Browser' })).toBeInTheDocument();
   });
 
+  it('says why downloads stay in the browser', async () => {
+    useBrowsers({ getSettings: async () => ({ ...state('edge'), secretHeader: true }) });
+    const { unmount } = render(<BrowserPanel />);
+    expect(await screen.findByText(/a secret header is set in Settings > Network/)).toBeInTheDocument();
+    unmount();
+
+    useBrowsers({ getSettings: async () => state('edge') });
+    render(<BrowserPanel />);
+    expect(await screen.findByText(/takes over the files/)).toBeInTheDocument();
+    expect(screen.queryByText(/a secret header is set/)).not.toBeInTheDocument();
+  });
+
   it('connects a browser and then explains how to add the extension', async () => {
     const setConnected = vi.fn(async (id: string, on: boolean) => state(...(on ? [id] : [])));
     useBrowsers({ setConnected });

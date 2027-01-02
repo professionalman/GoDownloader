@@ -30,12 +30,10 @@ func (m *Manager) CheckTakeover(ctx context.Context, source, referrer string, si
 			return err
 		}
 		// A web page can begin a download without a click, and its server must not get these.
-		if slices.ContainsFunc(runtime.Policy.HTTPHeaders, func(h networkpolicy.HTTPHeader) bool {
-			return h.Sensitive || networkpolicy.IsSensitiveHeader(h.Name)
-		}) {
+		if hasSecretHeader(runtime.Policy.HTTPHeaders) {
 			return errors.New("the settings contain a secret header")
 		}
-		if err := checkProxySupport(name, engine, runtime.Policy.Proxy); err != nil {
+		if err := checkProxySupport(name, engine, runtime.Policy.Proxy, proxyAdviceSettingsEngine); err != nil {
 			return err
 		}
 		if _, own := runtime.HeaderValues["referer"]; !own && referrer != "" && m.settings.CanStoreSecrets() {
@@ -68,6 +66,21 @@ func (m *Manager) CheckTakeover(ctx context.Context, source, referrer string, si
 		return errors.New("the built-in engine is not available")
 	}
 	return checker.CheckOffer(ctx, runtime, source, size)
+}
+
+func hasSecretHeader(headers []networkpolicy.HTTPHeader) bool {
+	return slices.ContainsFunc(headers, func(h networkpolicy.HTTPHeader) bool {
+		return h.Sensitive || networkpolicy.IsSensitiveHeader(h.Name)
+	})
+}
+
+// SecretHeaderSet reports whether the settings contain a secret header, which keeps all downloads of a browser there.
+func (m *Manager) SecretHeaderSet(ctx context.Context) bool {
+	if m.settings == nil {
+		return false
+	}
+	st, err := m.settings.GetSettings(ctx)
+	return err == nil && hasSecretHeader(st.Network.HTTPHeaders)
 }
 
 // CanStartNow reports whether a new download of source would begin at once instead of waiting for others.
