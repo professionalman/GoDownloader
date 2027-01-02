@@ -288,7 +288,8 @@ func TestProxyTypeOfTheEngine(t *testing.T) {
 	e.save(t, fmt.Sprintf(proxySettings, "socks5", "p.local", "1080", "pw"))
 	_, err = e.manager.Create(ctx, link)
 	assertRefused(t, err, refused)
-	assertRefused(t, e.manager.DispatchQueuedJob(ctx, &job.QueuedJob{JobID: queued.ID, Action: job.QueueActionStart}), refused)
+	assertRefused(t, e.manager.DispatchQueuedJob(ctx, &job.QueuedJob{JobID: queued.ID, Action: job.QueueActionStart}),
+		"aria2 supports only HTTP proxies. Use an HTTP proxy, or add the link again with the built-in engine.")
 	if len(e.aria2.started) != 0 {
 		t.Fatal("aria2 was started")
 	}

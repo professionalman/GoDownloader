@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"downloader/internal/settings"
 )
 
 // UnavailableError reports that the aria2 daemon could not serve a request at all: it is unreachable, did not
@@ -47,6 +49,8 @@ type Client struct {
 	secret     string
 	httpClient *http.Client
 	idSeq      atomic.Int64
+
+	lastContact atomic.Pointer[settings.EngineContact]
 }
 
 type rpcRequest struct {
@@ -112,6 +116,8 @@ func NewClient(rpcURL, secret string) *Client {
 }
 
 func (c *Client) call(method string, params ...interface{}) (json.RawMessage, error) {
+	ready := false
+	defer func() { c.lastContact.Store(&settings.EngineContact{Ready: ready, CheckedAt: time.Now()}) }()
 	id := fmt.Sprintf("dm-%d", c.idSeq.Add(1))
 
 	allParams := make([]interface{}, 0, len(params)+1)
@@ -156,6 +162,7 @@ func (c *Client) call(method string, params ...interface{}) (json.RawMessage, er
 		if rpcResp.Error.Code == 1 && strings.EqualFold(strings.TrimSpace(rpcResp.Error.Message), "Unauthorized") {
 			return nil, ErrRPCUnauthorized
 		}
+		ready = true
 		err := fmt.Errorf("aria2 error %d: %s", rpcResp.Error.Code, rpcResp.Error.Message)
 		if m := rpcResp.Error.Message; strings.Contains(m, "GID") && strings.Contains(m, "not found") {
 			return nil, unknownDownloadError{err}
@@ -163,6 +170,7 @@ func (c *Client) call(method string, params ...interface{}) (json.RawMessage, er
 		return nil, err
 	}
 
+	ready = true
 	return rpcResp.Result, nil
 }
 

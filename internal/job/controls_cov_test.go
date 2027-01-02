@@ -274,7 +274,7 @@ func TestCov_CapabilityQueries(t *testing.T) {
 	if _, ok := profiles[TypeMedia]; ok {
 		t.Fatal("no ytdlp engine registered: no media profile")
 	}
-	caps := m.ResolveCapabilities([]string{"https://a.example/f", "magnet:?xt=urn:btih:abc"})
+	caps, _ := m.ResolveCapabilities([]string{"https://a.example/f", "magnet:?xt=urn:btih:abc"}, "")
 	if !caps.Pause.Supported {
 		t.Fatalf("intersection of pause-capable engines must support pause: %+v", caps.Pause)
 	}

@@ -27,6 +27,16 @@ export interface AppSettings {
      * TorrentEngineAutomatic is the engine that new torrents get while network.torrentEngine is "". Read-only.
      */
     "torrentEngineAutomatic"?: string;
+
+    /**
+     * DirectEngineAutomatic is the engine that new web links get while network.directEngine is "". Read-only.
+     */
+    "directEngineAutomatic"?: string;
+
+    /**
+     * Aria2 tells what GoDownloader last noticed about aria2, nil when it never asked. Read-only.
+     */
+    "aria2"?: EngineContact | null;
     "overrides"?: { [_ in string]?: boolean } | null;
     "applicationResults"?: ApplicationResult[] | null;
 }
@@ -36,6 +46,17 @@ export interface ApplicationResult {
     "status": string;
     "code"?: string;
     "message"?: string;
+}
+
+/**
+ * EngineContact is the outcome of the last request to a program that the user starts.
+ */
+export interface EngineContact {
+    /**
+     * it answered and accepted the request
+     */
+    "ready": boolean;
+    "checkedAt": string;
 }
 
 /**

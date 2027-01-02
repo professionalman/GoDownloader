@@ -5,6 +5,7 @@ import { PowerSettingsPanel } from './PowerSettingsPanel';
 import * as api from '../api';
 
 vi.mock('../api', () => ({
+  getSettings: vi.fn(),
   getTrackerSources: vi.fn(),
   createTrackerSource: vi.fn(),
   updateTrackerSource: vi.fn(),
@@ -217,11 +218,18 @@ describe('PowerSettingsPanel tracker sources', () => {
   it('selects the direct-download engine and saves the choice', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined);
     render(<PowerSettingsPanel settings={baseSettings} onSave={onSave} />);
-    const select = screen.getByLabelText('Download engine') as HTMLSelectElement;
-    expect(select.value).toBe('');
-    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent('built-in engine: no aria2 needed');
-    fireEvent.change(select, { target: { value: 'aria2' } });
-    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent('New direct downloads use aria2.');
+    const builtIn = screen.getByRole('radio', { name: 'Built-in engine' });
+    const aria2 = screen.getByRole('radio', { name: 'aria2' });
+    expect(builtIn).toBeChecked();
+    expect(builtIn).toHaveAccessibleDescription(/Faster for large files\. Nothing else has to be installed\./);
+    expect(aria2).toHaveAccessibleDescription(/Faster for many small files\. You install aria2 yourself and keep it running\./);
+    expect(screen.queryByTestId('aria2-state')).toBeNull(); // nothing is known
+    expect(screen.getByTestId('direct-engine-hint')).not.toHaveTextContent('HTTP proxies');
+    fireEvent.click(aria2);
+    expect(aria2).toBeChecked();
+    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent('aria2 works only with HTTP proxies');
+    fireEvent.change(field('Proxy mode'), { target: { value: 'system' } });
+    expect(screen.getByTestId('direct-engine-hint')).toHaveTextContent('does not use the proxy that is set in Windows');
     expect(screen.getByText(/Unsaved changes/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
@@ -259,6 +267,33 @@ describe('PowerSettingsPanel tracker sources', () => {
   it('shows a saved built-in engine choice', () => {
     const settings = { ...baseSettings, network: { ...baseSettings.network!, directEngine: 'native_http' as const } };
     render(<PowerSettingsPanel settings={settings} onSave={vi.fn()} />);
-    expect((screen.getByLabelText('Download engine') as HTMLSelectElement).value).toBe('native_http');
+    expect(screen.getByRole('radio', { name: 'Built-in engine' })).toBeChecked();
+  });
+
+  it('shows what counts when nothing is chosen, and keeps that', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    render(<PowerSettingsPanel settings={{ ...baseSettings, directEngineAutomatic: 'aria2' }} onSave={onSave} />);
+    expect(screen.getByRole('radio', { name: 'aria2' })).toBeChecked();
+    fireEvent.click(screen.getByRole('button', { name: 'Save network controls' }));
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave.mock.calls[0][0].network.directEngine).toBe('');
+  });
+
+  it('says what is known about aria2, read again when the section is opened and after saving', async () => {
+    const known = (ready: boolean) => ({ ...baseSettings, aria2: { ready, checkedAt: '2026-07-30T10:00:00Z' } });
+    vi.mocked(api.getSettings).mockResolvedValue(known(true));
+    const panel = (section: 'network' | 'direct', settings: AppSettings) => (
+      <PowerSettingsPanel settings={settings} onSave={vi.fn()} activeSection={section} />
+    );
+    const first = known(false);
+    const { rerender } = render(panel('network', first));
+    expect(api.getSettings).not.toHaveBeenCalled();
+    expect(screen.getByTestId('aria2-state')).toHaveTextContent(/^Not ready when last checked \(/);
+    rerender(panel('direct', first));
+    await waitFor(() => expect(screen.getByTestId('aria2-state')).toHaveTextContent(/^Ready when last checked \(/));
+    vi.mocked(api.getSettings).mockRejectedValue(new Error('No answer.'));
+    rerender(panel('direct', known(false))); // as after saving
+    await waitFor(() => expect(api.getSettings).toHaveBeenCalledTimes(2));
+    expect(screen.getByTestId('aria2-state')).toHaveTextContent(/^Ready/);
   });
 });

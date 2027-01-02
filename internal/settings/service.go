@@ -84,6 +84,8 @@ type SettingsService struct {
 	fallbackDataDir     string
 	secrets             *securestore.Store
 	automaticTorrent    func() string // see SetAutomaticTorrentEngine
+	automaticDirect     func() string // see SetDirectEngineInfo
+	aria2               func() *EngineContact
 
 	hoursMu sync.Mutex
 	hours   *hours.Hours // what DownloadHours returns; nil until it was read
@@ -124,6 +126,11 @@ func NewSettingsService(repo ISettingsRepository, initialDownloadDir, initialDat
 // the settings can say it. Call it before the service is used.
 func (s *SettingsService) SetAutomaticTorrentEngine(name func() string) {
 	s.automaticTorrent = name
+}
+
+// SetDirectEngineInfo is SetAutomaticTorrentEngine for plain web links; aria2 returns what is known about aria2.
+func (s *SettingsService) SetDirectEngineInfo(automatic func() string, aria2 func() *EngineContact) {
+	s.automaticDirect, s.aria2 = automatic, aria2
 }
 
 // UsesQBittorrent reports whether someone set up a qBittorrent connection: in the environment or in the settings. What
@@ -523,8 +530,15 @@ func (s *SettingsService) GetSettings(ctx context.Context) (*AppSettings, error)
 	if s.automaticTorrent != nil {
 		automaticTorrent = s.automaticTorrent()
 	}
+	automaticDirect := ""
+	var aria2 *EngineContact
+	if s.automaticDirect != nil {
+		automaticDirect, aria2 = s.automaticDirect(), s.aria2()
+	}
 	return &AppSettings{
 		TorrentEngineAutomatic: automaticTorrent,
+		DirectEngineAutomatic:  automaticDirect,
+		Aria2:                  aria2,
 		Queue: QueueSettings{
 			MaxConcurrentDownloads:          persistedMax,
 			EffectiveMaxConcurrentDownloads: effectiveMax,

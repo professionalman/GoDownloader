@@ -339,14 +339,14 @@ describe('App download submission', () => {
     await renderApp();
     let p!: Promise<void>;
     act(() => {
-      p = props.DownloadForm.onSubmit(['https://e/x'], 'high', 'c', 'd', 'rename', undefined, undefined, ['t']);
+      p = props.DownloadForm.onSubmit(['https://e/x'], 'high', 'c', 'd', 'rename', undefined, undefined, ['t'], undefined, 'aria2');
     });
     expect(screen.getByTestId('form-disabled').textContent).toBe('true');
     await act(async () => {
       resolve(job('x'));
       await p;
     });
-    expect(m.createJob).toHaveBeenCalledWith('https://e/x', 'high', 'c', 'd', 'rename', undefined, undefined, ['t']);
+    expect(m.createJob).toHaveBeenCalledWith('https://e/x', 'high', 'c', 'd', 'rename', undefined, undefined, ['t'], 'aria2');
     expect(screen.getByTestId('job-x')).toBeInTheDocument();
     expect(screen.getByTestId('form-disabled').textContent).toBe('false');
     await waitFor(() => expect(m.getQueueSnapshot).toHaveBeenCalled());
@@ -372,13 +372,13 @@ describe('App download submission', () => {
     await renderApp();
     let result: unknown;
     await act(async () => {
-      result = await props.DownloadForm.onSubmit(['s1', 's2', 's3'], 'normal');
+      result = await props.DownloadForm.onSubmit(['s1', 's2', 's3'], 'normal', undefined, undefined, undefined, undefined, undefined, undefined, undefined, 'aria2');
     });
     expect(result).toEqual({ failures: [{ index: 1, source: 's2', message: 'bad' }] });
     expect(m.createBatchJobs).toHaveBeenCalledWith([
-      expect.objectContaining({ source: 's1', priority: 'normal' }),
+      expect.objectContaining({ source: 's1', priority: 'normal', engine: 'aria2' }),
       expect.objectContaining({ source: 's2' }),
-      expect.objectContaining({ source: 's3' }),
+      expect.objectContaining({ source: 's3', engine: 'aria2' }),
     ]);
     expect(screen.getByTestId('job-p')).toBeInTheDocument();
     expect(screen.getByTestId('job-q')).toBeInTheDocument();

@@ -556,3 +556,42 @@ func TestNativeHTTP_E2E_SettingsSwitch(t *testing.T) {
 		t.Fatalf("default not restored: %q", j.Engine)
 	}
 }
+
+// aria2 is chosen for one download while the settings say built-in. The download waits for aria2, also after a restart.
+func TestEngineOfOneDownload_E2E(t *testing.T) {
+	root := t.TempDir()
+	core := startCoreForTest(t, root)
+	svc := NewDesktopService(core.App(), root)
+	const link = "http://127.0.0.1:9/a.bin"
+	_, err := svc.CreateJob(link, "", "", "", "", "", "", nil, "wget")
+	wantIPCCode(t, err, job.ErrInvalidRequest)
+	j, err := svc.CreateJob(link, "", "", "", "", "", "", nil, "aria2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitsForAria2 := func(c *desktopCore) {
+		t.Helper()
+		for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+			got, err := c.App().Manager().Get(context.Background(), j.ID)
+			if err == nil && got.Engine == "aria2" && got.Status == job.StatusQueued && strings.HasPrefix(got.Error, "Waiting for aria2: aria2 is not reachable at ") {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("%+v, %v", got, err)
+			}
+		}
+	}
+	waitsForAria2(core)
+	st, err := svc.GetSettings()
+	if err != nil || st.DirectEngineAutomatic != nativehttp.EngineName || st.Aria2 == nil || st.Aria2.Ready || st.Aria2.CheckedAt.IsZero() {
+		t.Fatalf("settings: %+v, %v", st, err)
+	}
+	if err := core.Shutdown(5 * time.Second); err != nil {
+		t.Fatal(err)
+	}
+	again := startCoreForTest(t, root)
+	if st, err := again.App().Settings().GetSettings(context.Background()); err != nil || st.Aria2 == nil || st.Aria2.Ready {
+		t.Fatalf("known from the start: %+v, %v", st, err)
+	}
+	waitsForAria2(again)
+}

@@ -19,6 +19,7 @@ func (h *Handler) GetCapabilities(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) ResolveCapabilities(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Source json.RawMessage `json:"source"`
+		Engine string          `json:"engine,omitempty"`
 	}
 	if err := decodeStrictJSON(r, &request); err != nil || len(request.Source) == 0 {
 		writeError(w, http.StatusBadRequest, job.ErrInvalidRequest, "source is required")
@@ -37,7 +38,12 @@ func (h *Handler) ResolveCapabilities(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, job.ErrInvalidRequest, "at least one source is required")
 		return
 	}
-	writeJSON(w, http.StatusOK, h.manager.ResolveCapabilities(sources))
+	result, err := h.manager.ResolveCapabilities(sources, request.Engine)
+	if err != nil {
+		writeAppError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
 }
 
 // ListSharedFolder handles POST /api/v1/folders/list: the files of a folder that is shared on Google Drive.

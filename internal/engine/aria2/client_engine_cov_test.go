@@ -15,6 +15,7 @@ import (
 
 	"downloader/internal/job"
 	"downloader/internal/networkpolicy"
+	"downloader/internal/settings"
 )
 
 // rpcRecord is one JSON-RPC request the fake daemon received.
@@ -815,5 +816,31 @@ func TestDownloadForgottenByAria2(t *testing.T) {
 	f := newFakeAria2(t, map[string]string{"aria2.forceRemove": rpcFailure(1, gone)})
 	if err := NewEngine(f.url, "").Cancel(context.Background(), &job.Job{ID: "j", EngineID: "g"}); err != nil {
 		t.Fatalf("cancel: %v", err)
+	}
+}
+
+func TestLastContact(t *testing.T) {
+	ask := func(url string) *settings.EngineContact {
+		e := NewEngine(url, "")
+		if e.LastContact() != nil {
+			t.Fatal("known before the first request")
+		}
+		_, _ = e.GetGlobalDownloadLimit(context.Background())
+		return e.LastContact()
+	}
+	answers := map[string]bool{
+		`{"result":{"max-overall-download-limit":"0"}}`:  true,
+		`{"error":{"code":1,"message":"No such thing"}}`: true,
+		`{"error":{"code":1,"message":"Unauthorized"}}`:  false,
+		`<html>another server</html>`:                    false,
+	}
+	for answer, want := range answers {
+		f := newFakeAria2(t, map[string]string{"aria2.getGlobalOption": answer})
+		if got := ask(f.url); got == nil || got.Ready != want || got.CheckedAt.IsZero() {
+			t.Errorf("%s: %+v, want %v", answer, got, want)
+		}
+	}
+	if got := ask("http://127.0.0.1:1/jsonrpc"); got == nil || got.Ready {
+		t.Errorf("nobody listens: %+v", got)
 	}
 }

@@ -556,6 +556,8 @@ type CreateOptions struct {
 	Name string
 	// Subfolder is a folder in the destination, its elements divided by "/".
 	Subfolder string
+	// Engine is the engine for a plain web link, "" for the one in Settings. Other links always use their own.
+	Engine string
 }
 
 func (m *Manager) resolveJobStorage(ctx context.Context, categoryID, customDest string, policy FilenameConflictPolicy, jobID string, needsWorkDir bool) (*storage.StorageResolution, error) {
@@ -606,6 +608,9 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	} else if !ValidJobPriority(opts.Priority) {
 		return nil, &AppError{Code: ErrInvalidPriority, Message: fmt.Sprintf("invalid job priority: %s", opts.Priority)}
 	}
+	if err := checkEngineChoice(opts.Engine); err != nil {
+		return nil, err
+	}
 
 	// Handle magnet URIs
 	if strings.HasPrefix(strings.ToLower(source), "magnet:") {
@@ -618,7 +623,7 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	}
 
 	// Detect engine
-	engineName := m.engines.Detect(source)
+	engineName := m.engineFor(source, opts.Engine)
 	linkHasPassword := false
 	if u.User != nil && engineName == string(EngineFamilyNativeHTTP) {
 		// From here on only the link without name and password exists: in the job, its events, the log and the
@@ -857,6 +862,10 @@ func (m *Manager) CreateBatch(ctx context.Context, req CreateBatchRequest) (*Cre
 		if conflictPol == "" {
 			conflictPol = req.ConflictPolicy
 		}
+		engineChoice := input.Engine
+		if engineChoice == "" {
+			engineChoice = req.Engine
+		}
 		p := input.Priority
 		if p == "" {
 			p = req.Priority
@@ -877,6 +886,7 @@ func (m *Manager) CreateBatch(ctx context.Context, req CreateBatchRequest) (*Cre
 			Trackers:       firstNonEmptyTrackers(input.Trackers, req.Trackers),
 			Name:           input.Name,
 			Subfolder:      input.Subfolder,
+			Engine:         engineChoice,
 		})
 
 		if err != nil {
@@ -947,7 +957,11 @@ func (m *Manager) attachCreationPolicy(ctx context.Context, j *Job, opts CreateO
 			} else if current, err := m.settings.GetSettings(ctx); err == nil {
 				proxy = current.Network.Proxy
 			}
-			if err := checkProxySupport(j.Engine, eng, proxy); err != nil {
+			advice := proxyAdviceSettingsEngine
+			if opts.Engine != "" {
+				advice = proxyAdviceChosenEngine
+			}
+			if err := checkProxySupport(j.Engine, eng, proxy, advice); err != nil {
 				return err
 			}
 		}

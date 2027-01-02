@@ -9,6 +9,7 @@ import * as api from '../api';
 // Direct Downloads tabs could not save, and leaving the network tabs silently discarded unsaved edits.
 
 vi.mock('../api', () => ({
+  getSettings: () => Promise.reject(new Error('not needed here')),
   getTrackerSources: vi.fn(),
   createTrackerSource: vi.fn(),
   updateTrackerSource: vi.fn(),

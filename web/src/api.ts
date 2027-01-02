@@ -4,6 +4,7 @@ import type {
   BatchInput,
   ChecksumResult,
   SharedFolder,
+  DirectEngine,
   CreateBatchResponse,
   BulkAction,
   BulkActionResponse,
@@ -81,7 +82,8 @@ export async function createJob(
   conflictPolicy?: FilenameConflictPolicy,
   networkPolicy?: JobNetworkPolicyOverride,
   seedingPolicy?: SeedingPolicy,
-  trackers?: string[]
+  trackers?: string[],
+  engine?: DirectEngine
 ): Promise<Job> {
   return getBackendClient().jobs.createJob(
     source,
@@ -91,7 +93,8 @@ export async function createJob(
     conflictPolicy,
     networkPolicy,
     seedingPolicy,
-    trackers
+    trackers,
+    engine
   );
 }
 
@@ -208,8 +211,8 @@ export async function listSharedFolder(source: string): Promise<SharedFolder> {
   return getBackendClient().jobs.listSharedFolder(source);
 }
 
-export async function resolveCapabilities(source: string | string[]): Promise<JobCapabilities> {
-  return getBackendClient().jobs.resolveCapabilities(source);
+export async function resolveCapabilities(source: string | string[], engine?: DirectEngine): Promise<JobCapabilities> {
+  return getBackendClient().jobs.resolveCapabilities(source, engine);
 }
 
 export async function getJobCapabilities(jobId: string): Promise<JobCapabilities> {

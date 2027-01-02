@@ -213,6 +213,8 @@ describe('DownloadForm Refactored Suite', () => {
       undefined,
       undefined,
       undefined,
+      undefined,
+      undefined,
       undefined
     );
 
@@ -244,6 +246,8 @@ describe('DownloadForm Refactored Suite', () => {
       'normal',
       undefined,
       'C:\\Custom',
+      undefined,
+      undefined,
       undefined,
       undefined,
       undefined,

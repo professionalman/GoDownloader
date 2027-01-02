@@ -103,22 +103,22 @@ func TestCovDesktopJobIPC(t *testing.T) {
 	seedCovJob(t, a, "failed", job.StatusFailed, job.TypeDownload)
 
 	t.Run("create validation", func(t *testing.T) {
-		_, err := svc.CreateJob("", "", "", "", "", "", "", nil)
+		_, err := svc.CreateJob("", "", "", "", "", "", "", nil, "")
 		wantIPCCode(t, err, job.ErrInvalidRequest)
-		_, err = svc.CreateJob("https://example.com/a", "urgent", "", "", "", "", "", nil)
+		_, err = svc.CreateJob("https://example.com/a", "urgent", "", "", "", "", "", nil, "")
 		wantIPCCode(t, err, job.ErrInvalidPriority)
-		_, err = svc.CreateJob("https://example.com/a", "", "", "", "", "{", "", nil)
+		_, err = svc.CreateJob("https://example.com/a", "", "", "", "", "{", "", nil, "")
 		wantIPCCode(t, err, job.ErrInvalidNetworkPolicy)
-		_, err = svc.CreateJob("https://example.com/a", "", "", "", "", "", "{", nil)
+		_, err = svc.CreateJob("https://example.com/a", "", "", "", "", "", "{", nil, "")
 		wantIPCCode(t, err, job.ErrInvalidSeedingPolicy)
-		_, err = svc.CreateJob("not a url", "", "", "", "", "", "", nil)
+		_, err = svc.CreateJob("not a url", "", "", "", "", "", "", nil, "")
 		if err == nil || !strings.HasPrefix(err.Error(), "[") {
 			t.Fatalf("manager rejection not mapped: %v", err)
 		}
 	})
 
 	t.Run("create success", func(t *testing.T) {
-		j, err := svc.CreateJob("https://example.com/file.bin", "high", "", "", "", `{}`, `{"mode":"none"}`, nil)
+		j, err := svc.CreateJob("https://example.com/file.bin", "high", "", "", "", `{}`, `{"mode":"none"}`, nil, "")
 		if err != nil {
 			t.Fatalf("create: %v", err)
 		}
@@ -276,12 +276,12 @@ func TestCovDesktopTorrentAndCapabilityIPC(t *testing.T) {
 	}
 
 	for _, src := range []string{`"https://example.com/a.bin"`, `["https://example.com/a.bin"]`} {
-		if _, err := svc.ResolveCapabilities(src); err != nil {
+		if _, err := svc.ResolveCapabilities(src, ""); err != nil {
 			t.Fatalf("resolve %s: %v", src, err)
 		}
 	}
 	for _, bad := range []string{`42`, `""`, `[]`} {
-		_, err := svc.ResolveCapabilities(bad)
+		_, err := svc.ResolveCapabilities(bad, "")
 		wantIPCCode(t, err, job.ErrInvalidRequest)
 	}
 
@@ -460,7 +460,7 @@ func TestCovDesktopSyncAndEvents(t *testing.T) {
 	if err != nil || !res.GapDetected || len(res.Events) != 0 {
 		t.Fatalf("future cursor: %v %+v", err, res)
 	}
-	if _, err := svc.CreateJob("https://example.com/evt.bin", "", "", "", "", "", "", nil); err != nil {
+	if _, err := svc.CreateJob("https://example.com/evt.bin", "", "", "", "", "", "", nil, ""); err != nil {
 		t.Fatal(err)
 	}
 	svc.EmitDiagnosticEvent("tok-1")

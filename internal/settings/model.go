@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"time"
 
 	"downloader/internal/hours"
 	"downloader/internal/networkpolicy"
@@ -62,9 +63,19 @@ type AppSettings struct {
 	// DownloadHours are the times at which downloads may run.
 	DownloadHours hours.Hours `json:"downloadHours"`
 	// TorrentEngineAutomatic is the engine that new torrents get while network.torrentEngine is "". Read-only.
-	TorrentEngineAutomatic string              `json:"torrentEngineAutomatic,omitempty"`
-	Overrides              map[string]bool     `json:"overrides,omitempty"`
-	ApplicationResults     []ApplicationResult `json:"applicationResults,omitempty"`
+	TorrentEngineAutomatic string `json:"torrentEngineAutomatic,omitempty"`
+	// DirectEngineAutomatic is the engine that new web links get while network.directEngine is "". Read-only.
+	DirectEngineAutomatic string `json:"directEngineAutomatic,omitempty"`
+	// Aria2 tells what GoDownloader last noticed about aria2, nil when it never asked. Read-only.
+	Aria2              *EngineContact      `json:"aria2,omitempty"`
+	Overrides          map[string]bool     `json:"overrides,omitempty"`
+	ApplicationResults []ApplicationResult `json:"applicationResults,omitempty"`
+}
+
+// EngineContact is the outcome of the last request to a program that the user starts.
+type EngineContact struct {
+	Ready     bool      `json:"ready"` // it answered and accepted the request
+	CheckedAt time.Time `json:"checkedAt"`
 }
 
 type ApplicationResult struct {

@@ -6,6 +6,7 @@ import type {
   BatchInput,
   ChecksumResult,
   SharedFolder,
+  DirectEngine,
   CreateBatchResponse,
   BulkAction,
   BulkActionRequest,
@@ -205,9 +206,10 @@ class HttpJobsOperations implements JobsOperations {
     conflictPolicy?: FilenameConflictPolicy,
     networkPolicy?: JobNetworkPolicyOverride,
     seedingPolicy?: SeedingPolicy,
-    trackers?: string[]
+    trackers?: string[],
+    engine?: DirectEngine
   ): Promise<Job> {
-    const body: CreateJobRequest = { source, priority, categoryId, destinationDir, conflictPolicy, networkPolicy, seedingPolicy, trackers };
+    const body: CreateJobRequest = { source, priority, categoryId, destinationDir, conflictPolicy, networkPolicy, seedingPolicy, trackers, engine };
     const res = await authFetch(`${API_BASE}/jobs`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -377,11 +379,11 @@ class HttpJobsOperations implements JobsOperations {
     }));
   }
 
-  async resolveCapabilities(source: string | string[]): Promise<JobCapabilities> {
+  async resolveCapabilities(source: string | string[], engine?: DirectEngine): Promise<JobCapabilities> {
     return handleResponse(await authFetch(`${API_BASE}/capabilities/resolve`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ source }),
+      body: JSON.stringify({ source, engine }),
     }));
   }
 
