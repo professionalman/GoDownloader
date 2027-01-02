@@ -174,7 +174,7 @@ func showMainWindow(win *application.WebviewWindow) {
 }
 
 // ListenToBrowsers receives downloads from the browser extension until the application quits. GoDownloader works without.
-func (l *DesktopLifecycle) ListenToBrowsers(dataRoot string, handle func(browserhost.Request) browserhost.Response) {
+func (l *DesktopLifecycle) ListenToBrowsers(dataRoot string, handle func(context.Context, browserhost.Request) browserhost.Response) {
 	server, err := browserhost.Listen(dataRoot, handle)
 	if err != nil {
 		log.Printf("Desktop: downloads from browsers are not received: %v", err)

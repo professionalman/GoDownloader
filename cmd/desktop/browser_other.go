@@ -4,6 +4,6 @@ package main
 
 import "errors"
 
-func startInBackground() (<-chan int, error) {
+func startInBackground(bool) (<-chan int, error) {
 	return nil, errors.New("GoDownloader is started by browsers only on Windows")
 }

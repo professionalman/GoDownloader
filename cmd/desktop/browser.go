@@ -46,9 +46,16 @@ func updateIsBeingInstalled(dataRoot string) bool {
 }
 
 // answerBrowser carries out a request of the browser extension in the running GoDownloader.
-func (s *DesktopService) answerBrowser(req browserhost.Request) browserhost.Response {
+func (s *DesktopService) answerBrowser(ctx context.Context, req browserhost.Request) browserhost.Response {
 	done := browserhost.Response{OK: true, App: buildinfo.Current().Version, Running: true}
-	if req.Type != browserhost.TypeAdd {
+	switch req.Type {
+	case browserhost.TypeAdd:
+	case browserhost.TypeTake:
+		return s.takeFromBrowser(ctx, req)
+	case browserhost.TypeDrop:
+		s.dropTakeover(req.ID)
+		return done
+	default:
 		return done
 	}
 	if sharelink.IsDriveFolder(req.URL) {

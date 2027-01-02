@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/url"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -31,6 +32,11 @@ const (
 const (
 	TypePing = "ping"
 	TypeAdd  = "add"
+	// TypeTake asks GoDownloader to take over a download that the browser has begun, if it gets the same file. The browser
+	// keeps the download unless the answer is OK.
+	TypeTake = "take"
+	// TypeDrop says that the browser keeps a download after all, because it did not get the answer in time.
+	TypeDrop = "drop"
 )
 
 // What was clicked in the browser.
@@ -47,7 +53,16 @@ type Request struct {
 	URL      string `json:"url,omitempty"`
 	Referrer string `json:"referrer,omitempty"` // the page the click was made on
 	Kind     string `json:"kind,omitempty"`
+
+	// Only for TypeTake, the ID also for TypeDrop.
+	ID       string `json:"id,omitempty"`       // made by the extension for each download
+	FinalURL string `json:"finalUrl,omitempty"` // where the redirects of URL led the browser
+	Size     int64  `json:"size,omitempty"`
+	Until    int64  `json:"until,omitempty"` // milliseconds since 1970: after this, the download must not be taken
 }
+
+// Deadline is the time after which the download of a TypeTake must not be taken any more.
+func (r Request) Deadline() time.Time { return time.UnixMilli(r.Until) }
 
 // Response is the answer to a Request. Error is a text for the user.
 type Response struct {
@@ -76,6 +91,19 @@ func parseRequest(data []byte) (Request, error) {
 	switch req.Type {
 	case TypePing:
 		return Request{Version: req.Version, Type: TypePing}, nil
+	case TypeDrop:
+		if !validID(req.ID) {
+			return Request{}, errNotUnderstood
+		}
+		return Request{Version: req.Version, Type: TypeDrop, ID: req.ID}, nil
+	case TypeTake:
+		if !validID(req.ID) || req.Size <= 0 || req.Until <= 0 {
+			return Request{}, errNotUnderstood
+		}
+		req.Kind = KindMedia // only from the web
+		if checkAddress(req.FinalURL, req.Kind) != nil {
+			req.FinalURL = ""
+		}
 	case TypeAdd:
 	default:
 		return Request{}, errNotUnderstood
@@ -84,27 +112,36 @@ func parseRequest(data []byte) (Request, error) {
 		return Request{}, errNotUnderstood
 	}
 	req.URL = strings.TrimSpace(req.URL)
-	switch {
-	case req.URL == "":
-		return Request{}, errAddressMissing
-	case len(req.URL) > maxAddressSize:
-		return Request{}, errAddressTooLong
-	case !utf8.ValidString(req.URL) || strings.ContainsFunc(req.URL, unicode.IsControl):
-		return Request{}, errAddressInvalid
-	}
-	if len(req.URL) >= len("magnet:") && strings.EqualFold(req.URL[:len("magnet:")], "magnet:") {
-		if req.Kind != KindLink {
-			return Request{}, errAddressScheme
-		}
-	} else if u, err := url.Parse(req.URL); err != nil {
-		return Request{}, errAddressInvalid
-	} else if !canDownload(u.Scheme, req.Kind) {
-		return Request{}, errAddressScheme
-	} else if u.Host == "" {
-		return Request{}, errAddressInvalid
+	if err := checkAddress(req.URL, req.Kind); err != nil {
+		return Request{}, err
 	}
 	req.Referrer = cleanReferrer(req.Referrer)
 	return req, nil
+}
+
+func validID(id string) bool { return id != "" && len(id) <= 64 }
+
+func checkAddress(address, kind string) error {
+	switch {
+	case address == "":
+		return errAddressMissing
+	case len(address) > maxAddressSize:
+		return errAddressTooLong
+	case !utf8.ValidString(address) || strings.ContainsFunc(address, unicode.IsControl):
+		return errAddressInvalid
+	}
+	if len(address) >= len("magnet:") && strings.EqualFold(address[:len("magnet:")], "magnet:") {
+		if kind != KindLink {
+			return errAddressScheme
+		}
+	} else if u, err := url.Parse(address); err != nil {
+		return errAddressInvalid
+	} else if !canDownload(u.Scheme, kind) {
+		return errAddressScheme
+	} else if u.Host == "" {
+		return errAddressInvalid
+	}
+	return nil
 }
 
 // canDownload reports whether an address that begins with scheme can be what was clicked. Pages and media come from the web.

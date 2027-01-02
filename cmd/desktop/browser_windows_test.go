@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"downloader/extension"
 	"downloader/internal/browserhost"
 	"downloader/internal/config"
+	"downloader/internal/job"
 	"downloader/internal/runtimeguard"
 
 	"golang.org/x/sys/windows"
@@ -114,6 +116,14 @@ func TestBrowser_ClickStartsGoDownloader(t *testing.T) {
 	if _, err := os.Stat(root); err == nil {
 		t.Fatal("asking for the state created the data folder")
 	}
+	site := newTakeoverSite(t)
+	offer, err := json.Marshal(site.offer("1", "/file.bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := click(string(offer)); !resp.OK {
+		t.Fatalf("take: %+v", resp)
+	}
 	if resp := click(`{"v":1,"type":"add","kind":"link","url":"` + address + `"}`); !resp.OK {
 		t.Fatalf("add: %+v", resp)
 	}
@@ -140,7 +150,8 @@ func TestBrowser_ClickStartsGoDownloader(t *testing.T) {
 	}
 	defer core.Shutdown(5 * time.Second)
 	jobs, err := core.App().Manager().List(context.Background())
-	if err != nil || len(jobs) != 1 || jobs[0].Source != address {
+	if err != nil || len(jobs) != 2 || !slices.ContainsFunc(jobs, func(j job.Job) bool { return j.Source == address }) ||
+		!slices.ContainsFunc(jobs, func(j job.Job) bool { return j.Source == site.URL+"/file.bin" }) {
 		t.Fatalf("downloads = %+v, %v", jobs, err)
 	}
 }
@@ -164,7 +175,7 @@ func newKillOnCloseJob(t *testing.T) windows.Handle {
 func TestBrowser_QuitEndsTheConnection(t *testing.T) {
 	root := t.TempDir()
 	lifecycle := NewDesktopLifecycle()
-	answer := func(browserhost.Request) browserhost.Response { return browserhost.Response{OK: true} }
+	answer := func(context.Context, browserhost.Request) browserhost.Response { return browserhost.Response{OK: true} }
 	lifecycle.ListenToBrowsers(root, answer)
 	if second, err := browserhost.Listen(root, answer); err == nil {
 		second.Close()

@@ -27,6 +27,10 @@ var singleInstanceID = "com.godownloader.desktop.app"
 const trayHintText = "GoDownloader is still running. Closing the window keeps it next to the clock so downloads continue. " +
 	"To close it completely, right-click its icon there and choose Quit. You can change this in Settings > General."
 
+// quietArgument starts GoDownloader without a message when that fails, for a download it could only have taken over from a
+// browser.
+const quietArgument = "--quiet"
+
 func main() {
 	args := os.Args[1:]
 	if code, handled := runInformationCommand(args); handled {
@@ -67,8 +71,13 @@ func newWailsApp(lifecycle *DesktopLifecycle, wailsErrs *wailsErrors, running *a
 // runDesktop runs the application until it is closed and returns the exit code of the process.
 func runDesktop(args []string) int {
 	startBackground := slices.Contains(args, "--background")
+	quiet, ask := slices.Contains(args, quietArgument), askYesNo
+	if quiet {
+		ask = func(string, string) bool { return false }
+	}
 	lifecycle := NewDesktopLifecycle()
 	wailsErrs := newWailsErrors(lifecycle.IsQuitting, lifecycle.saveAndStop, showErrorMessage)
+	wailsErrs.quiet = quiet
 	var running atomic.Pointer[DesktopService]
 
 	// =========================================================================
@@ -93,7 +102,9 @@ func runDesktop(args []string) int {
 	// and background runtime would keep running as if healthy — so refuse to start before the core exists.
 	if proceed, msg := webView2StartupDecision(detectWebView2()); !proceed {
 		log.Println("Desktop: Microsoft Edge WebView2 Runtime not usable; startup aborted before the core runtime.")
-		showWebView2MissingError(msg)
+		if !quiet {
+			showWebView2MissingError(msg)
+		}
 		return 1
 	}
 
@@ -101,7 +112,7 @@ func runDesktop(args []string) int {
 
 	dataRoot, err := ResolveDesktopDataRoot()
 	if err != nil {
-		return reportStartFailure(err, showErrorMessage)
+		return reportStartFailure(err, wailsErrs.tell)
 	}
 	removeOldCommandFile(dataRoot)
 
@@ -116,9 +127,9 @@ func runDesktop(args []string) int {
 	cfg.DataDir = filepath.Join(dataRoot, "data")
 
 	// The core's background workers live for the whole process (until Quit), not just for initialization.
-	core, err := startCore(cfg, dbPath, askYesNo)
+	core, err := startCore(cfg, dbPath, ask)
 	if err != nil {
-		return reportStartFailure(err, showErrorMessage)
+		return reportStartFailure(err, wailsErrs.tell)
 	}
 	appInstance := core.App()
 
@@ -257,7 +268,7 @@ func runDesktop(args []string) int {
 	service.notifier.Close()
 
 	if runErr != nil {
-		return reportStartFailure(runErr, showErrorMessage)
+		return reportStartFailure(runErr, wailsErrs.tell)
 	}
 	return 0
 }

@@ -55,9 +55,38 @@ export function requestFor(info) {
   return { request };
 }
 
+/** Chromium waits 15 seconds for an answer to onDeterminingFilename and then goes on by itself. */
+export const GIVE_UP_AFTER = 10_000;
+
+/** GoDownloader takes nothing after this, so that its answer arrives in time (answerTime in internal/browserhost/host.go). */
+const DECIDE_WITHIN = 8_000;
+
+/** Makes the message that offers a download of the browser to GoDownloader, or undefined when the browser keeps it. */
+export function takeRequest(item, now = Date.now()) {
+  const size = item.totalBytes;
+  if (item.byExtensionId || item.incognito || item.state !== 'in_progress' || !(size > 0)) return undefined;
+  if (now - Date.parse(item.startTime) > 30_000) return undefined; // resumed: a part of it is already here
+  const url = item.url;
+  const finalUrl = item.finalUrl || url;
+  const addresses = [url, finalUrl];
+  if (!addresses.every((address) => /^https?:/i.test(address ?? '') && URL.canParse(address))) return undefined;
+  const names = [item.filename ?? '', ...addresses.map((address) => new URL(address).pathname)];
+  if (/bittorrent/i.test(item.mime ?? '') || names.some((name) => /\.torrent$/i.test(name))) return undefined;
+  const request = { v: 1, type: 'take', id: crypto.randomUUID(), url, size, until: now + DECIDE_WITHIN };
+  if (finalUrl !== url) request.finalUrl = finalUrl;
+  const referrer = pageAddress(item.referrer);
+  if (referrer) request.referrer = referrer;
+  return request;
+}
+
+/** Whether the browser has no GoDownloader to talk to, so that no message arrived anywhere. */
+export function isNotConnected(message) {
+  return /not found|not registered|forbidden/i.test(message ?? '');
+}
+
 /** Explains why the browser could not talk to GoDownloader. */
 export function connectionProblem(message) {
-  if (/not found|not registered|forbidden/i.test(message ?? '')) {
+  if (isNotConnected(message)) {
     return 'This browser is not connected. Open GoDownloader, go to Settings > Browser and switch this browser on.';
   }
   return 'GoDownloader does not answer. Open GoDownloader and try again.';

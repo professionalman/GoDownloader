@@ -37,10 +37,14 @@ If setup says that the Microsoft Edge WebView2 Runtime is missing, install it fr
 
 Paste a link and GoDownloader chooses the right way by itself. You can also paste many links at once, one per line.
 
-**From your browser.** With the extension for Chrome, Edge, Brave and other Chromium browsers you right-click a link, a
-picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed, it starts by itself. Switch
-your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It comes with GoDownloader and
-not from a web store, so you load it by hand and leave the developer mode of the browser's extensions page on.
+**From your browser.** With the extension for Chrome, Edge, Brave and other Chromium browsers, the files that you download in
+the browser go to GoDownloader by themselves. What only your browser can load, for example after a sign-in, stays there, and
+so do files of unknown size and downloads in a private window. To turn this off, click the icon of the extension. While the
+settings of GoDownloader contain a secret header, such as `Authorization`, everything stays in the browser. You can also
+right-click a link, a picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed, it
+starts by itself. Switch your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It
+comes with GoDownloader and not from a web store, so you load it by hand and leave the developer mode of the browser's
+extensions page on.
 
 **Files.** GoDownloader uses up to 4 connections to a server, which is faster where a server limits each one. After a lost
 connection, a restart of the PC or a pause it continues where it stopped, when the server supports that. When a sign-in page
@@ -134,8 +138,9 @@ any more; first check that `%APPDATA%\GoDownloader\downloads` holds none of your
   changes its pages. The list shows no file sizes.
 - qBittorrent is not included. You need it only if you choose it for torrents.
 - The built-in torrent engine does not use a VPN or proxy that is set in qBittorrent, and no HTTPS proxies.
-- The browser extension does not take over downloads by itself and does not pass on your sign-in, so a file behind a sign-in
-  may not load. There is no extension for Firefox.
+- The browser extension does not pass on your sign-in. A file behind a sign-in stays in the browser, and may not load with the
+  right-click menu. There is no extension for Firefox.
+- Your browser does not check files for viruses that GoDownloader takes over. Windows does, as for every download.
 - There are no versions for macOS and Linux.
 
 What is planned is in the [roadmap](ROADMAP.md).

@@ -63,13 +63,13 @@ func TestIDBelongsToTheKeyOfTheManifest(t *testing.T) {
 	}
 }
 
-// PRIVACY.md promises that the extension cannot read pages.
+// PRIVACY.md promises that the extension cannot read pages, cookies or the history.
 func TestManifestAsksForNoAccessToPages(t *testing.T) {
 	m, all := readManifest(t)
 	if m.ManifestVersion != 3 {
 		t.Fatalf("manifest version %d", m.ManifestVersion)
 	}
-	if !slices.Equal(m.Permissions, []string{"contextMenus", "nativeMessaging"}) {
+	if !slices.Equal(m.Permissions, []string{"contextMenus", "downloads", "nativeMessaging", "storage"}) {
 		t.Fatalf("permissions = %v", m.Permissions)
 	}
 	for _, name := range []string{"host_permissions", "optional_permissions", "optional_host_permissions", "content_scripts"} {

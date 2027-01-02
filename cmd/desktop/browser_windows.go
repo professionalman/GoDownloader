@@ -11,14 +11,18 @@ import (
 )
 
 // startInBackground starts this program again as the GoDownloader the user works with, without showing its window. The
-// channel receives its exit code when it ends.
-func startInBackground() (<-chan int, error) {
+// channel receives its exit code when it ends. With quiet, it does not tell the user when it cannot start.
+func startInBackground(quiet bool) (<-chan int, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
+	args := []string{"--background"}
+	if quiet {
+		args = append(args, quietArgument)
+	}
 	start := func(flags uint32) (*exec.Cmd, error) {
-		cmd := exec.Command(exe, "--background")
+		cmd := exec.Command(exe, args...)
 		cmd.Dir = filepath.Dir(exe)
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: flags}
 		return cmd, cmd.Start()
