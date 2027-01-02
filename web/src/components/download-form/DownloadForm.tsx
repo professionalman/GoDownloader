@@ -295,6 +295,7 @@ export function DownloadForm({
         if (refused.length > 0) composer.setInputText((text) => [text.trim(), ...refused].filter(Boolean).join('\n'));
       } else {
         composer.setInputText(composer.isBatchMode || files ? refused.join('\n') : composer.otherLines);
+        if (refused.length === 0) composer.setEngine(''); // it was chosen for these links only
       }
     } catch (err: unknown) {
       setProblem(toProblem(err, 'Failed to start download'));

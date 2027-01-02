@@ -25,7 +25,7 @@ function answer(links: string | string[], engine?: DirectEngine): JobCapabilitie
 const settingsWith = (directEngine: DirectEngine, proxy: 'disabled' | 'system' = 'disabled') =>
   ({ network: { directEngine, proxy: { mode: proxy }, retryPolicy: {}, timeoutPolicy: {} } }) as unknown as AppSettings;
 
-const box = () => screen.getByPlaceholderText(/Paste a URL or magnet link/);
+const box = () => screen.getByPlaceholderText(/^Paste (a|download) URL/);
 const start = () => fireEvent.click(screen.getByRole('button', { name: /Start/ }));
 const choice = () => screen.findByLabelText('Download engine', {}, { timeout: 5000 });
 
@@ -64,6 +64,26 @@ describe('the engine of one download', () => {
     start();
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
     expect(onSubmit.mock.calls[1][9]).toBe('aria2');
+  });
+
+  it('counts for one start only', async () => {
+    const { onSubmit, rerender } = open('https://e.com/a.zip\nhttps://e.com/b.zip');
+    fireEvent.change(await choice(), { target: { value: 'aria2' } });
+    onSubmit.mockResolvedValueOnce({ failures: [{ index: 1, source: 'https://e.com/b.zip', message: 'No.' }] });
+    start();
+    await waitFor(() => expect(box()).toHaveValue('https://e.com/b.zip'));
+    start(); // the link that was refused keeps the choice
+    await waitFor(() => expect(box()).toHaveValue(''));
+    fireEvent.change(box(), { target: { value: 'https://e.com/c.zip' } });
+    start();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(3));
+    expect(onSubmit.mock.calls.map((call) => call[9])).toEqual(['aria2', 'aria2', undefined]);
+
+    // The settings count again, also when they change now.
+    rerender(<DownloadForm onSubmit={onSubmit} settings={settingsWith('aria2')} />);
+    await waitFor(() => expect(box()).toHaveValue(''));
+    fireEvent.change(box(), { target: { value: 'https://e.com/d.zip' } });
+    expect(await choice()).toHaveValue('aria2');
   });
 
   it('is not offered for links that have only one', async () => {
