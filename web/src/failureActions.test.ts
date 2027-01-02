@@ -38,6 +38,7 @@ describe('failureActions', () => {
     ['Media analysis failed: Sign in to confirm (This site requires you to be signed in. In Settings > Media Auth, choose a browser.)', 'Set up sign-in', 'media-auth'],
     ['media auth preparation failed: imported cookies could not be decrypted', 'Set up sign-in', 'media-auth'],
     ['aria2 supports only HTTP proxies. Choose the built-in engine in Settings > Direct Downloads, or use an HTTP proxy.', 'Open download settings', 'direct'],
+    ['aria2 supports only HTTP proxies. Use an HTTP proxy, or add the link again with the built-in engine.', 'Open network settings', 'network'],
     ['Torrents work only with HTTP and SOCKS5 proxies. Choose another proxy for the torrent or in Settings > Network.', 'Open network settings', 'network'],
     ['The proxy asks for a user name and password (407). Check Settings > Network.', 'Open network settings', 'network'],
     ['The proxy could not be reached. GoDownloader tries again automatically.', 'Open network settings', 'network'],

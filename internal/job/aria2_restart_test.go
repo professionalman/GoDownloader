@@ -17,6 +17,7 @@ type restartedAria2 struct {
 	jobLimitErr error
 	jobLimits   []int64
 	globals     []int64
+	globalErr   error
 }
 
 func (e *restartedAria2) Capabilities() networkpolicy.EngineCapabilities {
@@ -29,7 +30,7 @@ func (e *restartedAria2) SetDownloadLimit(_ context.Context, _ *Job, limit int64
 func (e *restartedAria2) GetDownloadLimit(context.Context, *Job) (int64, error) { return 0, nil }
 func (e *restartedAria2) SetGlobalDownloadLimit(_ context.Context, limit int64) error {
 	e.globals = append(e.globals, limit)
-	return nil
+	return e.globalErr
 }
 func (e *restartedAria2) GetGlobalDownloadLimit(context.Context) (int64, error) { return 0, nil }
 
@@ -118,6 +119,25 @@ func TestGlobalLimitIsSentAgainAfterARestartOfAria2(t *testing.T) {
 		if want := min(i+1, 3); len(e.globals) != want {
 			t.Fatalf("step %d: sent %d times, want %d", i, len(e.globals), want)
 		}
+	}
+}
+
+// Saving the settings asks a closed aria2 once. The rounds after it do not ask again for the sake of a paused download.
+func TestSavingDoesNotMakeAClosedAria2BeAsked(t *testing.T) {
+	ctx := context.Background()
+	m, e, _ := newRestartedAria2(t, StatusPaused)
+	m.settings = appsettings.NewSettingsService(&applicationResultSettingsRepository{values: map[string]string{}}, t.TempDir(), t.TempDir())
+	m.ReconcileNetworkPolicies(ctx)
+	e.globalErr = errAria2Closed
+	m.ReconcileNetworkPoliciesWithResults(ctx)
+	m.ReconcileNetworkPolicies(ctx)
+	if len(e.globals) != 2 { // the first round and the save
+		t.Fatalf("aria2 was asked %d times", len(e.globals))
+	}
+	e.globalErr = nil
+	m.ReconcileNetworkPoliciesWithResults(ctx)
+	if len(e.globals) != 3 {
+		t.Fatalf("a save no longer asks aria2: %d", len(e.globals))
 	}
 }
 

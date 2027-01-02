@@ -957,11 +957,11 @@ func (m *Manager) attachCreationPolicy(ctx context.Context, j *Job, opts CreateO
 			} else if current, err := m.settings.GetSettings(ctx); err == nil {
 				proxy = current.Network.Proxy
 			}
-			check := checkProxySupport
+			advice := proxyAdviceSettingsEngine
 			if opts.Engine != "" {
-				check = checkProxyOfChosenEngine
+				advice = proxyAdviceChosenEngine
 			}
-			if err := check(j.Engine, eng, proxy); err != nil {
+			if err := checkProxySupport(j.Engine, eng, proxy, advice); err != nil {
 				return err
 			}
 		}

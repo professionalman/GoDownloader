@@ -51,7 +51,8 @@ arrives instead of the file, it tells you instead of saving the page.
 many small files, and you can try it when a link does not work with the built-in engine. You install aria2 yourself and keep it
 running with its RPC server on: `aria2c --enable-rpc`. Choose the engine for all new web links in **Settings → Direct
 Downloads**, or for a single download in the options below the link box. A download keeps its engine. If aria2 does not run,
-its downloads wait for it. aria2 works only with HTTP proxies and does not use the proxy that is set in Windows.
+its downloads wait for it. aria2 works only with HTTP proxies. With another proxy, or with the one that is set in Windows, its
+downloads do not start and say why.
 
 **Expired links.** Some sites make links that work only for a while. If a download stops because of that, get a new link for
 the same file from the site, choose **Use a new link** at the download and paste it. GoDownloader compares parts of the file

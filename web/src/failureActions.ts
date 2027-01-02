@@ -50,6 +50,7 @@ const RULES: readonly Rule[] = [
       'The proxy did not accept the user name and password',
       'The proxy could not be reached',
       'The proxy could not reach the server',
+      'or add the link again with the built-in engine',
     ],
   },
   {

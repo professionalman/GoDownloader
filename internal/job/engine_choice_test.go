@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -93,7 +92,7 @@ func TestProxyOfTheChosenEngine(t *testing.T) {
 	ctx := context.Background()
 	const (
 		socks   = "aria2 supports only HTTP proxies. Choose the built-in engine for this download, or use an HTTP proxy."
-		windows = "aria2 does not use the proxy that is set in Windows. Choose the built-in engine for this download, or another proxy."
+		windows = "aria2 does not use the proxy that is set in Windows. Choose the built-in engine for this download, or use another proxy setting."
 	)
 	e := newNetworkEnv(t, true)
 	withAria2 := job.CreateOptions{Engine: choseAria2}
@@ -109,6 +108,15 @@ func TestProxyOfTheChosenEngine(t *testing.T) {
 	if jobs, _ := e.jobs.List(ctx); len(jobs) != 0 {
 		t.Fatalf("refused downloads left jobs: %+v", jobs)
 	}
+	// The same when aria2 comes from the settings: the form then names no engine.
+	e.registry.SetDirectEngine("aria2")
+	const windowsInSettings = "aria2 does not use the proxy that is set in Windows. Choose the built-in engine in Settings > Direct Downloads, or use another proxy setting."
+	_, err = e.manager.CreateWithOptions(ctx, plainLink, job.CreateOptions{NetworkPolicy: system})
+	assertRefused(t, err, windowsInSettings)
+	e.save(t, `{"network":{"proxy":{"mode":"system"}}}`)
+	_, err = e.manager.Create(ctx, plainLink)
+	assertRefused(t, err, windowsInSettings)
+	e.save(t, fmt.Sprintf(proxySettings, "socks5", "p.local", "1080", "pw"))
 	// The engine of the download counts, not the one in the settings.
 	e.registry.SetDirectEngine("aria2")
 	if _, err = e.manager.CreateWithOptions(ctx, plainLink, job.CreateOptions{Engine: choseOwn}); err != nil {
@@ -165,9 +173,13 @@ func TestDownloadKeepsTheChosenEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The rules for proxies follow the engine of the download too.
-	e.save(t, fmt.Sprintf(proxySettings, "socks5", "p.local", "1080", "pw"))
-	if err := dispatch(job.QueueActionStart); err == nil || !strings.Contains(err.Error(), "aria2 supports only HTTP proxies") {
-		t.Fatalf("aria2 got a SOCKS5 proxy: %v", err)
+	for _, c := range []struct{ proxy, want string }{
+		{fmt.Sprintf(proxySettings, "socks5", "p.local", "1080", "pw"), "aria2 supports only HTTP proxies. Use an HTTP proxy, or add the link again with the built-in engine."},
+		{`{"network":{"proxy":{"mode":"system"}}}`, "aria2 does not use the proxy that is set in Windows. Use another proxy setting, or add the link again with the built-in engine."},
+	} {
+		e.save(t, c.proxy)
+		assertRefused(t, dispatch(job.QueueActionStart), c.want)
+		assertRefused(t, dispatch(job.QueueActionResume), c.want)
 	}
 	e.save(t, `{"network":{"proxy":{"mode":"disabled"}}}`)
 	if err := dispatch(job.QueueActionStart); err != nil || len(e.aria2.started) != 2 {
