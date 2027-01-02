@@ -248,6 +248,22 @@ func TestWailsErrors(t *testing.T) {
 		t.Fatalf("steps = %q, exit code %d", steps, exitCode)
 	}
 
+	// A quiet start says nothing about an error until the window has shown its page.
+	w = newErrors()
+	w.quiet = true
+	w.fail(fatal)
+	w.tell("the end of a failed start", "")
+	if !reflect.DeepEqual(steps, []string{"stop"}) {
+		t.Fatalf("quiet start: steps = %q", steps)
+	}
+	w = newErrors()
+	w.quiet = true
+	w.started.Store(true)
+	w.fail(fatal)
+	if !reflect.DeepEqual(steps, []string{"stop", "GoDownloader has to close"}) {
+		t.Fatalf("after a quiet start: steps = %q", steps)
+	}
+
 	// The user already quit: a message would keep the process open while an update waits for its end.
 	w = newErrors()
 	w.started.Store(true)

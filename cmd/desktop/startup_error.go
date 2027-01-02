@@ -102,6 +102,7 @@ func isDiskFull(err error) bool {
 // to the user, after the downloads were saved.
 type wailsErrors struct {
 	started  atomic.Bool // the window has shown its page
+	quiet    bool        // say nothing until then
 	quitting func() bool
 	stop     func(context.Context) error
 	show     func(title, text string)
@@ -112,6 +113,13 @@ type wailsErrors struct {
 
 func newWailsErrors(quitting func() bool, stop func(context.Context) error, show func(title, text string)) *wailsErrors {
 	return &wailsErrors{quitting: quitting, stop: stop, show: show, closed: make(chan struct{})}
+}
+
+// tell shows a message, except when a quiet start fails.
+func (w *wailsErrors) tell(title, text string) {
+	if !w.quiet || w.started.Load() {
+		w.show(title, text)
+	}
 }
 
 // handleError is the ErrorHandler of Wails.
@@ -151,12 +159,12 @@ func (w *wailsErrors) fail(err error) {
 			}
 			if !w.started.Load() {
 				_ = stopWithin(3*time.Second, 5*time.Second, w.stop)
-				reportStartFailure(err, w.show)
+				reportStartFailure(err, w.tell)
 				return
 			}
 			log.Printf("Desktop: closing after an error: %v", err)
 			_ = stopWithin(3*time.Second, 5*time.Second, w.stop)
-			w.show("GoDownloader has to close", withLogPath("An unexpected error occurred. Start GoDownloader again to continue."))
+			w.tell("GoDownloader has to close", withLogPath("An unexpected error occurred. Start GoDownloader again to continue."))
 		}()
 	}
 	<-w.closed
