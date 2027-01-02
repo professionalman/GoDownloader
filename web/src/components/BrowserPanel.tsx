@@ -8,6 +8,14 @@ const EXTENSION_PAGES: Record<string, string> = {
   chromium: 'brave://extensions',
 };
 
+/** Why all downloads stay in the browser at the moment. */
+const OBSTACLES: Record<string, string> = {
+  secret_header: 'because a secret header is set in Settings > Network. A website could start a download by itself and would get it. A right-click still works.',
+  download_times: 'because GoDownloader may download only at certain times (Settings > General). What you add with a right-click waits for them.',
+  aria2_proxy: 'because aria2 cannot use your proxy. Choose the built-in engine in Settings > Direct Downloads, or another proxy in Settings > Network.',
+  aria2_closed: 'because aria2 is chosen in Settings > Direct Downloads and does not answer. Start aria2, or choose the built-in engine.',
+};
+
 function messageOf(reason: unknown): string {
   return reason instanceof Error ? reason.message : 'This did not work. Try again.';
 }
@@ -99,8 +107,8 @@ export function BrowserPanel() {
             </li>
             <li>Click the puzzle symbol of the browser and pin GoDownloader. Its icon then shows whether a download was added.</li>
           </ol>
-          <p className="text-xs text-muted-foreground">From then on, GoDownloader takes over the files that you download in this browser. What only the browser can load, for example after a sign-in, stays there. To turn this off, click the icon of GoDownloader in the browser.</p>
-          {settings.secretHeader && <p role="status" className="rounded-md border border-warning/50 bg-warning/10 p-2.5 text-xs text-foreground">Downloads stay in the browser at the moment, because a secret header is set in Settings &gt; Network. A website could start a download by itself and would get it. A right-click still works.</p>}
+          <p className="text-xs text-muted-foreground">From then on, GoDownloader takes over the files that you download in this browser. “Save link as” goes to GoDownloader too, and no folder is asked for. What only the browser can load, for example after a sign-in, stays there, and so does what GoDownloader could not begin at once. To turn this off, click the icon of GoDownloader in the browser. Do that if you use a VPN or proxy extension: GoDownloader does not go through it, and websites would see your own IP address.</p>
+          {settings.obstacle && OBSTACLES[settings.obstacle] && <p role="status" className="rounded-md border border-warning/50 bg-warning/10 p-2.5 text-xs text-foreground">Downloads stay in the browser at the moment, {OBSTACLES[settings.obstacle]}</p>}
           <p className="text-xs text-muted-foreground">You can also right-click a link, a picture, a video or a page and choose the entry that ends with “with GoDownloader”. If GoDownloader is closed, it starts by itself.</p>
           <p className="text-xs text-muted-foreground">Your browser may remind you that extensions in developer mode are installed. Keep this one on. To stop using it, switch the browser off above and remove the extension on the extensions page.</p>
         </section>

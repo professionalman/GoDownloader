@@ -25,9 +25,9 @@ export interface BrowserSettings {
     "extensionFolder": string;
 
     /**
-     * SecretHeader: the network settings contain a secret header, so downloads are not taken over.
+     * Obstacle is what keeps all downloads in the browser at the moment (job.Obstacle…), or "".
      */
-    "secretHeader": boolean;
+    "obstacle": string;
 }
 
 /**

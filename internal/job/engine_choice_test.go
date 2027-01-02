@@ -3,9 +3,11 @@ package job_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -87,6 +89,66 @@ func TestCapabilitiesOfTheChosenEngine(t *testing.T) {
 	}
 }
 
+func aProxyInWindows(t *testing.T) {
+	job.SetWindowsProxyForTest(t, func(*http.Request) (*url.URL, error) { return url.Parse("http://proxy.local:8080") })
+}
+
+// With "system", only a proxy that Windows really uses for the address of the download keeps aria2 from loading it.
+func TestAria2WithTheProxySettingOfWindows(t *testing.T) {
+	ctx := context.Background()
+	var fails error
+	job.SetWindowsProxyForTest(t, func(r *http.Request) (*url.URL, error) {
+		if r.URL.Host == "outside.example" {
+			return url.Parse("http://proxy.local:8080")
+		}
+		return nil, fails
+	})
+	e := newNetworkEnv(t, true)
+	e.registry.SetDirectEngine("aria2")
+	e.save(t, `{"network":{"proxy":{"mode":"system"}}}`)
+	j, err := e.manager.Create(ctx, plainLink)
+	if err != nil {
+		t.Fatalf("no proxy is set: %v", err)
+	}
+	for _, action := range []job.QueueAction{job.QueueActionStart, job.QueueActionResume} {
+		if err := e.jobs.Update(ctx, j); err != nil { // queued again
+			t.Fatal(err)
+		}
+		if err := e.manager.DispatchQueuedJob(ctx, &job.QueuedJob{JobID: j.ID, Action: action}); err != nil {
+			t.Errorf("%s: %v", action, err)
+		}
+	}
+	if obstacle := e.manager.TakeoverObstacle(ctx); obstacle != "" {
+		t.Errorf("downloads of a browser: %q", obstacle)
+	}
+	_, err = e.manager.Create(ctx, "https://outside.example/f.bin")
+	assertRefused(t, err, "aria2 does not use the proxy that is set in Windows. Choose the built-in engine in Settings > Direct Downloads, or use another proxy setting.")
+	fails = errors.New("the script is broken")
+	_, err = e.manager.Create(ctx, plainLink)
+	assertRefused(t, err, "GoDownloader could not find out whether a proxy is set in Windows, and aria2 would not use it. Choose the built-in engine in Settings > Direct Downloads, or use another proxy setting.")
+	if obstacle := e.manager.TakeoverObstacle(ctx); obstacle != job.ObstacleAria2Proxy {
+		t.Errorf("downloads of a browser: %q", obstacle)
+	}
+}
+
+// Settings > Network changes nothing for a download that has its own proxy choice. Version 0.9.11 accepted "system" here.
+func TestAria2DownloadWithItsOwnProxyChoice(t *testing.T) {
+	ctx := context.Background()
+	e := newNetworkEnv(t, true)
+	j, err := e.manager.CreateWithOptions(ctx, plainLink, job.CreateOptions{Engine: choseAria2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	j.NetworkPolicy.Proxy = networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeSystem}
+	j.NetworkPolicy.Inherited = []string{networkpolicy.PartUserAgent}
+	if err := e.jobs.Update(ctx, j); err != nil {
+		t.Fatal(err)
+	}
+	aProxyInWindows(t)
+	assertRefused(t, e.manager.DispatchQueuedJob(ctx, &job.QueuedJob{JobID: j.ID, Action: job.QueueActionStart}),
+		"aria2 does not use the proxy that is set in Windows. This download has its own proxy choice. Add the link again with the built-in engine, or with another proxy setting.")
+}
+
 // The user learns it when aria2 cannot do what is set for the download. Nothing is stored then.
 func TestProxyOfTheChosenEngine(t *testing.T) {
 	ctx := context.Background()
@@ -94,6 +156,7 @@ func TestProxyOfTheChosenEngine(t *testing.T) {
 		socks   = "aria2 supports only HTTP proxies. Choose the built-in engine for this download, or use an HTTP proxy."
 		windows = "aria2 does not use the proxy that is set in Windows. Choose the built-in engine for this download, or use another proxy setting."
 	)
+	aProxyInWindows(t)
 	e := newNetworkEnv(t, true)
 	withAria2 := job.CreateOptions{Engine: choseAria2}
 	system := &networkpolicy.JobNetworkPolicyOverride{Proxy: &networkpolicy.ProxyPolicy{Mode: networkpolicy.ProxyModeSystem}}
@@ -129,6 +192,7 @@ func TestProxyOfTheChosenEngine(t *testing.T) {
 
 // A download keeps its engine when the setting changes, and through a pause and a retry.
 func TestDownloadKeepsTheChosenEngine(t *testing.T) {
+	aProxyInWindows(t)
 	ctx := context.Background()
 	e := newNetworkEnv(t, true)
 	j, err := e.manager.CreateWithOptions(ctx, plainLink, job.CreateOptions{Engine: choseAria2})

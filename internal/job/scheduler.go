@@ -450,6 +450,29 @@ func (s *Scheduler) engineMaintenancePending(name string) bool {
 	return ok && mp.MaintenancePending()
 }
 
+// mustWait reports whether a queued job cannot begin now, even when a place is free.
+func (s *Scheduler) mustWait(candidate *QueuedJob, now time.Time) bool {
+	// A managed tool update awaiting restart holds the engine's usage gate: leave its jobs queued.
+	if s.engineMaintenancePending(candidate.Job.Engine) {
+		return true
+	}
+	// OBS-1: the engine is in an outage hold; its jobs stay queued until the hold expires.
+	return s.engineHeld(candidate.Job.Engine) || s.held(candidate, now)
+}
+
+// requirementsOf returns the places that j needs to run.
+func (s *Scheduler) requirementsOf(j *Job) ResourceRequirements {
+	req := ResourceRequirements{Engine: j.Engine, FFmpegProcessing: j.Type == TypeMedia}
+	if s.engines != nil {
+		if eng, ok := s.engines.Get(j.Engine); ok {
+			if advisor, ok := eng.(IProcessingResourceAdvisor); ok {
+				req.FFmpegProcessing = advisor.RequiresProcessing(j)
+			}
+		}
+	}
+	return req
+}
+
 func (s *Scheduler) releaseGovernorLease(jobID string) {
 	if s.governor != nil {
 		if s.governor.Release(jobID) {
@@ -495,36 +518,11 @@ func (s *Scheduler) schedule() {
 				if s.isInFlight(candidate.JobID) {
 					continue
 				}
-				// A managed tool update awaiting restart holds the engine's usage gate: leave its jobs queued.
-				if s.engineMaintenancePending(candidate.Job.Engine) {
-					continue
-				}
-				// OBS-1: the engine is in an outage hold; its jobs stay queued until the hold expires.
-				if s.engineHeld(candidate.Job.Engine) || s.held(candidate, now) {
+				if s.mustWait(candidate, now) {
 					continue
 				}
 
-				engine := candidate.Job.Engine
-				needsProcessing := false
-				if s.engines != nil {
-					if eng, ok := s.engines.Get(engine); ok {
-						if advisor, ok := eng.(IProcessingResourceAdvisor); ok {
-							needsProcessing = advisor.RequiresProcessing(&candidate.Job)
-						} else if candidate.Job.Type == TypeMedia {
-							needsProcessing = true
-						}
-					} else if candidate.Job.Type == TypeMedia {
-						needsProcessing = true
-					}
-				} else if candidate.Job.Type == TypeMedia {
-					needsProcessing = true
-				}
-				req := ResourceRequirements{
-					Engine:           engine,
-					FFmpegProcessing: needsProcessing,
-				}
-
-				_, acquireErr := s.governor.TryAcquire(candidate.JobID, req)
+				_, acquireErr := s.governor.TryAcquire(candidate.JobID, s.requirementsOf(&candidate.Job))
 				if acquireErr != nil {
 					// Capacity unavailable for this candidate (e.g. engine limit full or global transfer limit full).
 					// Continue scanning candidates in deterministic FND-5A order to prevent head-of-line blocking.

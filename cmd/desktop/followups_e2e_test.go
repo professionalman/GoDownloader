@@ -27,6 +27,7 @@ type fakeAria2 struct {
 	mu     sync.Mutex
 	adds   []string
 	nextID int
+	task   map[string]any // answer of tellStatus, nil for a download that runs
 }
 
 func (f *fakeAria2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -62,6 +63,9 @@ func (f *fakeAria2) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "aria2.tellStatus":
 		result = map[string]any{"gid": "1", "status": "active", "totalLength": "1000000", "completedLength": "1000",
 			"downloadSpeed": "1000", "files": []any{}}
+		if f.task != nil {
+			result = f.task
+		}
 	case "aria2.getGlobalOption", "aria2.getOption":
 		result = map[string]string{}
 	}

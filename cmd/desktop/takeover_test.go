@@ -59,15 +59,33 @@ func newTakeoverSite(t *testing.T) *takeoverSite {
 		w.(http.Flusher).Flush()
 		_, _ = w.Write(s.content[100:])
 	})
-	mux.HandleFunc("/held.bin", func(w http.ResponseWriter, r *http.Request) { // answers the question, but loads slowly
-		if r.Header.Get("Range") != "bytes=0-0" {
-			select {
-			case <-s.slow:
-			case <-r.Context().Done():
-				return
-			}
+	mux.HandleFunc("/held.bin", func(w http.ResponseWriter, r *http.Request) { // begins at once, but loads slowly
+		if r.Header.Get("Range") == "bytes=0-0" {
+			file(w, r)
+			return
 		}
-		file(w, r)
+		w.Header().Set("Content-Length", strconv.Itoa(len(s.content)))
+		_, _ = w.Write(s.content[:100])
+		w.(http.Flusher).Flush()
+		select {
+		case <-s.slow:
+			_, _ = w.Write(s.content[100:])
+		case <-r.Context().Done():
+		}
+	})
+	mux.HandleFunc("/once.bin", func(w http.ResponseWriter, r *http.Request) { // the question uses it up
+		if r.Header.Get("Range") == "bytes=0-0" {
+			file(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusGone)
+	})
+	mux.HandleFunc("/other.bin", func(w http.ResponseWriter, r *http.Request) { // the download gets another file
+		if r.Header.Get("Range") == "bytes=0-0" {
+			file(w, r)
+			return
+		}
+		_, _ = w.Write([]byte("something else"))
 	})
 	mux.HandleFunc("/slow.bin", func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -206,6 +224,9 @@ func TestTakeover_LeavesTheRestToTheBrowser(t *testing.T) {
 	if resp := service.answerBrowser(t.Context(), site.offer("hours", "/file.bin")); resp.OK {
 		t.Errorf("outside of the download times: %+v", resp)
 	}
+	if got := service.app.Manager().TakeoverObstacle(t.Context()); got != job.ObstacleDownloadTimes {
+		t.Errorf("Settings > Browser says %q", got)
+	}
 	if jobs := jobsOf(t, service); len(jobs) != 0 {
 		t.Fatalf("downloads = %+v", jobs)
 	}
@@ -228,12 +249,12 @@ func TestTakeover_KeepsSecretHeaders(t *testing.T) {
 		if requests := site.requests(); len(requests) != 0 {
 			t.Errorf("%s: the server got %v", headers, requests[0].Header)
 		}
-		if !service.app.Manager().SecretHeaderSet(t.Context()) {
-			t.Errorf("%s: Settings > Browser does not say why", headers)
+		if got := service.app.Manager().TakeoverObstacle(t.Context()); got != job.ObstacleSecretHeader {
+			t.Errorf("%s: Settings > Browser says %q", headers, got)
 		}
 		changeNetwork(t, service, `{"httpHeaders":[{"name":"X-Plain","value":"1"}]}`)
-		if service.app.Manager().SecretHeaderSet(t.Context()) {
-			t.Error("a header that is not secret counts as one")
+		if got := service.app.Manager().TakeoverObstacle(t.Context()); got != "" {
+			t.Errorf("a header that is not secret: %q", got)
 		}
 	}
 }
@@ -280,8 +301,8 @@ func TestTakeover_ChecksTheDriveLikeTheStart(t *testing.T) {
 	}
 }
 
-// The address after the redirects may soon stop working, so a download that would have to wait stays in the browser.
-func TestTakeover_UsesTheLastAddressOnlyAtOnce(t *testing.T) {
+// Its address may soon stop working, so a download that would have to wait stays in the browser.
+func TestTakeover_OnlyAtOnce(t *testing.T) {
 	site := newTakeoverSite(t)
 	root := t.TempDir()
 	service := NewDesktopService(startCoreForTest(t, root).App(), root)
@@ -299,6 +320,9 @@ func TestTakeover_UsesTheLastAddressOnlyAtOnce(t *testing.T) {
 	if resp := service.answerBrowser(t.Context(), offer("full")); resp.OK || len(jobsOf(t, service)) != 0 {
 		t.Fatalf("no place is free: %+v", resp)
 	}
+	if resp := service.answerBrowser(t.Context(), site.offer("direct", "/held.bin")); resp.OK || len(jobsOf(t, service)) != 0 {
+		t.Fatalf("no place is free for a link without redirects: %+v", resp)
+	}
 
 	// One place for several downloads that begin together.
 	governor.Release("a")
@@ -315,9 +339,99 @@ func TestTakeover_UsesTheLastAddressOnlyAtOnce(t *testing.T) {
 	if jobs := jobsOf(t, service); taken.Load() != 1 || len(jobs) != 1 {
 		t.Fatalf("%d taken, downloads = %+v", taken.Load(), jobs)
 	}
+}
 
-	// The clicked address can wait.
-	if resp := service.answerBrowser(t.Context(), site.offer("clicked", "/file.bin")); !resp.OK {
+// Downloads that begin together do not get into each other's way while places are free.
+func TestTakeover_SeveralAtOnce(t *testing.T) {
+	site := newTakeoverSite(t)
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	var wg sync.WaitGroup
+	for i := range job.DefaultGlobalTransferLimit {
+		wg.Go(func() {
+			if resp := service.answerBrowser(t.Context(), site.offer(strconv.Itoa(i), "/held.bin")); !resp.OK {
+				t.Errorf("%d: %+v", i, resp)
+			}
+		})
+	}
+	wg.Wait()
+	if jobs := jobsOf(t, service); len(jobs) != job.DefaultGlobalTransferLimit {
+		t.Fatalf("downloads = %+v", jobs)
+	}
+}
+
+// The server answers the question but not the download: nothing may be left of it here.
+func TestTakeover_TheDownloadItselfIsRefused(t *testing.T) {
+	site := newTakeoverSite(t)
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	for _, path := range []string{"/once.bin", "/other.bin"} {
+		if resp := service.answerBrowser(t.Context(), site.offer(path, path)); resp.OK {
+			t.Errorf("%s: %+v", path, resp)
+		}
+		if jobs := jobsOf(t, service); len(jobs) != 0 {
+			t.Errorf("%s: downloads = %+v", path, jobs)
+		}
+	}
+}
+
+// A page can begin a download without a click: it must not replace a file of the user.
+func TestTakeover_KeepsTheFilesOfTheUser(t *testing.T) {
+	site := newTakeoverSite(t)
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	var change settings.UpdateSettingsRequest
+	if err := json.Unmarshal([]byte(`{"storage":{"defaultConflictPolicy":"overwrite"}}`), &change); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.app.Settings().UpdateStorageSettings(t.Context(), &change); err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(root, "downloads", "Invoice 1.pdf")
+	if err := os.WriteFile(own, []byte("of the user"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offer := site.offer("1", "/file.bin")
+	offer.Name = "Invoice 1.pdf" // from <a download="Invoice 1.pdf">
+	if resp := service.answerBrowser(t.Context(), offer); !resp.OK {
+		t.Fatalf("%+v", resp)
+	}
+	j := waitCompleted(t, service, jobsOf(t, service)[0].ID)
+	if name := filepath.Base(j.FinalPath); name == "Invoice 1.pdf" || !strings.HasPrefix(name, "Invoice 1") || filepath.Ext(name) != ".pdf" {
+		t.Errorf("saved as %q", name)
+	}
+	if got, err := os.ReadFile(own); err != nil || string(got) != "of the user" {
+		t.Errorf("the file of the user: %q, %v", got, err)
+	}
+}
+
+// A download that waits for a closed aria2 takes no place from the others.
+func TestTakeover_WhileAnotherWaitsForAria2(t *testing.T) {
+	site := newTakeoverSite(t)
+	rpc := httptest.NewServer(&fakeAria2{})
+	defer rpc.Close()
+	root := t.TempDir()
+	cfg := coreTestConfig(t, root)
+	cfg.Aria2RPCURL = rpc.URL + "/jsonrpc"
+	core, err := startDesktopCore(cfg, filepath.Join(root, "downloader.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Shutdown(5 * time.Second) })
+	service := NewDesktopService(core.App(), root)
+	waits, err := core.App().Manager().CreateWithOptions(t.Context(), site.URL+"/file.bin", job.CreateOptions{Engine: "aria2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if j, _ := core.App().Manager().Get(t.Context(), waits.ID); j != nil && strings.HasPrefix(j.Error, "Waiting for aria2") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the download does not wait for aria2")
+		}
+	}
+	if resp := service.answerBrowser(t.Context(), site.offer("1", "/file.bin")); !resp.OK {
 		t.Fatalf("%+v", resp)
 	}
 }
@@ -416,7 +530,8 @@ func TestTakeover_GivenBack(t *testing.T) {
 
 func TestTakeover_WithAria2(t *testing.T) {
 	site := newTakeoverSite(t)
-	fake := &fakeAria2{}
+	task := map[string]any{"gid": "1", "status": "active", "totalLength": strconv.Itoa(len(site.content)), "completedLength": "1", "files": []any{}}
+	fake := &fakeAria2{task: task}
 	rpc := httptest.NewServer(fake)
 	defer rpc.Close()
 	root := t.TempDir()
@@ -431,9 +546,17 @@ func TestTakeover_WithAria2(t *testing.T) {
 	if resp := service.answerBrowser(t.Context(), site.offer("1", "/file.bin")); resp.OK || len(jobsOf(t, service)) != 0 {
 		t.Fatalf("aria2 is closed: %+v", resp)
 	}
+	if got := core.App().Manager().TakeoverObstacle(t.Context()); got != job.ObstacleAria2Closed {
+		t.Errorf("Settings > Browser says %q", got)
+	}
 	fake.up.Store(true)
-	if resp := service.answerBrowser(t.Context(), site.offer("2", "/file.bin")); !resp.OK {
+	offer := site.offer("2", "/file.bin")
+	offer.Name = "Invoice.pdf"
+	if resp := service.answerBrowser(t.Context(), offer); !resp.OK {
 		t.Fatalf("aria2 is running: %+v", resp)
+	}
+	if got := fake.adds[0]; !strings.Contains(got, `"out":"Invoice.pdf"`) {
+		t.Errorf("aria2 got %s", got)
 	}
 	if jobs := jobsOf(t, service); len(jobs) != 1 || jobs[0].Engine != "aria2" {
 		t.Fatalf("downloads = %+v", jobs)
@@ -442,6 +565,32 @@ func TestTakeover_WithAria2(t *testing.T) {
 		if r.Header.Get("Referer") != "" {
 			t.Errorf("aria2 does not send the page, but the question did: %q", r.Header.Get("Referer"))
 		}
+	}
+	changeNetwork(t, service, `{"proxy":{"mode":"custom","protocol":"socks5","host":"127.0.0.1","port":1080}}`)
+	if got := core.App().Manager().TakeoverObstacle(t.Context()); got != job.ObstacleAria2Proxy {
+		t.Errorf("Settings > Browser says %q", got)
+	}
+}
+
+// The question comes from the built-in engine. The server can refuse the same link to aria2.
+func TestTakeover_TheServerRefusesAria2(t *testing.T) {
+	site := newTakeoverSite(t)
+	fake := &fakeAria2{task: map[string]any{"gid": "1", "status": "error", "errorCode": "22", "errorMessage": "The response status is not successful. status=403",
+		"totalLength": "0", "completedLength": "0", "files": []any{}}}
+	fake.up.Store(true)
+	rpc := httptest.NewServer(fake)
+	defer rpc.Close()
+	root := t.TempDir()
+	cfg := coreTestConfig(t, root)
+	cfg.Aria2RPCURL, cfg.DirectEngine = rpc.URL+"/jsonrpc", "aria2"
+	core, err := startDesktopCore(cfg, filepath.Join(root, "downloader.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = core.Shutdown(5 * time.Second) })
+	service := NewDesktopService(core.App(), root)
+	if resp := service.answerBrowser(t.Context(), site.offer("1", "/file.bin")); resp.OK || len(jobsOf(t, service)) != 0 {
+		t.Fatalf("%+v", resp)
 	}
 }
 

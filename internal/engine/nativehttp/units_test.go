@@ -91,12 +91,33 @@ func TestFileNameFor(t *testing.T) {
 		if c.disposition != "" {
 			h.Set("Content-Disposition", c.disposition)
 		}
-		if got := fileNameFor(h, c.contentType, final, c.source); got != c.want {
+		if got := fileNameFor(h, c.contentType, final, c.source, ""); got != c.want {
 			t.Errorf("fileNameFor(%q, %q, %q, %q) = %q, want %q", c.disposition, c.contentType, c.final, c.source, got, c.want)
 		}
 	}
-	if got := fileNameFor(http.Header{}, "", nil, ":"); got != defaultFileName {
+	if got := fileNameFor(http.Header{}, "", nil, ":", ""); got != defaultFileName {
 		t.Errorf("no address: %q", got)
+	}
+}
+
+// The name from the browser counts when the server tells none.
+func TestFileNameFromTheBrowser(t *testing.T) {
+	address, err := url.Parse("https://h/api/files/8f3a9c.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ disposition, given, want string }{
+		{"", "Invoice 2026-12.pdf", "Invoice 2026-12.pdf"},
+		{"attachment", "Invoice.pdf", "Invoice.pdf"},
+		{`attachment; filename="server.zip"`, "Invoice.pdf", "server.zip"},
+		{"", "get.php", "8f3a9c.bin"},
+		{"", `..\..\a.pdf`, "a.pdf"},
+	} {
+		h := http.Header{}
+		h.Set("Content-Disposition", c.disposition)
+		if got := fileNameFor(h, "application/octet-stream", address, address.String(), c.given); got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
 	}
 }
 

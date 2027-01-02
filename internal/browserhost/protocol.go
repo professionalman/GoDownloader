@@ -26,6 +26,7 @@ const (
 	protocolVersion = 1
 	maxMessageSize  = 64 << 10
 	maxAddressSize  = 8 << 10
+	maxNameSize     = 1 << 10 // Windows allows 255 characters
 )
 
 // Types of a Request.
@@ -57,6 +58,7 @@ type Request struct {
 	// Only for TypeTake, the ID also for TypeDrop.
 	ID       string `json:"id,omitempty"`       // made by the extension for each download
 	FinalURL string `json:"finalUrl,omitempty"` // where the redirects of URL led the browser
+	Name     string `json:"name,omitempty"`     // of the file, as the browser would save it
 	Size     int64  `json:"size,omitempty"`
 	Until    int64  `json:"until,omitempty"` // milliseconds since 1970: after this, the download must not be taken
 }
@@ -103,6 +105,9 @@ func parseRequest(data []byte) (Request, error) {
 		req.Kind = KindMedia // only from the web
 		if checkAddress(req.FinalURL, req.Kind) != nil {
 			req.FinalURL = ""
+		}
+		if len(req.Name) > maxNameSize {
+			req.Name = ""
 		}
 	case TypeAdd:
 	default:

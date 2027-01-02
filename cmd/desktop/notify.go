@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -90,6 +91,9 @@ func (n *notifier) Run(ctx context.Context, events <-chan job.Event) {
 			if !ok {
 				return
 			}
+			if e.Type == job.EventJobDeleted { // for example one that is left to the browser after all
+				ended = slices.DeleteFunc(ended, func(j job.Job) bool { return j.ID == e.Job.ID })
+			}
 			if !n.ends(e) {
 				continue
 			}
@@ -97,7 +101,9 @@ func (n *notifier) Run(ctx context.Context, events <-chan job.Event) {
 				due = time.After(n.delay)
 			}
 		case <-due:
-			go n.tell(ended) // events are lost when nobody takes them
+			if len(ended) > 0 {
+				go n.tell(ended) // events are lost when nobody takes them
+			}
 			ended, due = nil, nil
 		}
 	}

@@ -38,13 +38,22 @@ If setup says that the Microsoft Edge WebView2 Runtime is missing, install it fr
 Paste a link and GoDownloader chooses the right way by itself. You can also paste many links at once, one per line.
 
 **From your browser.** With the extension for Chrome, Edge, Brave and other Chromium browsers, the files that you download in
-the browser go to GoDownloader by themselves. What only your browser can load, for example after a sign-in, stays there, and
-so do files of unknown size and downloads in a private window. To turn this off, click the icon of the extension. While the
-settings of GoDownloader contain a secret header, such as `Authorization`, everything stays in the browser. You can also
-right-click a link, a picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed, it
-starts by itself. Switch your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It
-comes with GoDownloader and not from a web store, so you load it by hand and leave the developer mode of the browser's
-extensions page on.
+the browser go to GoDownloader by themselves. This includes **Save link as**: the browser then asks for no folder, and the file
+goes to the folder of GoDownloader. To turn this off, click the icon of the extension. You can also right-click a link, a
+picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed, it starts by itself. Switch
+your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It comes with GoDownloader and
+not from a web store, so you load it by hand and leave the developer mode of the browser's extensions page on.
+
+These downloads stay in the browser:
+
+- what only your browser can load, for example after a sign-in
+- files of unknown size, `.torrent` files and downloads in a private window
+- what could not begin in GoDownloader at once: outside of your download times, while all places are taken, when the drive is
+  too full, or when aria2 is chosen and does not run or cannot use your proxy
+- everything, while the settings of GoDownloader contain a secret header, such as `Authorization`
+
+**If you use a VPN or proxy extension in your browser, turn the takeover off.** GoDownloader does not go through such an
+extension: the website would see your own IP address. A VPN for the whole PC is no problem.
 
 **Files.** GoDownloader uses up to 4 connections to a server, which is faster where a server limits each one. After a lost
 connection, a restart of the PC or a pause it continues where it stopped, when the server supports that. When a sign-in page
@@ -55,8 +64,8 @@ arrives instead of the file, it tells you instead of saving the page.
 many small files, and you can try it when a link does not work with the built-in engine. You install aria2 yourself and keep it
 running with its RPC server on: `aria2c --enable-rpc`. Choose the engine for all new web links in **Settings → Direct
 Downloads**, or for a single download in the options below the link box. A download keeps its engine. If aria2 does not run,
-its downloads wait for it. aria2 works only with HTTP proxies. With another proxy, or with the one that is set in Windows, its
-downloads do not start and say why.
+its downloads wait for it. aria2 works only with HTTP proxies that you enter in GoDownloader. With another proxy, or when
+GoDownloader is to use the proxy of Windows and one is set there, its downloads do not start and say why.
 
 **Expired links.** Some sites make links that work only for a while. If a download stops because of that, get a new link for
 the same file from the site, choose **Use a new link** at the download and paste it. GoDownloader compares parts of the file
@@ -99,7 +108,8 @@ torrents still go to it until you change that. GoDownloader changes only torrent
   GoDownloader start with Windows.
 - **Order.** Downloads wait in a queue with three priorities. You decide how many run at the same time.
 - **Download times.** In **Settings → General** you can let GoDownloader download only at certain times, for example at night.
-  Outside of them, downloads wait; **Start now** lets a single one run anyway.
+  Outside of them, downloads wait; **Start now** lets a single one run anyway. What you download in your browser then stays
+  there and does not wait.
 - **Notifications.** When a download is finished or has stopped, Windows tells you, unless you are looking at GoDownloader. You
   can switch this off in **Settings → General**. When you quit GoDownloader, its notifications disappear, because a click on
   them would do nothing any more.

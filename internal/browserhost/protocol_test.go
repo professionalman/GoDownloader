@@ -98,10 +98,10 @@ func TestParseRequest_CleansTheReferrer(t *testing.T) {
 }
 
 func TestParseRequest_Takeover(t *testing.T) {
-	const good = `{"v":1,"type":"take","id":"a-1","url":"https://example.com/get","finalUrl":"https://cdn.example.com/a.zip","size":5,"until":1000,"referrer":"https://me:x@example.com/#a"}`
+	const good = `{"v":1,"type":"take","id":"a-1","url":"https://example.com/get","finalUrl":"https://cdn.example.com/a.zip","name":"a b.zip","size":5,"until":1000,"referrer":"https://me:x@example.com/#a"}`
 	want := Request{
 		Version: 1, Type: TypeTake, Kind: KindMedia, ID: "a-1", URL: "https://example.com/get", FinalURL: "https://cdn.example.com/a.zip",
-		Size: 5, Until: 1000, Referrer: "https://example.com/",
+		Name: "a b.zip", Size: 5, Until: 1000, Referrer: "https://example.com/",
 	}
 	if req, err := parseRequest([]byte(good)); err != nil || req != want || req.Deadline().UnixMilli() != 1000 {
 		t.Fatalf("%+v, %v", req, err)
@@ -109,6 +109,9 @@ func TestParseRequest_Takeover(t *testing.T) {
 	change := func(old, new string) []byte { return []byte(strings.Replace(good, old, new, 1)) }
 	if req, err := parseRequest(change("https://cdn.example.com/a.zip", "file:///C:/a.zip")); err != nil || req.FinalURL != "" {
 		t.Errorf("another last address: %+v, %v", req, err)
+	}
+	if req, err := parseRequest(change("a b.zip", strings.Repeat("a", maxNameSize+1))); err != nil || req.Name != "" {
+		t.Errorf("a name that is too long: %d characters, %v", len(req.Name), err)
 	}
 	for _, message := range [][]byte{
 		change(`"id":"a-1"`, `"id":""`), change("a-1", strings.Repeat("a", 65)), change(`"size":5`, `"size":0`), change(`"size":5`, `"size":-1`),

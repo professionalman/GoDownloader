@@ -4,6 +4,9 @@ import { resetBackendClient, setBackendClient, type BackendClient, type BrowserS
 import { BrowserPanel } from './BrowserPanel';
 import { SettingsPanel } from './SettingsPanel';
 
+const { readFileSync } = await vi.importActual<{ readFileSync: (path: string, encoding: 'utf8') => string }>('node:fs');
+const goSource = readFileSync('../internal/job/takeover.go', 'utf8');
+
 const folder = 'C:\\Users\\me\\AppData\\Roaming\\GoDownloader\\browser\\extension';
 
 function state(...connected: string[]): BrowserSettings {
@@ -40,18 +43,27 @@ describe('Settings > Browser', () => {
     render(<SettingsPanel settings={null} onSave={async () => {}} onClose={() => {}} />);
     fireEvent.click(screen.getByRole('button', { name: 'Browser' }));
     expect(screen.getByRole('heading', { name: 'Browser' })).toBeInTheDocument();
+    expect(screen.getByText(/can take over the downloads of your browser/)).toBeInTheDocument(); // before any browser is connected
   });
 
   it('says why downloads stay in the browser', async () => {
-    useBrowsers({ getSettings: async () => ({ ...state('edge'), secretHeader: true }) });
-    const { unmount } = render(<BrowserPanel />);
-    expect(await screen.findByText(/a secret header is set in Settings > Network/)).toBeInTheDocument();
-    unmount();
+    for (const [obstacle, text] of [
+      ['secret_header', /a secret header is set in Settings > Network/],
+      ['download_times', /only at certain times \(Settings > General\)/],
+      ['aria2_proxy', /aria2 cannot use your proxy/],
+      ['aria2_closed', /aria2 is chosen .* and does not answer/],
+    ] as const) {
+      expect(goSource).toContain(`"${obstacle}"`);
+      useBrowsers({ getSettings: async () => ({ ...state('edge'), obstacle }) });
+      const { unmount } = render(<BrowserPanel />);
+      expect(await screen.findByText(text)).toHaveTextContent(/^Downloads stay in the browser at the moment, because /);
+      unmount();
+    }
 
-    useBrowsers({ getSettings: async () => state('edge') });
+    useBrowsers({ getSettings: async () => ({ ...state('edge'), obstacle: '' }) });
     render(<BrowserPanel />);
     expect(await screen.findByText(/takes over the files/)).toBeInTheDocument();
-    expect(screen.queryByText(/a secret header is set/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/at the moment/)).not.toBeInTheDocument();
   });
 
   it('connects a browser and then explains how to add the extension', async () => {

@@ -47,6 +47,7 @@ const (
 type transfer struct {
 	jobID   string
 	source  string
+	given   string // name of the file when the server tells none, "" when the address decides
 	dir     string
 	runtime *networkpolicy.RuntimePolicy
 	limit   *limiter
@@ -86,6 +87,7 @@ func newTransfer(j *job.Job, dir string) *transfer {
 	t := &transfer{
 		jobID:   j.ID,
 		source:  sharelink.Address(j.Source),
+		given:   j.NetworkPolicy.FileName,
 		dir:     dir,
 		runtime: runtime,
 		limit:   newLimiter(runtime.Policy.DownloadLimitBytesPerSecond),
@@ -548,7 +550,7 @@ func (e *Engine) attempt(ctx context.Context, t *transfer, s *requestSettings) (
 			t.startedOver.Store(true)
 			log.Printf("native_http: job %s starts over: the server sent the whole file instead of the rest", t.jobID)
 		}
-		name := fileNameFor(resp.Header, contentType, resp.Request.URL, t.source)
+		name := fileNameFor(resp.Header, contentType, resp.Request.URL, t.source, t.given)
 		staging := filepath.Join(t.dir, name+partSuffix)
 		if cp != nil && cp.StagingPath != staging {
 			_ = os.Remove(cp.StagingPath) // the earlier staging file belongs to this Job and is now stale

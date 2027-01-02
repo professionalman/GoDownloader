@@ -86,6 +86,9 @@ type JobNetworkPolicy struct {
 	// HasSignIn says that the user name and password of the link are stored with the secrets of the job. They are sent as
 	// Authorization, instead of one in the headers above.
 	HasSignIn bool `json:"hasSignIn,omitempty"`
+	// FileName is the name that the browser found for the file, where the download comes from a browser. It is used when the
+	// server tells none.
+	FileName string `json:"fileName,omitempty"`
 }
 
 // Parts of a job's network policy that can come from Settings, as named in JobNetworkPolicy.Inherited.

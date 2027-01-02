@@ -20,14 +20,15 @@ const (
 	defaultFileName = "download"
 )
 
-// fileNameFor picks the output file name: the server's Content-Disposition file name when present, otherwise the last
-// path segment of the final (post-redirect) address or of the original link, otherwise "download". The result is always
+// fileNameFor picks the output file name: the server's Content-Disposition file name when present, otherwise the one
+// given by the browser, otherwise the last path segment of the final (post-redirect) address or of the original link,
+// otherwise "download". The result is always
 // a single, safe path element: no directories, no reserved Windows names or characters, no trailing dots or spaces. A
 // name without a usable extension gets the one that belongs to contentType, so that Windows can open the file.
-func fileNameFor(h http.Header, contentType string, final *url.URL, source string) string {
+func fileNameFor(h http.Header, contentType string, final *url.URL, source, given string) string {
 	name := sanitizeFileName(dispositionName(h.Get("Content-Disposition")))
 	if name == "" {
-		candidates := []string{urlFileName(final)}
+		candidates := []string{sanitizeFileName(given), urlFileName(final)}
 		if u, err := url.Parse(source); err == nil {
 			candidates = append(candidates, urlFileName(u))
 		}

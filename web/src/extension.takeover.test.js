@@ -22,7 +22,7 @@ describe('browser extension: which downloads it offers', () => {
     const request = takeRequest(download(), now);
     expect(request).toEqual({
       v: 1, type: 'take', id: expect.stringMatching(/^[0-9a-f-]{36}$/), url: file.url, finalUrl: file.finalUrl,
-      referrer: 'https://example.com/list', size: 1234, until: expect.any(Number),
+      name: 'a.zip', referrer: 'https://example.com/list', size: 1234, until: expect.any(Number),
     });
     expect(request.until).toBeGreaterThan(now);
     // Chromium itself waits 15 seconds.
@@ -32,6 +32,12 @@ describe('browser extension: which downloads it offers', () => {
     const direct = takeRequest(download({ finalUrl: file.url, referrer: '' }));
     expect(direct).not.toHaveProperty('finalUrl');
     expect(direct).not.toHaveProperty('referrer');
+  });
+
+  it('sends the name that the page gives the file, without a folder', () => {
+    expect(takeRequest(download({ filename: 'Invoice 2026-12.pdf' })).name).toBe('Invoice 2026-12.pdf');
+    expect(takeRequest(download({ filename: 'C:\\Users\\me\\Downloads\\a.zip' })).name).toBe('a.zip');
+    expect(takeRequest(download({ filename: '' }))).not.toHaveProperty('name');
   });
 
   it.each([

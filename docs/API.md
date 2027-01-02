@@ -50,8 +50,9 @@ also need the value of the CSRF cookie in the header `X-CSRF-Token`.
 plain web links: `"native_http"` (built-in) or `"aria2"`. Other names are refused with `INVALID_REQUEST`. Without it, the
 settings decide. Videos, torrents, FTP and Google Drive links always use the engine that they need; the field `engine` of the
 created job says which one it is. It stays the same for the life of the job. If the engine is aria2, chosen here or
-in the settings, and the job would use a proxy that is not HTTP, or the proxy that is set in Windows (`system`), the job is
-refused with `INVALID_PROXY_CONFIGURATION`. If the proxy is changed later, the job fails at its next start with the same reason.
+in the settings, and the job would use a proxy that is not HTTP, the job is refused with `INVALID_PROXY_CONFIGURATION`. The same
+happens with `system` when Windows has a proxy for the address of the link, or does not say whether it has one. If the proxy
+is changed later, the job fails at its next start with the same reason.
 
 ### Torrents
 

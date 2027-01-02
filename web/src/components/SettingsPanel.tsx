@@ -506,7 +506,7 @@ export function SettingsPanel({ settings, onSave, onClose, initialSection = 'gen
             )}
             {section === 'browser' && (
               <div className="space-y-4">
-                <SectionTitle title="Browser" description="Download links, pictures and videos with a right-click in your browser. Choose the browsers that may pass them to GoDownloader." />
+                <SectionTitle title="Browser" description="GoDownloader can take over the downloads of your browser, and download links, pictures and videos with a right-click. Choose the browsers that may pass them on." />
                 <BrowserPanel />
               </div>
             )}

@@ -273,8 +273,8 @@ export interface BackendClient {
 export interface BrowserSettings {
   browsers: { id: string; name: string; connected: boolean }[];
   extensionFolder: string;
-  /** A secret header in the network settings keeps all downloads in the browser. */
-  secretHeader?: boolean;
+  /** What keeps all downloads in the browser at the moment, '' for nothing (job.Obstacle… in the Go code). */
+  obstacle?: string;
 }
 
 /** Domain: the browser extension (desktop only) */

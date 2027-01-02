@@ -82,6 +82,19 @@ func TestNotificationAboutOneDownload(t *testing.T) {
 	}
 }
 
+// A download that the browser keeps after all is deleted at once. The user has never heard of it.
+func TestNoNotificationAboutADeletedDownload(t *testing.T) {
+	n := newNotifierTest(t)
+	remove := func(id string) { n.events <- job.Event{Type: job.EventJobDeleted, Job: job.Job{ID: id}} }
+	n.send("a", job.StatusFailed)
+	remove("a")
+	n.expect(t, "", "")
+	n.send("b", job.StatusFailed)
+	n.send("c", job.StatusCompleted)
+	remove("b")
+	n.expect(t, "Download finished", "c.zip")
+}
+
 func TestNotificationAboutManyDownloads(t *testing.T) {
 	n := newNotifierTest(t)
 	for i := range 5 {

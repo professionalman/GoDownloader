@@ -554,6 +554,8 @@ type CreateOptions struct {
 	Trackers       []string
 	// Name is shown until the server tells the real one.
 	Name string
+	// FileName is the name that a browser found for the file, for when the server tells none.
+	FileName string
 	// Subfolder is a folder in the destination, its elements divided by "/".
 	Subfolder string
 	// Engine is the engine for a plain web link, "" for the one in Settings. Other links always use their own.
@@ -662,8 +664,11 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 	if sharelink.IsDriveFile(source) {
 		name = "Google Drive file" // until Google tells its name
 	}
+	fileName := filename.Safe(opts.FileName)
 	if given := filename.Safe(opts.Name); given != "" {
 		name = given
+	} else if fileName != "" {
+		name = fileName
 	}
 
 	now := time.Now()
@@ -728,6 +733,7 @@ func (m *Manager) CreateWithOptions(ctx context.Context, source string, opts Cre
 		}
 		return nil, err
 	}
+	j.NetworkPolicy.FileName = fileName
 
 	if err := m.enqueueJob(ctx, j, QueueActionStart); err != nil {
 		return nil, &AppError{Code: ErrInternalError, Message: fmt.Sprintf("failed to enqueue job: %v", err)}
@@ -961,7 +967,7 @@ func (m *Manager) attachCreationPolicy(ctx context.Context, j *Job, opts CreateO
 			if opts.Engine != "" {
 				advice = proxyAdviceChosenEngine
 			}
-			if err := checkProxySupport(j.Engine, eng, proxy, advice); err != nil {
+			if err := checkProxySupport(ctx, j.Engine, eng, proxy, j.Source, advice); err != nil {
 				return err
 			}
 		}

@@ -115,9 +115,13 @@ func (s *DesktopService) TakeFolderLink() string {
 	return link
 }
 
-// addFromBrowser creates a download like a link entered in the window with all options left as they are.
+// addFromBrowser creates a download like a link entered in the window with all options left as they are. One that is taken
+// over gets the name it has in the browser, and replaces no file: a web page can begin it without a click.
 func (s *DesktopService) addFromBrowser(req browserhost.Request, engine string) (*job.Job, error) {
 	options := job.CreateOptions{}
+	if req.Type == browserhost.TypeTake {
+		options.FileName, options.ConflictPolicy = req.Name, job.ConflictPolicyRename
+	}
 	// Only the built-in engine keeps a header away from other servers after a redirect.
 	if referrer := networkpolicy.Referrer(req.Referrer, req.URL); referrer != "" && engine == string(job.EngineFamilyNativeHTTP) {
 		options.NetworkPolicy = &networkpolicy.JobNetworkPolicyOverride{Referrer: referrer}
@@ -140,8 +144,8 @@ type BrowserConnection struct {
 type BrowserSettings struct {
 	Browsers        []BrowserConnection `json:"browsers"`
 	ExtensionFolder string              `json:"extensionFolder"`
-	// SecretHeader: the network settings contain a secret header, so downloads are not taken over.
-	SecretHeader bool `json:"secretHeader"`
+	// Obstacle is what keeps all downloads in the browser at the moment (job.Obstacle…), or "".
+	Obstacle string `json:"obstacle"`
 }
 
 func (s *DesktopService) browserIntegration() (*browserhost.Integration, error) {
@@ -164,7 +168,9 @@ func (s *DesktopService) GetBrowserSettings() (*BrowserSettings, error) {
 	}
 	result := &BrowserSettings{ExtensionFolder: browsers.ExtensionFolder()}
 	if s.app != nil {
-		result.SecretHeader = s.app.Manager().SecretHeaderSet(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		result.Obstacle = s.app.Manager().TakeoverObstacle(ctx)
 	}
 	for _, b := range browserhost.Browsers {
 		result.Browsers = append(result.Browsers, BrowserConnection{ID: b.ID, Name: b.Name, Connected: connected[b.ID]})

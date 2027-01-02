@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -105,22 +106,35 @@ func (s *DesktopService) takeChecked(ctx context.Context, req browserhost.Reques
 			log.Printf("browser: a download was not taken over: %v", err)
 			continue
 		}
-		if i > 0 { // this address may soon stop working
-			s.startNow.Lock()
-			defer s.startNow.Unlock()
-			if !s.app.Manager().CanStartNow(ctx, address) {
-				log.Print("browser: a download was not taken over: it would have to wait")
-				return nil
-			}
-		}
-		j, err := s.addFromBrowser(req, engine)
+		j, err := s.startTaken(ctx, req, engine)
 		if err != nil {
 			log.Printf("browser: a download was not taken over: %v", err)
+			return nil
+		}
+		// The answer to the question was good, but the server can refuse the download itself, for example when the link
+		// works only a few times.
+		if err := s.app.Manager().AwaitFile(ctx, j.ID, req.Size); err != nil {
+			log.Printf("browser: download %s was not taken over: %v", j.ID, err)
+			s.undoTakeover(j.ID)
 			return nil
 		}
 		return j
 	}
 	return nil
+}
+
+// startTaken creates the download when it can start at once: its address may soon stop working.
+func (s *DesktopService) startTaken(ctx context.Context, req browserhost.Request, engine string) (*job.Job, error) {
+	s.startNow.Lock()
+	defer s.startNow.Unlock()
+	if !s.app.Manager().CanStartNow(ctx, req.URL) {
+		return nil, errors.New("it would have to wait")
+	}
+	j, err := s.addFromBrowser(req, engine)
+	if err == nil {
+		s.app.Manager().AwaitStart(ctx, j.ID) // before the next one looks for a place
+	}
+	return j, err
 }
 
 // dropTakeover gives a download back to the browser, which did not get the answer. If the offer itself is still on its

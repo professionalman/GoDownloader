@@ -75,6 +75,12 @@ export interface JobNetworkPolicy {
      * Authorization, instead of one in the headers above.
      */
     "hasSignIn"?: boolean;
+
+    /**
+     * FileName is the name that the browser found for the file, where the download comes from a browser. It is used when the
+     * server tells none.
+     */
+    "fileName"?: string;
 }
 
 export interface NetworkSettings {

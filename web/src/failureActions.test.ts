@@ -55,6 +55,7 @@ describe('failureActions', () => {
     'This torrent already exists in qBittorrent outside GoDownloader.',
     'yt-dlp was updated. Quit GoDownloader completely and start it again to use media downloads (closing the window to the tray does not restart it).',
     'No network connection. GoDownloader continues as soon as it is back.',
+    'aria2 does not use the proxy that is set in Windows. This download has its own proxy choice. Add the link again with the built-in engine, or with another proxy setting.',
   ])('offers no button for: %s', (text) => {
     expect(failureAction(text)).toBeNull();
   });

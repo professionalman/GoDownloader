@@ -5,12 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
 
 	"downloader/internal/networkpolicy"
 	appsettings "downloader/internal/settings"
+	"downloader/internal/sysproxy"
 )
 
 type NetworkLimitUpdate struct {
@@ -125,14 +127,36 @@ const (
 	proxyAdviceChosenEngine   = "Choose the built-in engine for this download, or use %s."
 	proxyAdviceSettingsEngine = "Choose the built-in engine in Settings > Direct Downloads, or use %s."
 	proxyAdviceExistingJob    = "Use %s, or add the link again with the built-in engine." // a job keeps its engine
+	proxyAdviceOwnProxy       = "This download has its own proxy choice. Add the link again with the built-in engine, or with %s."
 )
 
-// checkProxySupport refuses a proxy the engine of a job cannot use. aria2 would silently connect without the proxy that
-// is set in Windows.
-func checkProxySupport(engineName string, engine IEngine, proxy networkpolicy.ProxyPolicy, advice string) error {
+// windowsProxy finds the proxy that is set in Windows. Tests replace it.
+var windowsProxy = sysproxy.Proxy
+
+// windowsProxyTime is how long Windows may take to find it. A script whose server does not answer takes half a minute.
+const windowsProxyTime = 40 * time.Second
+
+// checkProxySupport refuses a proxy that the engine cannot use for a download of source. aria2 would silently connect
+// without the proxy that is set in Windows.
+func checkProxySupport(ctx context.Context, engineName string, engine IEngine, proxy networkpolicy.ProxyPolicy, source, advice string) error {
 	if engineName == string(EngineFamilyAria2) && proxy.Mode == networkpolicy.ProxyModeSystem {
-		return &AppError{Code: ErrInvalidProxyConfiguration, Message: "aria2 does not use the proxy that is set in Windows. " +
-			fmt.Sprintf(advice, "another proxy setting")}
+		limited, cancel := context.WithTimeout(ctx, windowsProxyTime)
+		defer cancel()
+		req, err := http.NewRequestWithContext(limited, http.MethodGet, source, nil)
+		if err != nil {
+			return &AppError{Code: ErrInvalidURL, Message: "the link is not valid"}
+		}
+		found, err := windowsProxy(req)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return &AppError{Code: ErrInvalidProxyConfiguration, Message: "GoDownloader could not find out whether a proxy is set in Windows, and aria2 would not use it. " +
+				fmt.Sprintf(advice, "another proxy setting")}
+		case found != nil:
+			return &AppError{Code: ErrInvalidProxyConfiguration, Message: "aria2 does not use the proxy that is set in Windows. " +
+				fmt.Sprintf(advice, "another proxy setting")}
+		}
 	}
 	supported := engine.Capabilities().ProxyProtocols
 	if proxy.Mode != networkpolicy.ProxyModeCustom || len(supported) == 0 || slices.Contains(supported, proxy.Protocol) {
@@ -168,7 +192,11 @@ func (m *Manager) prepareNetworkDispatch(ctx context.Context, j *Job, engine IEn
 	if err != nil {
 		return err
 	}
-	if err := checkProxySupport(j.Engine, engine, runtime.Policy.Proxy, proxyAdviceExistingJob); err != nil {
+	advice := proxyAdviceExistingJob
+	if !j.NetworkPolicy.Inherits(networkpolicy.PartProxy) {
+		advice = proxyAdviceOwnProxy // Settings > Network does not change it
+	}
+	if err := checkProxySupport(ctx, j.Engine, engine, runtime.Policy.Proxy, j.Source, advice); err != nil {
 		return err
 	}
 	setEffectiveLimits(j, m.globalDownloadLimit(ctx))

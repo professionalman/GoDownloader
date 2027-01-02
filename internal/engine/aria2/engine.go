@@ -60,6 +60,10 @@ func (e *Aria2Engine) Start(ctx context.Context, j *job.Job, downloadDir string)
 		opts["allow-overwrite"] = "false"
 	}
 
+	if name := j.NetworkPolicy.FileName; name != "" {
+		opts["out"] = name // the browser has looked at the name that the server tells, too
+	}
+
 	runtime := j.RuntimeNetworkPolicy()
 	if runtime == nil {
 		runtime = &networkpolicy.RuntimePolicy{Policy: j.NetworkPolicy}

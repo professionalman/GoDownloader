@@ -74,6 +74,8 @@ export function takeRequest(item, now = Date.now()) {
   if (/bittorrent/i.test(item.mime ?? '') || names.some((name) => /\.torrent$/i.test(name))) return undefined;
   const request = { v: 1, type: 'take', id: crypto.randomUUID(), url, size, until: now + DECIDE_WITHIN };
   if (finalUrl !== url) request.finalUrl = finalUrl;
+  const name = (item.filename ?? '').split(/[\\/]/).pop();
+  if (name) request.name = name; // a page can name a file that its server does not name
   const referrer = pageAddress(item.referrer);
   if (referrer) request.referrer = referrer;
   return request;
