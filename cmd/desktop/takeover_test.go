@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +58,16 @@ func newTakeoverSite(t *testing.T) *takeoverSite {
 		_, _ = w.Write(s.content[:100])
 		w.(http.Flusher).Flush()
 		_, _ = w.Write(s.content[100:])
+	})
+	mux.HandleFunc("/held.bin", func(w http.ResponseWriter, r *http.Request) { // answers the question, but loads slowly
+		if r.Header.Get("Range") != "bytes=0-0" {
+			select {
+			case <-s.slow:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		file(w, r)
 	})
 	mux.HandleFunc("/slow.bin", func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -113,17 +124,22 @@ func waitCompleted(t *testing.T, service *DesktopService, id string) *job.Job {
 	}
 }
 
-func TestTakeover_TakesTheSameFile(t *testing.T) {
-	site := newTakeoverSite(t)
-	root := t.TempDir()
-	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+func changeNetwork(t *testing.T, service *DesktopService, network string) {
+	t.Helper()
 	var change settings.UpdateSettingsRequest
-	if err := json.Unmarshal([]byte(`{"network":{"userAgent":"Own/1.0","httpHeaders":[{"name":"X-Token","value":"secret","sensitive":true}]}}`), &change); err != nil {
+	if err := json.Unmarshal([]byte(`{"network":`+network+`}`), &change); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := service.app.Settings().UpdatePowerSettings(t.Context(), &change); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestTakeover_TakesTheSameFile(t *testing.T) {
+	site := newTakeoverSite(t)
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	changeNetwork(t, service, `{"userAgent":"Own/1.0","httpHeaders":[{"name":"X-Source","value":"own"}]}`)
 	offer := site.offer("1", "/moved")
 	offer.FinalURL = site.URL + "/file.bin"
 	if resp := service.answerBrowser(t.Context(), offer); !resp.OK {
@@ -139,7 +155,7 @@ func TestTakeover_TakesTheSameFile(t *testing.T) {
 	}
 	// The question looks like the download: with the headers of the settings and the page.
 	for i, r := range site.requests() {
-		if r.Header.Get("User-Agent") != "Own/1.0" || r.Header.Get("X-Token") != "secret" || r.Header.Get("Referer") != offer.Referrer {
+		if r.Header.Get("User-Agent") != "Own/1.0" || r.Header.Get("X-Source") != "own" || r.Header.Get("Referer") != offer.Referrer {
 			t.Errorf("request %d: %v", i, r.Header)
 		}
 	}
@@ -192,6 +208,110 @@ func TestTakeover_LeavesTheRestToTheBrowser(t *testing.T) {
 	}
 	if jobs := jobsOf(t, service); len(jobs) != 0 {
 		t.Fatalf("downloads = %+v", jobs)
+	}
+}
+
+// A web page can begin a download without a click. It must not get the secrets of the settings that way.
+func TestTakeover_KeepsSecretHeaders(t *testing.T) {
+	for _, headers := range []string{
+		`[{"name":"X-Token","value":"secret","sensitive":true}]`,
+		`[{"name":"Authorization","value":"Bearer secret"}]`,
+		`[{"name":"Cookie","value":"a=secret"}]`,
+	} {
+		site := newTakeoverSite(t)
+		root := t.TempDir()
+		service := NewDesktopService(startCoreForTest(t, root).App(), root)
+		changeNetwork(t, service, `{"httpHeaders":`+headers+`}`)
+		if resp := service.answerBrowser(t.Context(), site.offer("1", "/file.bin")); resp.OK {
+			t.Errorf("%s: %+v", headers, resp)
+		}
+		if requests := site.requests(); len(requests) != 0 {
+			t.Errorf("%s: the server got %v", headers, requests[0].Header)
+		}
+	}
+}
+
+// What would stop the download at its start must keep it in the browser.
+func TestTakeover_ChecksTheDriveLikeTheStart(t *testing.T) {
+	site := newTakeoverSite(t)
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	refused := func(name string) {
+		t.Helper()
+		if resp := service.answerBrowser(t.Context(), site.offer(name, "/file.bin")); resp.OK || len(jobsOf(t, service)) != 0 {
+			t.Errorf("%s: %+v", name, resp)
+		}
+	}
+	reserve := func(bytes int64) {
+		t.Helper()
+		var change settings.UpdateSettingsRequest
+		if err := json.Unmarshal(fmt.Appendf(nil, `{"storage":{"minimumFreeSpaceBytes":%d}}`, bytes), &change); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.app.Settings().UpdateStorageSettings(t.Context(), &change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reserve(1 << 60)
+	refused("the space that must stay free")
+
+	reserve(0)
+	downloads := filepath.Join(root, "downloads")
+	if err := os.RemoveAll(downloads); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(downloads, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	refused("a folder that cannot be used")
+
+	if err := os.Remove(downloads); err != nil {
+		t.Fatal(err)
+	}
+	if resp := service.answerBrowser(t.Context(), site.offer("usable", "/file.bin")); !resp.OK {
+		t.Fatalf("%+v", resp)
+	}
+}
+
+// The address after the redirects may soon stop working, so a download that would have to wait stays in the browser.
+func TestTakeover_UsesTheLastAddressOnlyAtOnce(t *testing.T) {
+	site := newTakeoverSite(t)
+	root := t.TempDir()
+	service := NewDesktopService(startCoreForTest(t, root).App(), root)
+	governor := service.app.Manager().GetResourceGovernor()
+	for _, id := range []string{"a", "b", "c"} {
+		if _, err := governor.TryAcquire(id, job.ResourceRequirements{Engine: "native_http"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	offer := func(id string) browserhost.Request {
+		offer := site.offer(id, "/cookies")
+		offer.FinalURL = site.URL + "/held.bin"
+		return offer
+	}
+	if resp := service.answerBrowser(t.Context(), offer("full")); resp.OK || len(jobsOf(t, service)) != 0 {
+		t.Fatalf("no place is free: %+v", resp)
+	}
+
+	// One place for several downloads that begin together.
+	governor.Release("a")
+	var taken atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 4 {
+		wg.Go(func() {
+			if service.answerBrowser(t.Context(), offer(strconv.Itoa(i))).OK {
+				taken.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if jobs := jobsOf(t, service); taken.Load() != 1 || len(jobs) != 1 {
+		t.Fatalf("%d taken, downloads = %+v", taken.Load(), jobs)
+	}
+
+	// The clicked address can wait.
+	if resp := service.answerBrowser(t.Context(), site.offer("clicked", "/file.bin")); !resp.OK {
+		t.Fatalf("%+v", resp)
 	}
 }
 

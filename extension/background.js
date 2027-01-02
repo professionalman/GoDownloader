@@ -44,7 +44,7 @@ async function takeOver(item) {
   }
   if (answer && !answer.ok) return false; // surely not taken: when the host is not sure, it gives no answer
   if (answer && await removeFromBrowser(item.id).catch(() => false)) {
-    void showAdded();
+    showTaken().catch(() => {});
     return true;
   }
   // GoDownloader may have it, but the browser keeps it.
@@ -77,6 +77,11 @@ let reset;
 async function showAdded() {
   await show('✓', '#16a34a', TITLE);
   reset = setTimeout(() => void show('', '#16a34a', TITLE), 4000);
+}
+
+/** Like after a click in the menu, but a problem stays until the user has read it in the popup. */
+async function showTaken() {
+  if (await api.action.getBadgeText({}) !== '!') await showAdded();
 }
 
 async function show(badge, color, title) {

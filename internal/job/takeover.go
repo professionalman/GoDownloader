@@ -3,13 +3,13 @@ package job
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"downloader/internal/networkpolicy"
-	"downloader/internal/storage"
 )
 
-// CheckTakeover returns nil when a new download of source would begin soon and get the same file of size bytes that a
-// browser is downloading. referrer is the Referer that the new download would send, or "".
+// CheckTakeover returns nil when a new download of source would begin as soon as a place is free and get the same file of
+// size bytes that a browser is downloading. referrer is the Referer that the new download would send, or "".
 func (m *Manager) CheckTakeover(ctx context.Context, source, referrer string, size int64) error {
 	name := m.engines.Detect(source)
 	engine, ok := m.engines.Get(name)
@@ -29,6 +29,12 @@ func (m *Manager) CheckTakeover(ctx context.Context, source, referrer string, si
 		if err != nil {
 			return err
 		}
+		// A web page can begin a download without a click, and its server must not get these.
+		if slices.ContainsFunc(runtime.Policy.HTTPHeaders, func(h networkpolicy.HTTPHeader) bool {
+			return h.Sensitive || networkpolicy.IsSensitiveHeader(h.Name)
+		}) {
+			return errors.New("the settings contain a secret header")
+		}
 		if err := checkProxySupport(name, engine, runtime.Policy.Proxy); err != nil {
 			return err
 		}
@@ -38,9 +44,16 @@ func (m *Manager) CheckTakeover(ctx context.Context, source, referrer string, si
 			runtime.HeaderValues["referer"] = referrer
 		}
 	}
-	free, err := storage.NewOSFreeSpaceProvider().FreeBytes(m.GetEffectiveDefaultDownloadDir(ctx))
-	if err == nil && free < size {
-		return errors.New("there is not enough space")
+	if m.storageService != nil { // as at the start of the download
+		j := &Job{ID: "job_takeover", Type: TypeDownload}
+		res, err := m.resolveJobStorage(ctx, "", "", "", j.ID, true)
+		if err != nil {
+			return err
+		}
+		j.WorkDir = res.WorkDir
+		if err := m.preflight(ctx, j, res.DestinationDir, size, 0); err != nil {
+			return err
+		}
 	}
 	if name == "aria2" {
 		if err := answers(ctx, engine); err != nil {
@@ -55,6 +68,20 @@ func (m *Manager) CheckTakeover(ctx context.Context, source, referrer string, si
 		return errors.New("the built-in engine is not available")
 	}
 	return checker.CheckOffer(ctx, runtime, source, size)
+}
+
+// CanStartNow reports whether a new download of source would begin at once instead of waiting for others.
+func (m *Manager) CanStartNow(ctx context.Context, source string) bool {
+	governor := m.GetResourceGovernor()
+	if governor == nil || m.queueRepo == nil {
+		return false
+	}
+	// Before the places: a download takes its place while it is still in the queue.
+	if waiting, err := m.queueRepo.ListRunnable(ctx); err != nil || len(waiting) > 0 {
+		return false
+	}
+	free, _ := governor.CanAdmit(ResourceRequirements{Engine: m.engines.Detect(source)})
+	return free
 }
 
 // answers returns nil when the program behind engine is running. Otherwise a download would wait until somebody starts it.

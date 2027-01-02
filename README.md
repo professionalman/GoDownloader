@@ -39,9 +39,10 @@ Paste a link and GoDownloader chooses the right way by itself. You can also past
 
 **From your browser.** With the extension for Chrome, Edge, Brave and other Chromium browsers, the files that you download in
 the browser go to GoDownloader by themselves. What only your browser can load, for example after a sign-in, stays there, and
-so do files of unknown size and downloads in a private window. To turn this off, click the icon of the extension. You can
-also right-click a link, a picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed,
-it starts by itself. Switch your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It
+so do files of unknown size and downloads in a private window. To turn this off, click the icon of the extension. While the
+settings of GoDownloader contain a secret header, such as `Authorization`, everything stays in the browser. You can also
+right-click a link, a picture, a video or a page and choose **Download … with GoDownloader**. If GoDownloader is closed, it
+starts by itself. Switch your browser on in **Settings → Browser**; the steps for adding the extension are shown there. It
 comes with GoDownloader and not from a web store, so you load it by hand and leave the developer mode of the browser's
 extensions page on.
 

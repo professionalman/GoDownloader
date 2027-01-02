@@ -59,16 +59,18 @@ describe('browser extension: taking over a download', () => {
   let item; // as the browser knows it, undefined when it was erased
   let stored;
   let listeners;
+  let badge;
   let api;
 
   async function start(answer) {
     item = download();
     stored = {};
     listeners = {};
+    badge = '';
     const on = (name) => ({ addListener: (listener) => { listeners[name] = listener; } });
     api = {
       action: {
-        setBadgeText: vi.fn(async () => {}), setBadgeBackgroundColor: vi.fn(async () => {}),
+        setBadgeText: vi.fn(async ({ text }) => { badge = text; }), getBadgeText: vi.fn(async () => badge), setBadgeBackgroundColor: vi.fn(async () => {}),
         setTitle: vi.fn(async () => {}), openPopup: vi.fn(async () => {}),
       },
       contextMenus: { removeAll: vi.fn(async () => {}), create: vi.fn(), onClicked: on('click') },
@@ -115,6 +117,27 @@ describe('browser extension: taking over a download', () => {
     expect(api.action.setBadgeText).toHaveBeenLastCalledWith({ text: '✓' });
     await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER);
     expect(api.action.setBadgeText).toHaveBeenLastCalledWith({ text: '' });
+    expect(sent()).toHaveLength(1);
+  });
+
+  it('leaves a problem of the menu on the icon until the user has read it', async () => {
+    await start(async (_, message) => (message.type === 'add' ? { ok: false, error: 'The link is wrong.' } : { ok: true }));
+    api.action.openPopup.mockRejectedValue(new Error('not now'));
+    await listeners.click({ menuItemId: 'link', linkUrl: 'https://example.com/b.zip' });
+    expect(badge).toBe('!');
+    await begin();
+    await vi.advanceTimersByTimeAsync(GIVE_UP_AFTER);
+    expect(item).toBeUndefined();
+    expect(badge).toBe('!');
+    expect(api.action.setTitle).toHaveBeenLastCalledWith({ title: 'The link is wrong.' });
+  });
+
+  it('takes a download also when the icon cannot be read', async () => {
+    await start(async () => ({ ok: true }));
+    api.action.getBadgeText.mockRejectedValue(new Error('no'));
+    const suggest = await begin();
+    expect(item).toBeUndefined();
+    expect(suggest).not.toHaveBeenCalled();
     expect(sent()).toHaveLength(1);
   });
 

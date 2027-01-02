@@ -118,6 +118,7 @@ type DesktopService struct {
 	browsers           *browserhost.Integration
 	folderLink         string // from a browser, until the window takes it
 	takeovers          map[string]*takeover
+	startNow           sync.Mutex // from looking for a free place until the download that needs it is created
 	awake              *awakeKeeper
 	shutdown           *shutdownPlanner
 	notifier           *notifier

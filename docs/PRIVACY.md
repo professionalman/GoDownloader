@@ -49,7 +49,9 @@ its entries in the right-click menu and when you click its icon.
   size and the address of the page, only to GoDownloader on this PC. GoDownloader asks the same server for the file, without
   the cookies of the browser. When it gets the same file, it takes the download over, and the extension removes it from the
   browser. Otherwise the browser goes on. The server sees one more request for that. Downloads in a private window and files
-  of unknown size are not passed on. You can turn this off: click the icon of the extension.
+  of unknown size are not passed on. You can turn this off: click the icon of the extension. If the settings of GoDownloader
+  contain a secret header, for example `Authorization` or `Cookie`, all these downloads stay in the browser: a web page can
+  begin a download by itself and would get the header.
 - **Menu entry:** it passes on the address you clicked and the address of the page you were on, only to GoDownloader on this
   PC. GoDownloader then asks the server of the file for it, like a browser: a server gets the full address of the page only
   if the page is its own, and otherwise only the name of the site. This is the usual rule of browsers. If a page asks browsers

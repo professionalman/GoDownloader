@@ -105,6 +105,14 @@ func (s *DesktopService) takeChecked(ctx context.Context, req browserhost.Reques
 			log.Printf("browser: a download was not taken over: %v", err)
 			continue
 		}
+		if i > 0 { // this address may soon stop working
+			s.startNow.Lock()
+			defer s.startNow.Unlock()
+			if !s.app.Manager().CanStartNow(ctx, address) {
+				log.Print("browser: a download was not taken over: it would have to wait")
+				return nil
+			}
+		}
 		j, err := s.addFromBrowser(req, engine)
 		if err != nil {
 			log.Printf("browser: a download was not taken over: %v", err)
