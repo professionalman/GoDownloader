@@ -86,6 +86,21 @@ describe('the engine of one download', () => {
     expect(await choice()).toHaveValue('aria2');
   });
 
+  it('does not count for other links after the box was emptied', async () => {
+    const { onSubmit } = open('https://e.com/a.zip');
+    fireEvent.change(await choice(), { target: { value: 'aria2' } });
+    onSubmit.mockRejectedValueOnce(new Error('aria2 does not use this proxy.'));
+    start();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(box()).toBeEnabled());
+    fireEvent.change(box(), { target: { value: '' } });
+    fireEvent.change(box(), { target: { value: 'https://e.com/b.zip' } });
+    expect(await choice()).toHaveValue('native_http');
+    start();
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(2));
+    expect(onSubmit.mock.calls[1][9]).toBeUndefined();
+  });
+
   it('is not offered for links that have only one', async () => {
     open('ftp://e.com/a.zip');
     await waitFor(() => expect(api.resolveCapabilities).toHaveBeenCalled(), { timeout: 5000 });

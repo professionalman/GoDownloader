@@ -84,6 +84,7 @@ export function useDownloadComposer(categoriesVersion?: number, engines?: string
   // The options that all entered links support
   useEffect(() => {
     if (!sourcesKey) {
+      setEngine(''); // it was chosen for the links that were here
       setCapabilities(null);
       setCapabilitiesLoading(false);
       return;
